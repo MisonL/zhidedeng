@@ -842,3 +842,45 @@ describe('部署单元与构建产物一致', () => {
  expect(outfile!.split('/').at(-1)).toBe(script);
  });
 });
+
+describe('内容没变就不重发（同步侧去重）', () => {
+  it('指纹只随内容变化：改价会重发，原样不动会跳过', async () => {
+    const { filterUnchanged, syncItemHash, syncItemKey } = await import('../sync-feishu.ts');
+    const item = {
+      kind: 'station' as const, originKey: 'a.example.com',
+      action: 'upsert' as const, payload: { slug: 'a', name: 'A', url: 'https://a.example.com/', offers: [{ modelSlug: 'm', rate: 0.5 }] },
+    };
+    const changedPrice = { ...item, payload: { ...item.payload, offers: [{ modelSlug: 'm', rate: 0.4 }] } };
+    expect(syncItemKey(item)).toBe('station:upsert:a.example.com');
+    expect(syncItemHash(item)).toBe(syncItemHash({ ...item }));
+    expect(syncItemHash(item)).not.toBe(syncItemHash(changedPrice));
+
+    const previous = { [syncItemKey(item)]: syncItemHash(item) };
+    // 完全相同的条目被跳过；改过价的那条留下。
+    expect(filterUnchanged([item, changedPrice], previous)).toMatchObject({ skipped: 1 });
+    expect(filterUnchanged([item, changedPrice], previous).items).toEqual([changedPrice]);
+    // 第一次运行（没有状态文件）一律全量。
+    expect(filterUnchanged([item], null)).toMatchObject({ items: [item], skipped: 0 });
+  });
+
+  it('状态文件原子写入、损坏时按「没同步过」处理', async () => {
+    const { readSyncState, writeSyncState } = await import('../sync-feishu.ts');
+    const { mkdtempSync, rmSync, writeFileSync, readdirSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dir = mkdtempSync(join(tmpdir(), 'sync-state-'));
+    try {
+      const file = join(dir, 'state.json');
+      expect(readSyncState(file)).toBeNull();
+      writeSyncState(file, [{
+        kind: 'station', originKey: 'a.example.com', action: 'upsert',
+        payload: { slug: 'a' },
+      }]);
+      expect(Object.keys(readSyncState(file) ?? {})).toEqual(['station:upsert:a.example.com']);
+      // 不能留 .tmp：进程被 kill 时半份文件会被当成完整状态。
+      expect(readdirSync(dir)).toEqual(['state.json']);
+      writeFileSync(file, '{ half');
+      expect(readSyncState(file)).toBeNull();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});

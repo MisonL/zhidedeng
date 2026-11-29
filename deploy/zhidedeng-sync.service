@@ -38,6 +38,10 @@ EnvironmentFile=/etc/zhidedeng/zhidedeng.env
 # HOME 必须指向可写目录：真 lark-cli 是 Node CLI，常按惯例写 $HOME/.cache 或日志。
 # 不设的话 HOME 来自用户库（/home/zhidedeng），而下面 ProtectHome=true 会把它封掉。
 Environment=HOME=/var/lib/zhidedeng
+# 内容级去重的状态文件。默认位置在脚本目录，而 deploy.sh 会把那里整份覆盖，
+# 且 ProtectSystem 下 /opt/zhidedeng 不可写——必须放到 StateDirectory（可写）。
+# 没有这份文件时每轮都会把整张表重新入队，待审队列每天涨几百条。
+Environment=SYNC_STATE_FILE=/var/lib/zhidedeng/sync-state.json
 # 默认只提交待审批次，不会自作主张上线；自动通过是服务端设置
 # （PUT /api/admin/settings 的 autoApprove），不是这里的开关。
 ExecStart=/usr/bin/env node sync-feishu.mjs

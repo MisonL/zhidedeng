@@ -698,6 +698,44 @@ describe('Token 账本', () => {
     expect(me.checkedInToday).toBe(true);
   });
 
+  it('注销后恢复：连续天数从账本还原', async () => {
+    // 回归：getMe 读 checkins 最后一行；注销会删 checkins 行而账本留着，
+    // 恢复账号后连续天数恒 0（实打实签过很多天的人看到「连续 0 天」）。
+    const alice = await account('alice');
+    server.db.prepare("INSERT INTO token_ledger (id, handle, delta, balanceAfter, reason, memo, onceKey, at) VALUES ('l-mk-1','alice',10,1010,'checkin','昨天','checkin:2026-11-14','2026-11-14T02:00:00.000Z')").run();
+    server.db.prepare('INSERT INTO checkins (userHandle,date,tokensAwarded,streak) VALUES (?,?,?,?)').run('alice', '2026-11-14', 10, 1);
+
+    await alice.call('POST', '/api/me/delete', { password: PASSWORD, confirm: '注销' });
+    await server.app.request('/api/admin/accounts/alice/restore', { method: 'POST', headers: bearer });
+    const login = await server.app.request('/api/auth/login', {
+      method: 'POST', headers: json, body: JSON.stringify({ username: 'alice', password: PASSWORD }),
+    });
+    const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0];
+    const me = await (await server.app.request('/api/me', { headers: { cookie } })).json() as { streak: number };
+    expect(me.streak).toBe(1);
+  });
+
+  it('注销后恢复：补签卡的锚点从账本还原，不再误判「连续断了」', async () => {
+    const alice = await account('alice');
+    server.db.prepare("UPDATE token_ledger SET balanceAfter = 1000 WHERE handle = 'alice'").run();
+    // 前天签过、昨天漏了：账本留着这条，checkins 行会被注销删掉。
+    server.db.prepare("INSERT INTO token_ledger (id, handle, delta, balanceAfter, reason, memo, onceKey, at) VALUES ('l-mk-2','alice',10,1010,'checkin','前天','checkin:2026-11-13','2026-11-13T02:00:00.000Z')").run();
+    server.db.prepare('INSERT INTO checkins (userHandle,date,tokensAwarded,streak) VALUES (?,?,?,?)').run('alice', '2026-11-13', 10, 1);
+
+    await alice.call('POST', '/api/me/delete', { password: PASSWORD, confirm: '注销' });
+    await server.app.request('/api/admin/accounts/alice/restore', { method: 'POST', headers: bearer });
+    const login = await server.app.request('/api/auth/login', {
+      method: 'POST', headers: json, body: JSON.stringify({ username: 'alice', password: PASSWORD }),
+    });
+    const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0];
+    const redeem = await server.app.request('/api/me/tokens/redeem', {
+      method: 'POST', headers: { ...json, cookie }, body: JSON.stringify({ itemKey: 'makeup', idempotencyKey: 'makeup-restored-1' }),
+    });
+    expect(redeem.status).toBe(200);
+    const row = server.db.prepare("SELECT streak FROM checkins WHERE userHandle='alice' AND date='2026-11-14'").get() as { streak: number };
+    expect(row.streak).toBe(2);
+  });
+
   it('给作者下架文章送的花不出现在通知里，恢复后才出现', async () => {
     const alice = await account('alice');
     const bob = await account('bob');

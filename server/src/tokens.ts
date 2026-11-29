@@ -327,18 +327,31 @@ export function redeem(store: Store, handle: string, input: {
       const yesterday = shanghaiDay.format(new Date(now.getTime() - 86_400_000));
       targetType = 'date'; targetId = normalizedTarget ?? yesterday;
       if (targetId !== yesterday) throw new ApiError(400, 'INVALID_INPUT', '补签卡只能补昨天');
-      const filled = store.db.prepare('SELECT 1 FROM checkins WHERE userHandle = ? AND date = ?').get(handle, targetId);
-      if (filled) throw new ApiError(409, 'ALREADY_CHECKED_IN', '昨天已经签到过了，不需要补签');
+      // 「昨天签过没有」也要把账本算进来：注销会删 checkins 行、账本留着，
+      // 恢复账号后只看 checkins 会让人用卡补一个其实签过的日期（白花 30 Token）。
+      const signedDays = new Set((store.db.prepare(
+        `SELECT date FROM checkins WHERE userHandle = ?
+         UNION SELECT substr(onceKey, 9) FROM token_ledger WHERE handle = ? AND onceKey LIKE 'checkin:%'`,
+      ).all(handle, handle) as Array<{ date: string }>).map(row => row.date));
+      if (signedDays.has(targetId)) throw new ApiError(409, 'ALREADY_CHECKED_IN', '昨天已经签到过了，不需要补签');
       // 补签只恢复连续天数，不补发那天的 Token：漏签那天本来就没挣到，
       // 用完卡又拿到币，等于签到可以花钱买，签到榜就没意义了。
       const today = shanghaiDay.format(now);
       const dayBefore = shanghaiDay.format(new Date(now.getTime() - 2 * 86_400_000));
       // 前一天（补签的锚点）必须真的签过，否则补了也只是凭空多一条记录。
-      const anchor = store.db.prepare('SELECT date, streak FROM checkins WHERE userHandle = ? AND date = ?')
-        .get(handle, dayBefore) as { date: string; streak: number } | undefined;
-      if (!anchor) throw new ApiError(409, 'STREAK_UNRECOVERABLE', '再往前一天也没签到，连续天数已经断了，补不回来');
+      // 判据同样用并集：账号被恢复过时 checkins 行已经没了，但账本还在。
+      if (!signedDays.has(dayBefore)) throw new ApiError(409, 'STREAK_UNRECOVERABLE', '再往前一天也没签到，连续天数已经断了，补不回来');
+      // 锚点的连续数优先用 checkins 里记的值（签到时写下的权威值、也包含手工修补），
+      // 那一行不存在（注销后被恢复）才从并集重算。
+      const anchorRow = store.db.prepare('SELECT streak FROM checkins WHERE userHandle = ? AND date = ?')
+        .get(handle, dayBefore) as { streak: number } | undefined;
+      let anchorStreak = anchorRow ? Number(anchorRow.streak) : 0;
+      if (!anchorRow) {
+        for (let cursor = new Date(`${dayBefore}T00:00:00Z`).getTime();
+          signedDays.has(shanghaiDay.format(new Date(cursor))); cursor -= 86_400_000) anchorStreak += 1;
+      }
       store.db.prepare('INSERT INTO checkins (userHandle, date, tokensAwarded, streak) VALUES (?, ?, 0, ?)')
-        .run(handle, targetId, anchor.streak + 1);
+        .run(handle, targetId, anchorStreak + 1);
       // 今天已经签过、但当时是按「断掉」算的（streak 从 1 开始）：补完昨天要把它
       // 一并接上，否则页面上会出现「补签成功，连续还是 1」这种自相矛盾的显示。
       const todayRow = store.db.prepare('SELECT streak FROM checkins WHERE userHandle = ? AND date = ?')
@@ -348,7 +361,7 @@ export function redeem(store: Store, handle: string, input: {
       // 或历史遗留的更高连续数强行压低/抬高（实测能造出 3/4/9 这种脏数据）。
       if (todayRow && todayRow.streak === 1) {
         store.db.prepare('UPDATE checkins SET streak = ? WHERE userHandle = ? AND date = ?')
-          .run(anchor.streak + 2, handle, today);
+          .run(anchorStreak + 2, handle, today);
       }
       message = `已经补上 ${targetId} 的签到，连续天数接上了`;
     }

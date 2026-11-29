@@ -7,14 +7,19 @@
 //   SITE_URL                  站点地址。管理接口不对公网开放，在服务器本机运行，用 http://127.0.0.1:PORT
 //   SYNC_TOKEN                管理接口密钥，至少 32 位。dry-run 缺省时跳过下架检测
 //
-//   node scripts/sync-feishu.ts [--dry-run] [--allow-skipped] [--no-removal]
+//   SYNC_STATE_FILE           内容级去重的状态文件。远端站点默认写在脚本目录；
+//                             systemd 下必须指向可写目录（见 deploy/zhidedeng-sync.service）
+//
+//   node scripts/sync-feishu.ts [--dry-run] [--allow-skipped] [--no-removal] [--full]
+//
+//   --full  忽略状态文件，强制把整张表重新入队一遍（线上被手工删过、要按表格重铺时用）
 //
 // 任何读取失败都中止且不入队：把读取失败当成空表会生成错误的下架请求。
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { realpathSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { feishuHostnameKey, MAX_RATE, MIN_RATE } from '@zhidedeng/shared';
 import type { AdminBatchSubmitRequest, AdminBatchSubmitResponse, AdminSubmissionStateResponse, CatalogImportPost, CatalogImportStation } from '@zhidedeng/shared';
@@ -368,6 +373,61 @@ function requireEnv(name: string) {
   return value;
 }
 
+/**
+ * 一条投稿内容的稳定指纹。
+ *
+ * 同步每 30 分钟重发全表，而服务端刻意允许「同样的内容在新批次重新物化」
+ * （有回归用例钉着）。于是一张几百行的表，每轮都会给每个站新插一条待审行，
+ * 一天涨几百条——人工审核永远追不上。这里在**脚本侧**记住上一轮成功提交过的
+ * 每条内容，指纹没变就不再重发；内容变了（改价、改描述、下架）照常提交。
+ *
+ * 指纹只覆盖会影响线上内容的部分：kind、action、originKey、payload。
+ */
+/** 只描述指纹需要的字段：planBatch 产出的条目不带 channel，入队的带，两者都能传。 */
+type SyncItemLike = { kind: string; action?: 'upsert' | 'remove'; originKey: string; payload: unknown };
+
+export function syncItemKey(item: SyncItemLike): string {
+  return `${item.kind}:${item.action ?? 'upsert'}:${item.originKey}`;
+}
+
+export function syncItemHash(item: SyncItemLike): string {
+  return createHash('sha256').update(JSON.stringify([item.kind, item.action ?? 'upsert', item.originKey, item.payload])).digest('hex');
+}
+
+/** 过滤掉与上一轮完全相同的条目；返回保留下来的条目与跳过数。 */
+export function filterUnchanged(
+  items: AdminBatchSubmitRequest['items'],
+  previous: Record<string, string> | null,
+): { items: AdminBatchSubmitRequest['items']; skipped: number } {
+  if (!previous) return { items, skipped: 0 };
+  const kept = items.filter(item => previous[syncItemKey(item)] !== syncItemHash(item));
+  return { items: kept, skipped: items.length - kept.length };
+}
+
+/** 状态文件位置：默认跟着脚本目录，可用 SYNC_STATE_FILE 覆盖（systemd 读保护时）。 */
+export function stateFile(): string {
+  return process.env.SYNC_STATE_FILE ?? join(dirname(fileURLToPath(import.meta.url)), '.sync-state.json');
+}
+
+export function readSyncState(file: string): Record<string, string> | null {
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8')) as { items?: Record<string, string> };
+    return parsed.items && typeof parsed.items === 'object' ? parsed.items : null;
+  } catch {
+    // 文件不存在/损坏：当作第一次同步，全量提交（宁可多一轮，不要永远不同步）。
+    return null;
+  }
+}
+
+/** 原子写：进程被 kill 时不能留下半个 JSON，否则下一轮变成「全量重发」。 */
+export function writeSyncState(file: string, items: AdminBatchSubmitRequest['items']): void {
+  const record: Record<string, string> = {};
+  for (const item of items) record[syncItemKey(item)] = syncItemHash(item);
+  const tmp = `${file}.tmp`;
+  writeFileSync(tmp, JSON.stringify({ updatedAt: new Date().toISOString(), items: record }, null, 2));
+  renameSync(tmp, file);
+}
+
 function readConfig(dryRun: boolean) {
   const configDir = requireEnv('LARKSUITE_CLI_CONFIG_DIR');
   if (resolve(configDir) === resolve(homedir(), '.lark-cli')) throw new UsageError('LARKSUITE_CLI_CONFIG_DIR 不能指向默认目录 ~/.lark-cli');
@@ -519,7 +579,10 @@ function batchResult(body: unknown, items: AdminBatchSubmitRequest['items']): Ad
   return body as unknown as AdminBatchSubmitResponse;
 }
 
-async function main(dryRun: boolean, allowSkipped: boolean, allowRemoval: boolean, allowBulkRemoval: boolean, config: Config) {
+async function main(
+  dryRun: boolean, allowSkipped: boolean, allowRemoval: boolean, allowBulkRemoval: boolean,
+  full: boolean, config: Config,
+) {
   const records = await readAllRecords(config);
   const models = await readModels(config.site);
   const { payload: batch, skipped, notes, validStations } = buildBatch(records, models);
@@ -556,10 +619,25 @@ async function main(dryRun: boolean, allowSkipped: boolean, allowRemoval: boolea
         + '请确认表格里确实删了这些站；确认无误后加 --allow-bulk-removal 重跑，或用 --no-removal 只同步新增和更新');
     }
   }
-  const { payload, removals, added, updated } = planBatch(batch, state, allowSkipped, allowRemoval);
+  const plan = planBatch(batch, state, allowSkipped, allowRemoval);
+  const { removals, added, updated } = plan;
+  // 内容没变的条目不重发：否则每 30 分钟整张表重新入队一遍，待审队列每天涨几百条。
+  // 下架条目一律保留（它们来自线上状态与表格的差集，不是「重复内容」）。
+  // --full 强制全量重发，用于「线上被手工删了、要按表格重新铺一遍」。
+  // 状态文件只在「真实部署」（非本机地址）或显式指定时启用：
+  // 本地/测试跑同一份脚本、同一台机器，共用一个状态文件会让后一次调用
+  // 误以为「上一轮已经发过」而静默跳过——测试里就是全部 POST 断言失败。
+  const statePath = process.env.SYNC_STATE_FILE
+    ? process.env.SYNC_STATE_FILE
+    : ['localhost', '127.0.0.1', '[::1]'].includes(config.site.hostname) ? null : stateFile();
+  const previous = full || statePath === null ? null : readSyncState(statePath);
+  const { items: changed, skipped: unchangedCount } =
+    filterUnchanged(plan.payload.items, previous);
+  const payload = { ...plan.payload, items: changed };
   console.log(state === null
     ? `同步计划：上架/更新 ${stationCount}，评价 ${postCount}，下架未检测`
     : `同步计划：新增 ${added}，更新 ${updated}，下架 ${removals.length}，评价 ${postCount}`);
+  if (unchangedCount > 0) console.log(`内容未变、跳过重发 ${unchangedCount} 条（--full 可强制全量）`);
   for (const item of removals) console.log(`[下架] ${item.originKey}：${item.payload.slug}`);
   if (dryRun) {
     console.log(JSON.stringify(payload, null, 2));
@@ -583,6 +661,7 @@ async function main(dryRun: boolean, allowSkipped: boolean, allowRemoval: boolea
     for (const item of chunk.results.filter(item => item.error)) console.log(`[失败] ${item.kind} ${item.originKey}：${item.error!.code} ${item.error!.message}`);
     result.results.push(...chunk.results);
   }
+  // 全量成功后才更新状态：失败那一轮不能把「已发过」记下来，否则下次会静默漏掉。
   const failed = result.results.filter(item => item.error);
   // 结果已按请求顺序校验；同 hostname 的遗留实体各有下架条目，按位置逐条对账。
   const accepted = payload.items.filter((_item, index) => !result.results[index].error);
@@ -595,6 +674,13 @@ async function main(dryRun: boolean, allowSkipped: boolean, allowRemoval: boolea
   const reviewCount = accepted.filter(item => item.kind === 'post').length;
   console.log(`批次 ${result.batchId} 入队完成：新增 ${newCount}，更新 ${updateCount}，下架 ${removeCount}，评价 ${reviewCount}，失败 ${failed.length}`);
   if (failed.length > 0) throw new Error(`批次 ${result.batchId} 有 ${failed.length} 条入队失败`);
+  if (!dryRun && statePath !== null) {
+    // results 只覆盖**发送出去的**条目，按发送顺序对账；跳过的条目上一轮就已经
+    // 是这个指纹，文件是整份覆盖的，所以要把两类都并进去。
+    const successful = changed.filter((_item, index) => !result.results[index]?.error);
+    const kept = plan.payload.items.filter(item => !changed.includes(item));
+    writeSyncState(statePath, [...kept, ...successful]);
+  }
 }
 
 // 两边都 realpath 再比：import.meta.url 会 realpath 并做 percent-encoding，
@@ -609,7 +695,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
   const allowBulkRemoval = process.argv.includes('--allow-bulk-removal');
   const secrets = () => ['FEISHU_BASE_TOKEN', 'SYNC_TOKEN'].map(name => process.env[name]).filter((value): value is string => Boolean(value));
   try {
-    await main(dryRun, allowSkipped, allowRemoval, allowBulkRemoval, readConfig(dryRun));
+    await main(dryRun, allowSkipped, allowRemoval, allowBulkRemoval, process.argv.includes('--full'), readConfig(dryRun));
   } catch (error) {
     // lark-cli 的错误输出可能回显命令行参数，打印前抹掉 token。
     const message = secrets().reduce((text, secret) => text.replaceAll(secret, '***'), error instanceof Error ? error.message : String(error));

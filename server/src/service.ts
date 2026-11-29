@@ -253,10 +253,32 @@ export class Service {
    * 点一次失败一次。
    */
   private checkedInToday(date: string): boolean {
-    const today = this.store.db.prepare('SELECT 1 FROM checkins WHERE userHandle = ? AND date = ?').get(this.user, date);
-    if (today) return true;
-    return this.store.db.prepare('SELECT 1 FROM token_ledger WHERE handle = ? AND onceKey = ?')
-      .get(this.user, `checkin:${date}`) !== undefined;
+    return this.checkinDays().has(date);
+  }
+
+  /**
+   * 签过到的日期集合 = checkins 行 ∪ 账本里的 checkin:<date>。
+   *
+   * 一次性读全量：原来按单日查两次、连续天数又只看 checkins 的最后一行，
+   * 于是注销再恢复（checkins 被删、账本留着）之后：
+   *  - 连续天数恒为 0（getMe 找不到最后一行）；
+   *  - 补签卡的「前一天必须签过」永远不成立，直接 409 STREAK_UNRECOVERABLE。
+   * 账本才是资金事实，签到记录可以从它还原。
+   */
+  private checkinDays(): Set<string> {
+    const rows = this.store.db.prepare(
+      `SELECT date FROM checkins WHERE userHandle = ?
+       UNION SELECT substr(onceKey, 9) FROM token_ledger WHERE handle = ? AND onceKey LIKE 'checkin:%'`,
+    ).all(this.user, this.user) as Array<{ date: string }>;
+    return new Set(rows.map(row => row.date));
+  }
+
+  /** 以 day 结尾的连续签到天数（day 当天必须签过）。 */
+  private streakEndingOn(days: Set<string>, day: string): number {
+    let streak = 0;
+    let cursor = new Date(`${day}T00:00:00Z`).getTime();
+    while (days.has(shanghaiDate.format(new Date(cursor)))) { streak += 1; cursor -= dayMs; }
+    return streak;
   }
 
   private author(handle: string): Author {
@@ -684,10 +706,19 @@ export class Service {
   getMe(): CurrentUser {
     const today = shanghaiDate.format(this.now());
     const yesterday = shanghaiDate.format(new Date(this.now().getTime() - dayMs));
-    const last = this.store.db.prepare('SELECT date,streak FROM checkins WHERE userHandle=? ORDER BY date DESC LIMIT 1').get(this.user);
+    // 连续天数优先读 checkins 最后一行（行里的 streak 是签到时写下的权威值，
+    // 也包含管理员手工修过的数字）；那一行**不存在**时才从「checkins ∪ 账本」
+    // 重算——注销会删 checkins 行、账本留着，恢复账号后若只看 checkins，
+    // 实打实签过很多天的人会看到连续 0 天。
+    const days = this.checkinDays();
+    const last = this.store.db.prepare('SELECT date,streak FROM checkins WHERE userHandle=? ORDER BY date DESC LIMIT 1')
+      .get(this.user) as { date: string; streak: number } | undefined;
+    const streak = last && (last.date === today || last.date === yesterday)
+      ? Number(last.streak)
+      : days.has(today) ? this.streakEndingOn(days, today)
+        : days.has(yesterday) ? this.streakEndingOn(days, yesterday) : 0;
     return {
-      ...this.requireUser(), checkedInToday: last?.date === today || this.checkedInToday(today),
-      streak: last && (last.date === today || last.date === yesterday) ? Number(last.streak) : 0,
+      ...this.requireUser(), checkedInToday: days.has(today), streak,
       // 只要个数，不要内容：原来调 myFavorites() 会把每个收藏的目标都读出来并
       // 逐条组装详情（1000 收藏时 1023 条 SQL / 364ms），而 /api/me 每次页面
       // 加载都会打一次。但「不可读的目标不计入」这条语义必须保留——
