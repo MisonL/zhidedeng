@@ -10,10 +10,16 @@ const COST = 5;
  * 只在登录、非作者、文章已上线时出现。花不能收回也不能转让——所以按钮上直接
  * 写明价格，点之前就知道要花多少，不做「先点再确认」那一套二次流程。
  */
-export default function FlowerButton({ postId }: { postId: string }) {
+export default function FlowerButton({ postId, hasFlowered = false, flowerCount = 0 }: {
+  postId: string;
+  /** 服务端状态：这一篇自己送过没有。刷新后不该回到「可送」。 */
+  hasFlowered?: boolean;
+  /** 这篇收到的花数。 */
+  flowerCount?: number;
+}) {
   const me = useMe();
   const toast = useToast();
-  const [sent, setSent] = useState(false);
+  const [sent, setSent] = useState(hasFlowered);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -43,7 +49,7 @@ export default function FlowerButton({ postId }: { postId: string }) {
     }
   }
 
-  if (sent) return <span className="hint">已送花 🌸</span>;
+  if (sent) return <span className="hint">已送花 🌸{flowerCount > 0 ? `　共 ${flowerCount} 朵` : ''}</span>;
   return (
     <span className="flower-button">
       <button type="button" className="btn btn-small btn-ghost" disabled={busy || balance < COST} onClick={send}>

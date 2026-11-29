@@ -68,7 +68,7 @@ export default function PostDetail() {
                   {/* 只在已通过的公开文章上给举报入口：待审的还没公开，别人看不到。
                       自己的文章不显示——那不是举报，是撤下，入口在「我的分享」。 */}
                   {post.status === 'approved' && me.data?.handle !== post.author.handle && (
-                    <ReportButton targetType="post" targetId={post.id} />
+                    <ReportButton targetType="post" targetId={post.id} reportStatus={post.viewerReportStatus} />
                   )}
                   {/* 送花：只给别人的、已上线的文章。自己给自己送花没有意义，
                       未上线的文章也不该出现在别人的阅读列表里。
@@ -77,7 +77,7 @@ export default function PostDetail() {
                       「已注销用户·xxxx」，前端按这个前缀判断即可。 */}
                   {post.status === 'approved' && me.data && me.data.handle !== post.author.handle
                     && !post.author.nickname.startsWith('已注销用户') && (
-                    <FlowerButton postId={post.id} />
+                    <FlowerButton postId={post.id} hasFlowered={post.viewerHasFlowered} flowerCount={post.flowerCount} />
                   )}
                   {/* 作者本人才能编辑。被拒稿也要能进编辑器——那是它唯一能修好
                       再投的地方，否则作者只能把正文重新敲一遍。 */}

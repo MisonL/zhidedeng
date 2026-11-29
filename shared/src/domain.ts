@@ -84,6 +84,21 @@ export interface InteractionState {
   favorited: boolean;
   favoriteCount: number;
   commentCount: number;
+  /**
+   * 当前用户给这篇文章送过花没有。
+   *
+   * 原来只存在于按钮的组件状态里：刷新一下又变回「送一朵花（5 Token）」，
+   * 再点一次才被 409 告知已经送过。列表接口的预取表不填这个字段——
+   * 那里的每一条都要多查两次（花数、自己的花），而列表也不显示它。
+   */
+  viewerHasFlowered?: boolean;
+  /** 这篇文章收到的花数（送花是一次扣 Token 的兑换，记在 redemptions 里）。 */
+  flowerCount?: number;
+  /**
+   * 当前用户对这条内容的举报处置状态。
+   * null 表示没报过；'open' 是等待处理；resolved/dismissed 是已处置。
+   */
+  viewerReportStatus?: 'open' | 'resolved' | 'dismissed' | null;
 }
 
 export interface Station extends InteractionState {

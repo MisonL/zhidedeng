@@ -112,6 +112,21 @@ describe('文章页送花', () => {
     await screen.findByText('已送花 🌸', {}, { timeout: 8000 });
   });
 
+  it('刷新后仍然显示「已送花」，不再回到可点状态', async () => {
+    // 回归：这两个状态原来只在组件 useState 里，刷新即丢；用户再点一次才被
+    // 409 告知「已经送过」。现在由详情接口的 viewerHasFlowered 决定。
+    stubApi({
+      'GET /api/posts/p1': makePost('p1', {
+        source: 'user', author: { handle: 'someone-else', nickname: '别人', avatar: '' },
+        viewerHasFlowered: true, flowerCount: 3,
+      }),
+    });
+    renderApp('/posts/p1');
+    expect(await screen.findByText(/已送花 🌸/, {}, { timeout: 8000 })).toBeInTheDocument();
+    expect(screen.getByText(/共 3 朵/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /送一朵花/ })).toBeNull();
+  });
+
   it('自己的文章不显示送花按钮', async () => {
     stubApi({ 'GET /api/posts/p1': makePost('p1', { source: 'user' }) });
     renderApp('/posts/p1');

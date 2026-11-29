@@ -248,6 +248,47 @@ describe('管理接口鉴权', () => {
   });
 });
 
+describe('送花与举报状态回显', () => {
+  it('送过花、报过举报之后刷新详情，状态不再回到「未操作」', async () => {
+    // 原来这两个状态只活在按钮组件的 useState 里：刷新页面又变回
+    // 「送一朵花（5 Token）」和「举报」，用户再点一次才被 409 告知已经做过。
+    const alice = await account('alice');
+    const bob = await account('bob');
+    const created = await alice.call('POST', '/api/posts', { kind: 'community', title: '送花测试', summary: 's', body: 'b' });
+    const id = ((await created.json()) as { id: string }).id;
+    await server.app.request(`/api/admin/posts/${id}/review`, {
+      method: 'POST', headers: bearer, body: JSON.stringify({ status: 'approved' }),
+    });
+    // bob 签到攒够 5 Token，再给 alice 的文章送花。
+    await bob.call('POST', '/api/me/checkin');
+    const sent = await bob.call('POST', '/api/me/tokens/redeem', { itemKey: 'flower', targetId: id, idempotencyKey: 'flower-state-1' });
+    expect(sent.status).toBe(200);
+
+    const detail = await (await bob.call('GET', `/api/posts/${id}`)).json() as
+      { viewerHasFlowered: boolean; flowerCount: number; viewerReportStatus: string | null };
+    expect(detail).toMatchObject({ viewerHasFlowered: true, flowerCount: 1, viewerReportStatus: null });
+
+    // 另一篇没送过的文章仍然是 false，别把状态串到别的对象上。
+    const second = await alice.call('POST', '/api/posts', { kind: 'community', title: '没送花的', summary: 's', body: 'b' });
+    const secondId = ((await second.json()) as { id: string }).id;
+    await server.app.request(`/api/admin/posts/${secondId}/review`, {
+      method: 'POST', headers: bearer, body: JSON.stringify({ status: 'approved' }),
+    });
+    const other = await (await bob.call('GET', `/api/posts/${secondId}`)).json() as { viewerHasFlowered: boolean };
+    expect(other.viewerHasFlowered).toBe(false);
+
+    // 举报之后状态跟着 DTO 走。
+    await bob.call('POST', '/api/reports', { targetType: 'post', targetId: id, reason: '内容不实或夸大' });
+    const after = await (await bob.call('GET', `/api/posts/${id}`)).json() as { viewerReportStatus: string | null };
+    expect(after.viewerReportStatus).toBe('open');
+    // 未登录读者看不到「我的」状态。
+    const anonymousDetail = await (await server.app.request(`/api/posts/${id}`)).json() as
+      { viewerHasFlowered?: boolean; viewerReportStatus?: string | null };
+    expect(anonymousDetail.viewerHasFlowered).toBe(false);
+    expect(anonymousDetail.viewerReportStatus).toBeNull();
+  });
+});
+
 describe('管理动作审计', () => {
   it('审核、加减 Token、下架、自动通过开关都会留下操作人与动作', async () => {
     // 全站共用一把 Bearer：没有这张表时，误批、扣错钱之后完全无法追责。

@@ -150,7 +150,8 @@ export function StationDetailPage() {
           摆一个点了就报错的按钮比没有更糟。 */}
       {state.data && state.data.source !== 'demo' && (
         <div className="station-report">
-          <ReportButton targetType="station" targetId={slug} />
+          {/* 站点详情拿得到 viewerReportStatus（列表接口不填这个字段）。 */}
+          <ReportButton targetType="station" targetId={slug} reportStatus={state.data?.viewerReportStatus} />
         </div>
       )}
       {state.data && <Comments targetType="station" targetId={slug} />}

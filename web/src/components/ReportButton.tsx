@@ -14,20 +14,25 @@ const REASONS = ['内容不实或夸大', '含广告或推广', '人身攻击或
  * 提交成功后按钮变成「已举报」并禁用——服务端对同一人对同一对象的重复举报
  * 返回 409，前端不该让用户靠点第二次才知道自己已经报过了。
  */
-export default function ReportButton({ targetType, targetId }: { targetType: 'post' | 'station' | 'comment'; targetId: string }) {
+export default function ReportButton({ targetType, targetId, reportStatus = null }: {
+  targetType: 'post' | 'station' | 'comment';
+  targetId: string;
+  /** 服务端记录的我这条举报的状态：刷新后不该又变回「举报」。 */
+  reportStatus?: 'open' | 'resolved' | 'dismissed' | null;
+}) {
   const me = useMe();
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
   const [detail, setDetail] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const [done, setDone] = useState(false);
+  const [done, setDone] = useState(reportStatus === 'open' || reportStatus === 'resolved');
   // 处置结果为「不成立」时后端回 409 ALREADY_DISMISSED，这里换成一句说明。
   const [dismissed, setDismissed] = useState<string>();
 
   // 未登录不渲染入口：举报必须能追到人，匿名的「有人说」在处置时毫无用处。
   if (!me.data) return null;
-  if (done) return <span className="hint">已举报，等待处理</span>;
+  if (done) return <span className="hint">{reportStatus === 'resolved' ? '已举报，已处置' : '已举报，等待处理'}</span>;
   if (dismissed) return <span className="hint">{dismissed}</span>;
 
   if (!open) {

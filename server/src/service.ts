@@ -58,7 +58,10 @@ export function paginateThen<T, D>(items: T[], query: PaginationQuery, project: 
 }
 
 function emptyInteraction(): InteractionState {
-  return { votes: { up: 0, down: 0, total: 0, upRatio: 0 }, currentUserVote: null, favorited: false, favoriteCount: 0, commentCount: 0 };
+  return {
+    votes: { up: 0, down: 0, total: 0, upRatio: 0 }, currentUserVote: null, favorited: false,
+    favoriteCount: 0, commentCount: 0, viewerHasFlowered: false, flowerCount: 0, viewerReportStatus: null,
+  };
 }
 
 function matches(query: string | undefined, ...texts: string[]) {
@@ -319,10 +322,22 @@ export class Service {
     const down = votes.length - up;
     const favorites = this.store.db.prepare('SELECT userHandle FROM favorites WHERE targetType=? AND targetId=?').all(targetType, targetId);
     const count = this.store.db.prepare('SELECT count(*) AS count FROM comments WHERE targetType=? AND targetId=? AND ' + COMMENT_VISIBLE).get(targetType, targetId)!;
+    // 送花就是一次扣 Token 的兑换，只有一条记录来源；顺手把「我送过没有」一起算出来，
+    // 否则刷新后按钮又回到可点状态，用户只能靠再点一次撞 409 才知道送过了。
+    const flowers = this.store.db.prepare(
+      "SELECT count(*) AS count, sum(handle = ?) AS mine FROM redemptions WHERE itemKey = 'flower' AND targetId = ?",
+    ).get(this.handle ?? '', targetId) as { count: number; mine: number | null };
+    // 举报处置状态：同一人对同一对象只可能有一条未处置的（服务端拦重复），
+    // 关掉/判不成立之后可以再报，所以取最近一条。
+    const report = this.store.db.prepare(
+      'SELECT status FROM reports WHERE reporterHandle = ? AND targetType = ? AND targetId = ? ORDER BY createdAt DESC, rowid DESC LIMIT 1',
+    ).get(this.handle ?? '', targetType, targetId) as { status: 'open' | 'resolved' | 'dismissed' } | undefined;
     return {
       votes: { up, down, total: up + down, upRatio: up + down ? up / (up + down) : 0 },
       currentUserVote: votes.find(v => v.userHandle === this.handle)?.value ?? null,
       favorited: favorites.some(f => f.userHandle === this.handle), favoriteCount: favorites.length, commentCount: Number(count.count),
+      flowerCount: Number(flowers.count), viewerHasFlowered: Number(flowers.mine ?? 0) > 0,
+      viewerReportStatus: report?.status ?? null,
     };
   }
 
