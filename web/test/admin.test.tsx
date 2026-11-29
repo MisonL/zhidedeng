@@ -69,7 +69,11 @@ describe('审核台', () => {
       'POST /api/admin/submissions/sub-1/review': () => { items = []; return { ...submission, status: 'approved' }; },
     });
     await unlock();
+    // 单条「通过」和「全部通过」一样不可撤销（站点 upsert 是整包替换），要二次确认。
     fireEvent.click(await screen.findByRole('button', { name: '通过' }));
+    expect(await screen.findByText(/通过后这个站的内容与报价会被整包替换/)).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'POST', '/api/admin/submissions/sub-1/review')).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: '确认通过' }));
     expect(await screen.findByText('已通过')).toBeInTheDocument();
     const review = callsTo(fetchMock, 'POST', '/api/admin/submissions/sub-1/review');
     expect(review[0].body).toEqual({ status: 'approved' });
@@ -189,10 +193,30 @@ describe('审核台', () => {
     fireEvent.click(await screen.findByRole('tab', { name: /已上线文章/ }));
     expect(await screen.findByText('待审文章标题')).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: '下架' }));
+    // 一键下架会让文章立即从前台消失，和单条「通过」一样要二次确认。
+    fireEvent.click(await screen.findByRole('button', { name: '确认下架' }));
     expect(await screen.findByText(/已下架，可在/)).toBeInTheDocument();
     expect(callsTo(fetchMock, 'POST', '/api/admin/posts/post-1/withdraw')).toHaveLength(1);
     // 操作完自动切到已下架列表，管理员能立刻确认结果
     expect(await screen.findByText('没有已下架的文章')).toBeInTheDocument();
+  });
+
+  it('已下架站点再次投稿时，审核卡片明确告警「通过会重新上线」', async () => {
+    // 已下架的站不在公开目录里，impact 会把它当成「新建站点」；
+    // 一次普通审核就把人工下架的决定覆盖掉，而审核员完全不知情。
+    const downed = { slug: 'downed-1', name: '已下线的示例站', url: 'https://downed.example.com/', removedAt: '2026-11-01T00:00:00.000Z', hasRevert: false };
+    stubApi({
+      'GET /api/admin/submissions': {
+        items: [{
+          ...submission,
+          payload: { ...(submission.payload as object), url: 'https://downed.example.com/' },
+        }],
+        total: 1,
+      },
+      'GET /api/admin/stations/removed': { items: [downed] },
+    });
+    await unlock();
+    expect(await screen.findByText(/该站当前已下架：通过审核会把它重新上线/)).toBeInTheDocument();
   });
 
   it('待审文章列表不提供下架按钮', async () => {
@@ -223,6 +247,7 @@ describe('审核台', () => {
     });
     await unlock();
     fireEvent.click(await screen.findByRole('button', { name: '通过' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认通过' }));
     expect(await screen.findByText('模型已存在')).toBeInTheDocument();
     // 失败不该把已经取到的内容清空。
     expect(within(screen.getByRole('list')).getByText('示例站 · https://a.example.com/')).toBeInTheDocument();

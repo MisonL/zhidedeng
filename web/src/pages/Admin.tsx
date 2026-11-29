@@ -205,6 +205,8 @@ export default function Admin() {
       // 快速切页签时旧请求可能后到，覆盖当前页签的数据。
       // 每个分支各自写状态，中止后就不再落盘。
       if (active === 'submissions') {
+        // 已下架站点列表在待审页也要用：审核卡片要能提示「通过就会重新上线」。
+        admin.listRemovedStations(signal).then(data => { if (!signal?.aborted) setRemoved(data.items); }).catch(() => { /* 取不到只是少一条提示 */ });
         // 每次进待审页都读一次开关：它可能被别人用 curl 打开。
         admin.getSettings(signal).then(data => { if (!signal?.aborted) setAutoApprove(data.autoApprove); }).catch(() => { /* 开关读不到不影响审核 */ });
         const data = await admin.listAllSubmissions('pending', signal);
@@ -528,6 +530,11 @@ export default function Admin() {
    *  - web/agent 投稿明明会**新建**一条站，却提示「更新已有站点」。
    */
   type StationEntry = typeof stationBySlug extends Map<string, infer V> ? V : never;
+  // 已下架站点的 hostname：用来在审核卡片上告警「通过就会重新上线」。
+  const removedStationHosts = new Set((removed ?? []).flatMap(station => {
+    if (!station.url) return [];
+    try { return [new URL(station.url).hostname.toLowerCase().replace(/\.+$/, '')]; } catch { return []; }
+  }));
   const stationIndex = (() => {
     const exact = new Map<string, StationEntry>();
     const grouped = new Map<string, StationEntry>();
@@ -584,7 +591,13 @@ export default function Admin() {
     // 精确命中优先；分组只在飞书渠道兜底——与服务端认领口径一致。
     const target = stationIndex.exact.get(host)
       ?? (item.channel === 'feishu' ? stationIndex.grouped.get(feishuHostnameKey(host)) : undefined);
-    return impact(item, target);
+    const lines = impact(item, target);
+    // 已下架的站不在公开目录里，impact 会把这条当成「新建站点」。可实际上
+    // 通过审核会清掉软删除标记、把一个人为下线的站重新公开——审核员必须知道。
+    if (!target && removedStationHosts.has(host)) {
+      lines.push('⚠ 该站当前已下架：通过审核会把它重新上线（不是新建）');
+    }
+    return lines;
   };
   const pendingPosts = posts ?? [];
   const removedStations = removed ?? [];
@@ -747,12 +760,16 @@ export default function Admin() {
                       </div>
                     )}
                     <div className="tags">
-                      <button
-                        className="btn btn-small btn-red" disabled={busy}
-                        onClick={() => act(() => admin.reviewSubmission(item.id, 'approved'), '已通过')}
-                      >
-                        通过
-                      </button>
+                      {/* 站点 upsert 是整包替换、文章通过会立即公开：这类单条操作
+                          和「全部通过」一样不可撤销，统一要二次确认。 */}
+                      <ConfirmButton
+                        label="通过" tone="red" busy={busy}
+                        description={item.kind === 'station' && item.action === 'upsert'
+                          ? '通过后这个站的内容与报价会被整包替换并立即公开。确认？'
+                          : '通过后内容立即公开。确认？'}
+                        confirmLabel="确认通过"
+                        onConfirm={async () => { await act(() => admin.reviewSubmission(item.id, 'approved'), '已通过'); }}
+                      />
                       <button
                         className="btn btn-small btn-ghost" disabled={busy}
                         onClick={() => setRejecting(rejecting === item.id ? undefined : item.id)}
@@ -904,12 +921,14 @@ export default function Admin() {
                   <p>{post.title}</p>
                   <p className="hint">{post.summary}</p>
                   <div className="tags">
-                    <button
-                      className="btn btn-small btn-red" disabled={busy}
-                      onClick={() => act(async () => { await admin.withdrawPost(post.id); setTab('removedPosts'); }, '已下架，可在「已下架文章」里恢复')}
-                    >
-                      下架
-                    </button>
+                    {/* 一键下架会让文章立即从前台消失，和单条「通过」一样后果重大，
+                        统一要二次确认。 */}
+                    <ConfirmButton
+                      label="下架" tone="red" busy={busy}
+                      description={`下架《${post.title}》后读者立刻看不到。可在「已下架文章」里恢复。确认？`}
+                      confirmLabel="确认下架"
+                      onConfirm={async () => { await act(async () => { await admin.withdrawPost(post.id); setTab('removedPosts'); }, '已下架，可在「已下架文章」里恢复'); }}
+                    />
                     {/* 编辑稿和普通投稿在列表里长得一样，手一滑就会批错。没有这条
                         回退路径，唯一的补救是「下架」——把误操作变成一次内容删除。 */}
                     {post.contentVersion !== undefined && post.contentVersion > 1 && (

@@ -21,7 +21,9 @@ User=root
 Group=root
 Environment=BACKUP_DIR=/var/backups/zhidedeng
 Environment=BACKUP_KEEP=14
-Environment=CONTAINER=zhidedeng
+# 不要写死容器名：docker-compose.yml 里是 zhidedeng-deploy-test。
+# 留空时脚本用 `docker ps` 里名字含 zhidedeng 的运行中容器。
+#Environment=CONTAINER=zhidedeng
 ExecStart=/usr/local/bin/zhidedeng-backup
 #备份最多跑10分钟：库再大也不该更久，卡住要能看见失败。
 TimeoutStartSec=600
