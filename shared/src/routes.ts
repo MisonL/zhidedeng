@@ -41,6 +41,8 @@ export const API_ROUTES = {
   redeemTokens: { method: 'POST', path: '/api/me/tokens/redeem' },
   // 编辑已发布文章：PUT 提交修改（进审核队列），GET 读待审/被拒那一版，
   // DELETE 撤回修改。三个都挂在同一篇文章的 revision 子资源上。
+  // 被拒稿的「改完再投」：复用同一条投稿记录，作者不必把渲染后的正文重新敲一遍。
+  resubmitPost: { method: 'POST', path: '/api/posts/:id/resubmit' },
   submitRevision: { method: 'PUT', path: '/api/posts/:id/revision' },
   getRevision: { method: 'GET', path: '/api/posts/:id/revision' },
   withdrawRevision: { method: 'DELETE', path: '/api/posts/:id/revision' },

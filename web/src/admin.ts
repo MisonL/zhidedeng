@@ -208,6 +208,11 @@ export const admin = {
       method: 'POST', body: { delta, memo },
     }),
   // 已上线文章会越攒越多，服务端按页返回；列表不再带正文（单篇上限 10 万字）。
+  // 自动通过是个「决定内容是否绕开人工」的开关，原来只能在 README 里用 curl 打开，
+  // 审核台看不到它，开过的人也很容易忘记关。
+  getSettings: (signal?: AbortSignal) => request<{ autoApprove: boolean }>('/api/admin/settings', { signal }),
+  setAutoApprove: (autoApprove: boolean) =>
+    request<{ autoApprove: boolean }>('/api/admin/settings', { method: 'POST', body: { autoApprove } }),
   listPosts: (status: string, page = 1, signal?: AbortSignal) =>
     request<{ items: AdminPostRow[]; total: number; page: number; pageSize: number }>(
       `/api/admin/posts?status=${encodeURIComponent(status)}&page=${page}`,

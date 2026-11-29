@@ -2,7 +2,7 @@ import { AVATAR_PRESETS } from '@zhidedeng/shared';
 import type {
   NotificationItem,
   Author, CheckInResponse, Comment, CommentReply, CreateCommentRequest,
-  CreateFeedbackRequest, CreateReportRequest, CurrentUser, Favorite, FavoriteItem, GetCommentsRequest, GetModelsRequest, GetPostsRequest,
+  CreateFeedbackRequest, CreatePostRequest, CreateReportRequest, CurrentUser, Favorite, FavoriteItem, GetCommentsRequest, GetModelsRequest, GetPostsRequest,
   GetRankingsRequest, GetRankingsResponse, GetStationsRequest, InteractionState, ModelDetail,
   Feedback, FeedbackVerdict, GetFeedbackRequest, PaginationQuery, Post, PublicProfile, PutFavoriteRequest, PutFavoriteResponse, PutVoteRequest, PutVoteResponse,
   DeleteAccountRequest, RedeemTokensRequest, SearchResponse, Station, StationDetail, StationOffer, SubmissionStatus, SubmitRevisionRequest, Target, UpdateMeRequest,
@@ -1640,6 +1640,51 @@ export class Service {
       }
       throw error;
     }
+  }
+
+  /**
+   * 被拒稿「改完再投」。
+   *
+   * 原来被拒之后是没有出路的：文章页只显示「未通过审核」，`/posts/:id/edit`
+   * 又要求「只有已通过审核的文章才能编辑」，作者只能把 Markdown 正文重新敲进
+   * `/submit`。这里复用同一条投稿记录：id、链接都不变，改的是内容与状态。
+   */
+  resubmitPost(id: string, input: CreatePostRequest): Post {
+    const row = this.store.db.prepare(
+      "SELECT * FROM submissions WHERE id = ? AND kind = 'post' AND channel = 'web' AND actorHandle = ? AND targetPostId IS NULL",
+    ).get(id, this.user) as Record<string, unknown> | undefined;
+    // 不是自己的、或者根本不是站内投稿：一律 404，理由同 withdrawOwnPost。
+    if (!row) throw new ApiError(404, 'NOT_FOUND', '没有可重新提交的稿子');
+    // 已经重投过（现在是 pending）或已经上线：明确说清楚，而不是让它再进一次队列。
+    if (row.status !== 'rejected') {
+      throw new ApiError(409, 'ALREADY_RESUBMITTED', row.status === 'pending' ? '这条稿子已经在审核了，等结果出来再改' : '这条稿子不处于可重投的状态');
+    }
+    for (const [slug, label, kind] of [
+      [input.stationSlug, '关联中转站', 'station'], [input.modelSlug, '关联模型', 'model'],
+    ] as const) {
+      if (slug && !this.store.get(kind, slug)) throw new ApiError(400, 'INVALID_INPUT', `${label} ${slug} 不存在`);
+    }
+    // 与新建投稿同一套额度：否则「被拒 → 重投」可以无限刷，绕过每小时的投稿上限。
+    this.assertCanSubmitPost();
+    const payload = {
+      kind: input.kind, title: input.title, summary: input.summary, body: input.body,
+      stationSlug: input.stationSlug ?? null, modelSlug: input.modelSlug ?? null,
+    };
+    const serialized = JSON.stringify(payload);
+    const now = this.now();
+    const updated = this.store.transaction(() => {
+      // 在写事务里复核状态：两个标签页同时点重投时，只允许一个把它从 rejected 拉回 pending。
+      const changes = this.store.db.prepare(
+        `UPDATE submissions SET payload = ?, payloadHash = ?, status = 'pending', reason = NULL,
+           reviewedAt = NULL, createdAt = ?, autoApproved = 0
+         WHERE id = ? AND status = 'rejected' AND actorHandle = ? AND channel = 'web'`,
+      ).run(serialized, createHash('sha256').update(serialized).digest('hex'), now.toISOString(), id, this.user) as { changes?: number };
+      if (Number(changes?.changes ?? 0) === 0) throw new ApiError(409, 'ALREADY_RESUBMITTED', '这条稿子已经重新提交过了，请刷新查看状态');
+      return this.store.db.prepare('SELECT * FROM submissions WHERE id = ?').get(id) as Record<string, unknown>;
+    });
+    return this.pendingPost({
+      id, payload, actorHandle: this.user, createdAt: String(updated.createdAt ?? now.toISOString()), status: 'pending',
+    });
   }
 
   /** 读自己那一版待审/最近被拒的修改，用于编辑器回填（被拒时预填被拒那版）。 */

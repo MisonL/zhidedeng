@@ -116,6 +116,8 @@ export const api = {
   getFeedback: (query: { stationSlug: string; page?: number; pageSize?: number }, signal?: AbortSignal) => call('getFeedback', { query, signal }),
   deleteFeedback: (id: string) => call('deleteFeedback', { path: { id } }),
   createPost: (body: CreatePostRequest) => call('createPost', { body }),
+  // 被拒稿改完重投：同一个编辑器、同一条投稿记录（id 走路径）。
+  resubmitPost: (id: string, body: CreatePostRequest) => call('resubmitPost', { path: { id }, body: { ...body, id } }),
   deleteAccount: (body: DeleteAccountRequest) => call('deleteAccount', { body }),
   submitRevision: (id: string, body: Omit<SubmitRevisionRequest, 'id'>) => call('submitRevision', { path: { id }, body: { ...body, id } }),
   getRevision: (id: string, signal?: AbortSignal) => call('getRevision', { path: { id }, signal }),

@@ -37,6 +37,7 @@ export default function PostDetail() {
         <p className="demo-notice" role="note">
           未通过审核，目前只有你自己看得到
           {state.data.reviewReason ? `：${state.data.reviewReason}` : ''}
+          {' '}改完可以<Link to={`/posts/${id}/edit`}>修改后重投</Link>。
         </p>
       )}
       <article className="module page article">
@@ -78,9 +79,12 @@ export default function PostDetail() {
                     && !post.author.nickname.startsWith('已注销用户') && (
                     <FlowerButton postId={post.id} />
                   )}
-                  {/* 作者本人才能编辑，且只有已上线的文章有「修改」可言。 */}
-                  {post.status === 'approved' && me.data?.handle === post.author.handle && (
-                    <Link className="text-btn" to={`/posts/${post.id}/edit`}>编辑</Link>
+                  {/* 作者本人才能编辑。被拒稿也要能进编辑器——那是它唯一能修好
+                      再投的地方，否则作者只能把正文重新敲一遍。 */}
+                  {me.data?.handle === post.author.handle && (post.status === 'approved' || post.status === 'rejected') && (
+                    <Link className="text-btn" to={`/posts/${post.id}/edit`}>
+                      {post.status === 'rejected' ? '修改后重投' : '编辑'}
+                    </Link>
                   )}
                   {post.revisedAt && (
                     <span className="article-revised num">更新于 {formatDate(post.revisedAt)}</span>

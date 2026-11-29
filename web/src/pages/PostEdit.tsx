@@ -79,6 +79,18 @@ export default function PostEdit() {
     setSubmitting(true);
     setServerError(undefined);
     try {
+      // 被拒的**新稿**（从没上过线）没有「修订」可提：它自己就是一条被拒的投稿。
+      // 原来这里没有分支，作者唯一的路是把 Markdown 正文重新敲进 /submit。
+      if (post.data?.status === 'rejected') {
+        await api.resubmitPost(id, {
+          kind, title, summary, body,
+          stationSlug: form.stationSlug || undefined,
+          modelSlug: form.modelSlug || undefined,
+        });
+        toast('已重新提交，等审核通过后上线');
+        navigate('/me?tab=posts');
+        return;
+      }
       await api.submitRevision(id, {
         kind, title, summary, body,
         stationSlug: form.stationSlug || null,
@@ -122,7 +134,9 @@ export default function PostEdit() {
       <header className="page-head">
         <h1 className="page-title">编辑文章</h1>
         <p className="page-sub">
-          改动要经过审核才会生效，<strong>这期间线上仍是现在这一版</strong>，读者看不到草稿。
+          {post.data?.status === 'rejected'
+            ? '这篇没通过审核。改完重新提交即可，还是同一条稿子。'
+            : <>改动要经过审核才会生效，<strong>这期间线上仍是现在这一版</strong>，读者看不到草稿。</>}
         </p>
       </header>
       <AsyncView state={post}>
@@ -131,8 +145,9 @@ export default function PostEdit() {
           if (current.author.handle !== me.data?.handle) {
             return <Empty title="只能编辑自己的文章" action={{ to: `/posts/${id}`, label: '回到文章' }} />;
           }
-          if (current.status !== 'approved') {
-            return <Empty title="只有已通过审核的文章才能编辑" action={{ to: `/posts/${id}`, label: '回到文章' }} />;
+          // 被拒稿同样要能改：它是作者唯一能修好再投的地方。
+          if (current.status !== 'approved' && current.status !== 'rejected') {
+            return <Empty title="这篇还在审核中，暂时不能编辑" action={{ to: `/posts/${id}`, label: '回到文章' }} />;
           }
           return (
             <>
@@ -172,7 +187,7 @@ export default function PostEdit() {
                 />
                 {serverError && <p className="form-error" role="alert">{serverError}</p>}
                 <button type="submit" className="btn btn-red submit-btn" disabled={submitting || Boolean(pending)}>
-                  {submitting ? '提交中…' : pending ? '有一版在审核中' : '提交修改'}
+                  {submitting ? '提交中…' : pending ? '有一版在审核中' : post.data?.status === 'rejected' ? '重新提交' : '提交修改'}
                 </button>
                 <p className="hint">
                   <Link to={`/posts/${id}`}>回到文章</Link>。当前版本第 {current.contentVersion ?? 1} 版

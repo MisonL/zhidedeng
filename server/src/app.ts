@@ -1010,6 +1010,13 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
     }
   }, { clearSessionCookie: true });
   route('getMyFavorites', z.strictObject(pagination), (service, input) => service.getMyFavorites(input));
+  // 被拒稿改完重投。字段与新建投稿同一套（作者在同一个编辑器里改）。
+  route('resubmitPost', z.strictObject({
+    id: identifier,
+    kind, title: z.string().trim().min(1).max(200), summary: z.string().trim().min(1).max(1000),
+    body: z.string().min(1).max(100_000).refine(body => body.trim().length > 0),
+    stationSlug: identifier.optional(), modelSlug: identifier.optional(),
+  }), (service, input) => service.resubmitPost(input.id, input));
   route('getMyPosts', z.strictObject(pagination), (service, input) => service.getMyPosts(input));
   route('getVendors', z.strictObject(pagination), (service, input) => service.getVendors(input));
   route('getModels', z.strictObject({ ...pagination, vendor: identifier.optional(), q: queryText }), (service, input) => service.getModels(input));

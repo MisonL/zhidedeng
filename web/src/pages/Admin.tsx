@@ -169,6 +169,8 @@ export default function Admin() {
   const [reportTotal, setReportTotal] = useState(0);
   const [reportCursor, setReportCursor] = useState<string | null>(null);
   const [moreReports, setMoreReports] = useState(false);
+  // 自动通过状态：常驻显示。开着的时候「待审投稿 0」并不代表同步正常。
+  const [autoApprove, setAutoApprove] = useState<boolean>();
   const [error, setError] = useState<string>();
   const [message, setMessage] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -203,6 +205,8 @@ export default function Admin() {
       // 快速切页签时旧请求可能后到，覆盖当前页签的数据。
       // 每个分支各自写状态，中止后就不再落盘。
       if (active === 'submissions') {
+        // 每次进待审页都读一次开关：它可能被别人用 curl 打开。
+        admin.getSettings(signal).then(data => { if (!signal?.aborted) setAutoApprove(data.autoApprove); }).catch(() => { /* 开关读不到不影响审核 */ });
         const data = await admin.listAllSubmissions('pending', signal);
         if (!signal?.aborted) setSubmissions(data);
       }
@@ -619,6 +623,25 @@ export default function Admin() {
           账号
         </button>
       </div>
+      {autoApprove !== undefined && (
+        <p className={autoApprove ? 'demo-notice' : 'hint'} role="note">
+          {autoApprove ? (
+            <>
+              自动通过<strong>已开启</strong>：同步进来的站点/投稿会直接上线，不经人工审核。
+              「待审投稿 0」不代表同步正常。
+              <button
+                type="button" className="text-btn" disabled={busy}
+                onClick={() => act(async () => {
+                  const next = await admin.setAutoApprove(false);
+                  setAutoApprove(next.autoApprove);
+                }, '已关闭自动通过')}
+              >
+                关闭自动通过
+              </button>
+            </>
+          ) : '自动通过已关闭（内容需要人工审核）。'}
+        </p>
+      )}
       {/* 退出不是页签：它不切换内容区，放在 tablist 外面，否则读屏会把它
           念成一个「当前未选中」的页签。 */}
       <div className="tags">

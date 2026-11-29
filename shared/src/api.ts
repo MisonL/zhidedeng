@@ -557,6 +557,13 @@ export interface CreatePostRequest {
   modelSlug?: string;
 }
 export type CreatePostResponse = Post;
+/**
+ * 被拒稿改完重投：字段与新建投稿同一套。
+ * `id` 来自路径（`/api/posts/:id/resubmit`），由服务端合并进请求体，
+ * 客户端调用 `api.resubmitPost(id, body)` 时自动带上。
+ */
+export interface ResubmitPostRequest extends CreatePostRequest { id: string }
+export type ResubmitPostResponse = Post;
 
 export interface PutVoteRequest extends Target { value: VoteValue }
 export interface PutVoteResponse extends Target {
@@ -718,6 +725,7 @@ export interface ApiContracts {
   deleteFeedback: { request: DeleteFeedbackRequest; response: ApiResponse<{ id: string; deleted: true }> };
   getPost: { request: GetPostRequest; response: ApiResponse<GetPostResponse> };
   createPost: { request: CreatePostRequest; response: ApiResponse<CreatePostResponse> };
+  resubmitPost: { request: ResubmitPostRequest; response: ApiResponse<ResubmitPostResponse> };
   deleteAccount: { request: DeleteAccountRequest; response: ApiResponse<DeleteAccountResponse> };
   getMyTokens: { request: GetMyTokensRequest; response: ApiResponse<GetMyTokensResponse> };
   getTokenLedger: { request: GetTokenLedgerRequest; response: ApiResponse<GetTokenLedgerResponse> };

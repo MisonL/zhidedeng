@@ -45,6 +45,64 @@ const revisionOf = async (who: Caller, id: string) => await (await who.call('GET
   revision: { submissionId: string; status: string; payload: { title: string }; reviewReason: string | null } | null;
 };
 
+describe('被拒稿改完重投', () => {
+  const resubmit = (who: Caller, id: string, body: Record<string, unknown>) =>
+    who.call('POST', `/api/posts/${id}/resubmit`, body);
+
+  async function rejectedDraft(who: Caller, title = '初稿') {
+    const created = await who.call('POST', '/api/posts', { kind: 'community', title, summary: '原始摘要', body: '原始正文' });
+    expect(created.status).toBe(200);
+    const id = (await created.json() as { id: string }).id;
+    const reviewed = await server.app.request(`/api/admin/posts/${id}/review`, {
+      method: 'POST', headers: bearer, body: JSON.stringify({ status: 'rejected', reason: '题材不合适' }),
+    });
+    expect(reviewed.status).toBe(200);
+    return id;
+  }
+
+  it('被拒之后可以改完重投：同一条稿子回到待审，理由清空', async () => {
+    // 回归：被拒之后没有出路——文章页只显示「未通过审核」，
+    // /posts/:id/edit 又要求「只有已通过审核的文章才能编辑」，
+    // 作者只能把 Markdown 正文重新敲进 /submit。
+    const alice = await account('alice');
+    const id = await rejectedDraft(alice);
+    // 用作者身份读：被拒稿只有作者自己看得见（匿名读是 404，这正是预期）。
+    expect((await alice.call('GET', `/api/posts/${id}`)).status).toBe(200);
+    expect(((await (await alice.call('GET', `/api/posts/${id}`)).json()) as { status: string }).status).toBe('rejected');
+
+    const resubmitted = await resubmit(alice, id, { kind: 'community', title: '改好的稿子', summary: '新摘要', body: '新正文' });
+    expect(resubmitted.status).toBe(200);
+    expect(await resubmitted.json()).toMatchObject({ id, title: '改好的稿子', status: 'pending' });
+    expect(((await (await alice.call('GET', `/api/posts/${id}`)).json()) as { status: string }).status).toBe('pending');
+    // 旧理由必须清掉，否则作者同时看到「审核中」和上次的驳回原因。
+    const row = server.db.prepare('SELECT reason, payload FROM submissions WHERE id = ?').get(id) as { reason: string | null; payload: string };
+    expect(row.reason).toBeNull();
+    expect(JSON.parse(row.payload)).toMatchObject({ title: '改好的稿子' });
+    // 审核台重新看得到它。
+    const pending = await server.app.request('/api/admin/submissions?status=pending', { headers: bearer });
+    expect(((await pending.json()) as { items: Array<{ id: string }> }).items.some(item => item.id === id)).toBe(true);
+  });
+
+  it('重投只对自己的被拒稿有效：别人的 404，重复点 409', async () => {
+    const alice = await account('alice');
+    const bob = await account('bob');
+    const id = await rejectedDraft(alice);
+    const body = { kind: 'community', title: '抢改', summary: '摘要', body: '正文' };
+    expect((await resubmit(bob, id, body)).status).toBe(404);
+    expect((await resubmit(alice, id, body)).status).toBe(200);
+    // 两个标签页同时点重投：只能有一个把它从 rejected 拉回 pending。
+    expect((await resubmit(alice, id, body)).status).toBe(409);
+  });
+
+  it('已上线的文章不走重投：明确告诉作者去用「编辑」', async () => {
+    const alice = await account('alice');
+    const id = await published(alice);
+    const result = await resubmit(alice, id, { kind: 'community', title: 'x', summary: 'y', body: 'z' });
+    expect(result.status).toBe(409);
+    expect(JSON.stringify(await result.json())).toContain('不处于可重投的状态');
+  });
+});
+
 describe('编辑已发布文章', () => {
   it('提交修改后线上仍是旧版，作者能看到待审状态', async () => {
     const alice = await account('alice');
