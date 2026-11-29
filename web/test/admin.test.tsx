@@ -322,6 +322,34 @@ describe('审核台的批量语义', () => {
     expect(screen.queryByText(/^已通过 1 条$/)).not.toBeInTheDocument();
   });
 
+  it('账号运维页可以禁用账号、恢复账号、重置密码（不再只能手打 curl）', async () => {
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'POST /api/admin/users/alice/disable': { handle: 'alice', disabled: true },
+      'POST /api/admin/accounts/reset-password': { ok: true, handle: 'alice', revokedSessions: 2, revokedAgentTokens: 1 },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: '账号' }));
+    fireEvent.change(screen.getByLabelText('用户名'), { target: { value: 'alice' } });
+
+    // 禁用是破坏性操作：二次确认，且确认前不发请求。
+    fireEvent.click(screen.getByRole('button', { name: '禁用账号' }));
+    expect(callsTo(fetchMock, 'POST', '/api/admin/users/alice/disable')).toHaveLength(0);
+    fireEvent.click(await screen.findByRole('button', { name: '确认禁用' }));
+    expect(await screen.findByText('已禁用 alice')).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'POST', '/api/admin/users/alice/disable')[0].body).toEqual({ disabled: true });
+
+    fireEvent.click(screen.getByRole('button', { name: '恢复账号' }));
+    expect(await screen.findByText('已恢复 alice')).toBeInTheDocument();
+
+    // 重置密码：结果里带回吊销数量，管理员能确认「旧会话真的失效了」。
+    fireEvent.change(screen.getByLabelText('新密码'), { target: { value: 'a-strong-password-42' } });
+    fireEvent.click(screen.getByRole('button', { name: '重置密码' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认重置' }));
+    expect(await screen.findByText(/吊销 2 个会话、1 个 Agent 凭证/)).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'POST', '/api/admin/accounts/reset-password')[0].body).toEqual({ username: 'alice', newPassword: 'a-strong-password-42' });
+  });
+
   it('操作记录页签列出「谁、什么动作、对什么」，并支持署名', async () => {
     stubApi({
       'GET /api/admin/submissions': { items: [], total: 0 },

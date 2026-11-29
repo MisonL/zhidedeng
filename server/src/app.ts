@@ -476,6 +476,7 @@ export function buildApp(store: Store, now: () => Date, options: AppOptions = {}
     });
     // 只记账号与吊销数量，不记密码。
     console.info(JSON.stringify({ event: 'admin.reset-password', handle, ...revoked }));
+    audit(c, 'account.reset-password', handle, revoked);
     return c.json({ ok: true, handle, revokedSessions: revoked.sessions, revokedAgentTokens: revoked.agentTokens });
   });
   app.get('/api/admin/settings', c => c.json({ autoApprove: autoApproveEnabled(store) }));

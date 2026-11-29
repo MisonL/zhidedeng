@@ -61,6 +61,67 @@ function impact(submission: SubmissionRecord, current: Station | undefined): str
   return lines;
 }
 
+/** 禁用/启用、重置密码。两件都是「账号层面」的运维动作，与加减 Token 放同一页。 */
+function AccountOps() {
+  const [target, setTarget] = useState('');
+  const [disabled, setDisabled] = useState(true);
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string>();
+  const [error, setError] = useState<string>();
+
+  async function run(task: () => Promise<string>) {
+    setBusy(true); setError(undefined); setMessage(undefined);
+    try { setMessage(await task()); } catch (cause) { setError((cause as Error).message); } finally { setBusy(false); }
+  }
+
+  return (
+    <section className="module page" aria-label="账号运维">
+      <h2 className="section-title">账号运维</h2>
+      <p className="hint">禁用会立刻踢掉该账号的所有会话；重置密码会同时吊销会话与 Agent 凭证（密码本身不会被记录）。</p>
+      <div className="field">
+        <label className="field-label" htmlFor="ops-handle">用户名</label>
+        <input id="ops-handle" value={target} maxLength={64} onChange={event => setTarget(event.target.value.trim())} placeholder="注册时的用户名" />
+      </div>
+      <div className="tags">
+        <ConfirmButton
+          label="禁用账号" tone="red" busy={busy}
+          description={`禁用 ${target || '（请先填用户名）'} 后，该账号立刻下线且无法登录。确认？`}
+          confirmLabel="确认禁用"
+          onConfirm={async () => { await run(async () => { await admin.setUserDisabled(target, true); return `已禁用 ${target}`; }); }}
+        />
+        <button
+          type="button" className="btn btn-small btn-ghost" disabled={busy || !target}
+          onClick={() => run(async () => { await admin.setUserDisabled(target, false); return `已恢复 ${target}`; })}
+        >
+          恢复账号
+        </button>
+      </div>
+      <div className="field">
+        <label className="field-label" htmlFor="ops-password">新密码</label>
+        <input
+          id="ops-password" type="password" value={password} maxLength={128} autoComplete="new-password"
+          onChange={event => setPassword(event.target.value)}
+        />
+      </div>
+      <ConfirmButton
+        label="重置密码" tone="red" busy={busy || !target || password.length === 0}
+        description={`把 ${target || '（请先填用户名）'} 的密码改成新密码，并吊销该账号全部会话与 Agent 凭证。确认？`}
+        confirmLabel="确认重置"
+        onConfirm={async () => {
+          await run(async () => {
+            const result = await admin.resetPassword(target, password);
+            setPassword('');
+            return `已重置 ${result.handle}：吊销 ${result.revokedSessions} 个会话、${result.revokedAgentTokens} 个 Agent 凭证`;
+          });
+        }}
+      />
+      {error && <p className="form-error" role="alert">{error}</p>}
+      {message && <p className="form-success" role="status">{message}</p>}
+    </section>
+  );
+}
+
 type Tab = 'submissions' | 'posts' | 'published' | 'removed' | 'removedPosts' | 'revertible' | 'reports' | 'accounts' | 'audit';
 
 /**
@@ -1087,7 +1148,10 @@ export default function Admin() {
       )}
 
       {tab === 'accounts' && (
-        <TokenAdjust handle="" />
+        <>
+          <TokenAdjust handle="" />
+          <AccountOps />
+        </>
       )}
 
       {tab === 'accounts' && (

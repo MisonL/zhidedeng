@@ -232,6 +232,13 @@ export const admin = {
   // 已上线文章会越攒越多，服务端按页返回；列表不再带正文（单篇上限 10 万字）。
   // 自动通过是个「决定内容是否绕开人工」的开关，原来只能在 README 里用 curl 打开，
   // 审核台看不到它，开过的人也很容易忘记关。
+  // 账号运维：禁用/启用、重置密码。原来只能手打 curl，用户名打错还会改到别人账号。
+  setUserDisabled: (handle: string, disabled: boolean) =>
+    request<{ handle: string; disabled: boolean }>(`/api/admin/users/${encodeURIComponent(handle)}/disable`, { method: 'POST', body: { disabled } }),
+  resetPassword: (username: string, newPassword: string) =>
+    request<{ ok: true; handle: string; revokedSessions: number; revokedAgentTokens: number }>(
+      '/api/admin/accounts/reset-password', { method: 'POST', body: { username, newPassword } },
+    ),
   getSettings: (signal?: AbortSignal) => request<{ autoApprove: boolean }>('/api/admin/settings', { signal }),
   // 操作记录：谁、什么时候、对什么、做了什么。分页用游标（按 at,rowid 倒序）。
   listAudit: (cursor?: string | null, signal?: AbortSignal) =>
