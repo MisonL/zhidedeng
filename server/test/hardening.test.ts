@@ -1071,11 +1071,12 @@ describe('改密码', () => {
 describe('签到限流', () => {
   it('连续签到超限后返回 429，冷却后恢复', async () => {
     // 签到一天只能成功一次，但每次调用都要走事务和写库。
-    // 没有闸门时脚本可以循环打点压库，这里补上 5 次/小时的限制。
+    // 没有闸门时脚本可以循环打点压库；额度是 10 次/小时（失败也计数——
+    // 「今天已签」的重试同样要开事务，正是限流要挡的东西）。
     await register('alice');
     const session = await login('alice', PASSWORD);
     const cookie = session.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
-    for (let index = 0; index < 5; index++) {
+    for (let index = 0; index < 10; index++) {
       const response = await server.app.request('/api/me/checkin', { method: 'POST', headers: { cookie, 'content-type': 'application/json' } });
       expect(response.status).toBeLessThan(500);
     }

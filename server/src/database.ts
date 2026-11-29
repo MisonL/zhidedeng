@@ -308,13 +308,28 @@ export type SqlRow = Record<string, unknown>;
 export class Store {
   readonly db: SqlDatabase;
   readonly transaction: <T>(action: () => T) => T;
+  /**
+   * 只读事务：`BEGIN DEFERRED`，拿一致的读快照，但不抢写锁。
+   *
+   * 必须走这里而不是自己 prepare('BEGIN DEFERRED')：那样绕过了事务深度记账，
+   * 一旦 COMMIT 失败（提交瞬间有写入会返回 BUSY）或回调里又调了 transaction()，
+   * 连接上会留着一个没人认领的事务，此后该进程所有写请求都报
+   * "cannot start a transaction within a transaction"，直到重启。
+   */
+  readonly readTransaction: <T>(action: () => T) => T;
   /** 当前是否已在事务里。只读函数据此决定要不要自己开读事务，避免嵌套。 */
   readonly inTransaction: () => boolean;
 
-  constructor(db: SqlDatabase, transaction: <T>(action: () => T) => T, inTransaction: () => boolean = () => false) {
+  constructor(
+    db: SqlDatabase,
+    transaction: <T>(action: () => T) => T,
+    inTransaction: () => boolean = () => false,
+    readTransaction: <T>(action: () => T) => T = action => action(),
+  ) {
     this.inTransaction = inTransaction;
     this.db = db;
     this.transaction = transaction;
+    this.readTransaction = readTransaction;
   }
 
   /** 在线条目。已下架的不出现，所有对外读取路径都走这里。 */

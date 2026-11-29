@@ -207,8 +207,12 @@ export const admin = {
     request<{ handle: string; balance: number }>(`/api/admin/accounts/${encodeURIComponent(handle)}/tokens`, {
       method: 'POST', body: { delta, memo },
     }),
-  listPosts: (status: string, signal?: AbortSignal) =>
-    request<{ items: AdminPostRow[] }>(`/api/admin/posts?status=${encodeURIComponent(status)}`, { signal }),
+  // 已上线文章会越攒越多，服务端按页返回；列表不再带正文（单篇上限 10 万字）。
+  listPosts: (status: string, page = 1, signal?: AbortSignal) =>
+    request<{ items: AdminPostRow[]; total: number; page: number; pageSize: number }>(
+      `/api/admin/posts?status=${encodeURIComponent(status)}&page=${page}`,
+      { signal },
+    ),
   // 拒绝必须带理由，与服务端的强制校验保持一致（不带会被 400 挡回来）。
   reviewPost: (id: string, status: 'approved' | 'rejected', reason?: string) =>
     request<{ id: string; status: string }>(`/api/admin/posts/${encodeURIComponent(id)}/review`, {

@@ -82,16 +82,17 @@ describe('站点一句话反馈', () => {
     expect(await again.json()).toMatchObject({ error: { code: 'ALREADY_FEEDBACK' } });
   });
 
-  it('每天 20 条封顶，第二天恢复', async () => {
+  it('每个自然日最多 20 条，跨过零点就恢复（不是滚动 24 小时）', async () => {
     const slug = await withStation();
     const alice = await account('alice');
     // 造 20 个站，一天之内每个站各留一条。
     // 导入是全量替换，所以要一次导完。
     await importStations(['real-station', ...Array.from({ length: 20 }, (_, index) => `station-${index}`)]);
+    // 从当天 00:30（上海）开始，每条推进 61 分钟：20 条落在同一个自然日 20:50，
+    // 既避开「每小时 5 条」的窗口，又不会跨零点。
+    clock = new Date('2026-11-24T16:30:00.000Z');
     for (let index = 0; index < 20; index++) {
       const other = `sub-station-${index}`;
-      // 每条之间推进 61 分钟：严格大于一小时窗口，专测每日配额。
-      // 之前用 13 分钟，其实一直是在撞「每小时 5 条」，根本没测到每天 20 条。
       clock = new Date(clock.getTime() + 3_660_000);
       expect((await alice.call('POST', '/api/feedback', { stationSlug: other, verdict: 'works', content: `第 ${index} 条` })).status).toBe(200);
     }
@@ -99,7 +100,9 @@ describe('站点一句话反馈', () => {
     expect(blocked.status).toBe(429);
     expect(await blocked.json()).toMatchObject({ error: { code: 'RATE_LIMITED' } });
 
-    clock = new Date(clock.getTime() + 86_400_000);
+    // 只推进到第二天凌晨 01:10（跨过零点 2 小时 20 分），配额就该恢复。
+    // 若按滚动 24 小时算，这里仍然是 429——正是这条用例要钉住的区别。
+    clock = new Date('2026-11-25T17:10:00.000Z');
     expect((await alice.call('POST', '/api/feedback', { stationSlug: slug, verdict: 'works', content: '第二天' })).status).toBe(200);
   });
 

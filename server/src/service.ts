@@ -17,7 +17,7 @@ import type { PostRecord, StationRecord } from './database.ts';
 // submissions.ts 不 import service.ts，这个方向是单向的。
 import { enqueueSubmission, findStation, hostnameOf, materializedPostId } from './submissions.ts';
 import { recordPostEvent, rejectPendingEdits } from './moderation.ts';
-import { appendLedger, balanceOf, entitlementsOf, ledgerOf, monthlyUsed, redeem, TOKEN_ITEMS } from './tokens.ts';
+import { appendLedger, balanceOf, entitlementsOf, ledgerOf, monthlyUsed, redeem, shanghaiDayRange, TOKEN_ITEMS } from './tokens.ts';
 
 const dayMs = 86400000;
 /** 注销后的署名前缀。文案与注销页、管理台保持一致。 */
@@ -388,6 +388,7 @@ export class Service {
   private cachedOffers?: StationOffer[];
   private cachedMarketOffers?: StationOffer[];
   private cachedDemoStations?: Set<string>;
+  private cachedHasRealMarket?: boolean;
   private cachedOffersByStation?: Map<string, StationOffer[]>;
   private offers(): StationOffer[] {
     // 只算在线站点的报价。下架是软删除，报价行仍在库里（恢复时要原样拿回来），
@@ -417,26 +418,34 @@ export class Service {
       // LEFT JOIN 而不是 JOIN：站点实体被物理删掉、报价行还残留时（外键只在
       // 应用层维护，没有数据库约束），这条报价仍然算「真实数据存在过」。
       // 用 JOIN 会漏掉它，然后纯演示分支把虚构价当回市场行情。
-      // 「曾经有过真实数据」有两个来源，缺一不可：
-      // ① 有真实站点的报价行（LEFT JOIN 覆盖站点实体被物删、报价残留的孤儿行）；
-      // ② 有非演示站点实体本身——真实站最后一版投稿把 offers 清空后，库里就
-      //    一条真实报价都不剩了，只按报价判断会让虚构价重新变成市场行情。
-      const everReal = this.store.db.prepare(
-        `SELECT 1 AS found FROM offers AS offer
-           LEFT JOIN entities AS station ON station.kind = 'station' AND station.id = offer.stationSlug
-          WHERE station.id IS NULL
-             OR COALESCE(json_extract(station.data, '$.source'), 'user') != 'demo'
-         UNION ALL
-         SELECT 1 FROM entities
-          WHERE kind = 'station' AND COALESCE(json_extract(data, '$.source'), 'user') != 'demo'
-         LIMIT 1`,
-      ).get() !== undefined;
+      const everReal = this.hasRealMarket();
       if (everReal) return this.offers().filter(offer => !this.demoStations().has(offer.stationSlug));
       // 没有真实报价时把演示报价留下：纯演示环境里这就是全部内容。
       const all = this.offers();
       const real = all.filter(offer => !this.demoStations().has(offer.stationSlug));
       return real.length > 0 ? real : all;
     })();
+  }
+
+  /**
+   * 库里是否曾经有过真实市场数据。
+   *
+   * 两个来源缺一不可：① 有真实站点的报价行（LEFT JOIN 覆盖站点实体被物删、
+   * 报价残留的孤儿行）；② 有非演示站点实体本身——真实站最后一版投稿把
+   * offers 清空后，库里一条真实报价都不剩，只按报价判断会让虚构价重新变成
+   * 市场行情。缓存按请求存活，与 marketOffers 的缓存同寿。
+   */
+  private hasRealMarket(): boolean {
+    return this.cachedHasRealMarket ??= this.store.db.prepare(
+      `SELECT 1 AS found FROM offers AS offer
+         LEFT JOIN entities AS station ON station.kind = 'station' AND station.id = offer.stationSlug
+        WHERE station.id IS NULL
+           OR COALESCE(json_extract(station.data, '$.source'), 'user') != 'demo'
+       UNION ALL
+       SELECT 1 FROM entities
+        WHERE kind = 'station' AND COALESCE(json_extract(data, '$.source'), 'user') != 'demo'
+       LIMIT 1`,
+    ).get() !== undefined;
   }
 
   /** 演示站的 slug 集合。一次查询，比把整张站点表 JSON.parse 一遍便宜。 */
@@ -1187,7 +1196,12 @@ export class Service {
 
     const now = this.now();
     const hourAgo = new Date(now.getTime() - 3_600_000).toISOString();
-    const dayAgo = new Date(now.getTime() - 86_400_000).toISOString();
+    // 「今天」必须是自然日（Asia/Shanghai），不是滚动 24 小时：文案写的是
+    // 「明天再来」「今天已经留过」，按滚动窗口算的话，昨天 23:00 留过、今天
+    // 09:00 就会被拒，而用户昨天确实没在今天留过；日配额也要等满 24 小时，
+    // 按文案行动仍然被拒。与签到/送花的日界保持同一口径。
+    const { start: dayStart } = shanghaiDayRange(now);
+    const dayAgo = dayStart;
     // 配额一律数**含墓碑**的行：作者删掉不该把额度退回来，否则
     // 「提交 → 删除 → 再提交」就能无限刷，一次删除等于一次配额重置。
     const count = (since: string, extra = '', params: string[] = []) => Number(this.store.db.prepare(
@@ -1796,12 +1810,17 @@ export class Service {
     }
     if (query.tab === 'station') {
       // 12 条够用，直接复用 /stations 的 score 排序，避免两处各算一套分。
-      const page = this.getStations({ sort: 'score', page: 1, pageSize: 12 });
-      return {
-        tab: 'station',
-        items: page.items.map((station, index) => ({ rank: index + 1, station })),
-        total: page.total, page: 1, pageSize: 12,
-      };
+      // 但**不能写死 page/pageSize**：首页排行榜传 pageSize=6，其它三个页签都按
+      // 6 条返回，只有这里回 12 条、还把 page 硬编成 1——同一格里格子数不一样，
+      // 翻页也永远是同一批。和其它页签一样交给 paginate 处理。
+      // 有真实数据时，演示站不该出现在「中转站榜」里：它的 0.35x 是虚构的，
+      // score 里的 1/lowestRate 加分会让它排到真实站前面。站点目录（/stations）
+      // 仍保留演示站并标「演示」——那是「这里有哪些站」的清单，不是排名。
+      const stations = this.getStations({ sort: 'score', page: 1, pageSize: 10_000 }).items
+        .filter(station => !(this.hasRealMarket() && station.source === 'demo'))
+        .slice(0, 12);
+      const ranked = stations.map((station, index) => ({ rank: index + 1, station }));
+      return { tab: 'station', ...paginate(ranked, { ...query, pageSize: Math.min(query.pageSize ?? 12, 12) }) };
     }
     // 专家榜同样：up 数与篇数各用一条聚合查询算，再只组装上榜的 12 条。
     const records = this.approvedPosts();

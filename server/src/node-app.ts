@@ -98,7 +98,28 @@ export function openStore(db: DatabaseSync) {
     } finally {
       depth = 0;
     }
-  }, () => depth > 0);
+  }, () => depth > 0, action => {
+    // 已经在事务里（含外层写事务）：直接用外层快照，别再开一个。
+    if (depth > 0) return action();
+    db.exec('BEGIN DEFERRED');
+    depth = 1;
+    try {
+      const result = action();
+      try {
+        db.exec('COMMIT');
+      } catch (error) {
+        // COMMIT 失败时事务可能还开着：显式回滚，绝不把残留事务留给下一个请求。
+        try { db.exec('ROLLBACK'); } catch { /* 已经没有活动事务 */ }
+        throw error;
+      }
+      return result;
+    } catch (error) {
+      try { db.exec('ROLLBACK'); } catch { /* 同上 */ }
+      throw error;
+    } finally {
+      depth = 0;
+    }
+  });
   return store;
 }
 

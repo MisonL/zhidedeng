@@ -34,8 +34,11 @@ const SHORT = 'public, max-age=3600';
 export function mountWeb<E extends Env>(app: Hono<E>, webRoot: string, store: Store, publicOrigin?: string) {
   const file = serveStatic({ root: webRoot });
   const notFound = async () => {};
-  // 读一次缓存起来：index.html 只有一个，且只在构建时变；每次请求都读盘没必要。
-  const shell = () => readFileSync(join(webRoot, 'index.html'), 'utf8');
+  // 读一次缓存起来：index.html 只有一个，且只在构建时变；每次请求都同步读盘
+  // 等于给每个 SPA 详情页加一次阻塞 IO（单进程下会顶住整个事件循环）。
+  // 构建产物更新会重启/重建容器，缓存不需要失效机制。
+  let shellCache: string | undefined;
+  const shell = () => shellCache ??= readFileSync(join(webRoot, 'index.html'), 'utf8');
 
   // 引擎入口。放在静态文件之前，否则 `/sitemap.xml` 会先被 serveStatic 找一遍再回退成 SPA。
   app.get('/sitemap.xml', c => {

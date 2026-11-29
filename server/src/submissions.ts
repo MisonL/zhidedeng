@@ -418,13 +418,10 @@ export function listSubmissions(store: Store, input: {
       .all(...params, pageSize, (page - 1) * pageSize);
     return { items: rows.map(submissionRecord), total, page, pageSize };
   };
-  if (store.inTransaction()) return read();
-  store.db.prepare('BEGIN DEFERRED').run();
-  try {
-    return read();
-  } finally {
-    store.db.prepare('COMMIT').run();
-  }
+  // 走 store.readTransaction：它参与事务深度记账，COMMIT 失败会显式回滚。
+  // 早先这里自己 BEGIN DEFERRED，COMMIT 撞上并发写就会在连接上留下一个
+  // 没人认领的事务，之后该进程所有写请求全 500，直到重启。
+  return store.readTransaction(read);
 }
 
 /** 从站点 url 取归一化 hostname，用于判断某个 slug 是不是同一个站点。 */

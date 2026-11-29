@@ -1190,20 +1190,29 @@ describe('列表接口在写锁被占用时仍可读', () => {
 
   it('事务外调用时确实用只读事务，而不是把写锁也抢过来', async () => {
     await submit([stationItem('readtx2.example.com')]);
+    // BEGIN 走 db.exec（事务边界不该用 prepare），所以两个入口都要挂探针。
     const statements: string[] = [];
     const realPrepare = server.db.prepare.bind(server.db);
+    const realExec = server.db.exec.bind(server.db);
     server.db.prepare = function (sql: string) {
       statements.push(sql);
       return realPrepare(sql);
     } as typeof server.db.prepare;
+    server.db.exec = function (sql: string) {
+      statements.push(sql);
+      return realExec(sql);
+    } as typeof server.db.exec;
     try {
       listSubmissions(store, { status: 'pending', pageSize: 50 });
     } finally {
       server.db.prepare = realPrepare as typeof server.db.prepare;
+      server.db.exec = realExec as typeof server.db.exec;
     }
     // 必须是 DEFERRED：换成 IMMEDIATE 会在「有人正在写」时让列表接口一起 503。
     expect(statements.some(sql => /^\s*BEGIN\s+DEFERRED/i.test(sql))).toBe(true);
     expect(statements.some(sql => /^\s*BEGIN\s+IMMEDIATE/i.test(sql))).toBe(false);
+    // 事务必须收干净：残留事务会让本进程之后所有写请求都报「已在事务中」。
+    expect(store.inTransaction()).toBe(false);
   });
 
   it('count 与 items 一致，翻页不重不漏', async () => {

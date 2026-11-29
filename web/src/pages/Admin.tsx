@@ -160,6 +160,9 @@ export default function Admin() {
   const [deletedAccounts, setDeletedAccounts] = useState<AdminDeletedAccount[]>();
   const [removedPosts, setRemovedPosts] = useState<RemovedPost[]>();
   const [published, setPublished] = useState<AdminPostRow[]>();
+  // 文章列表按页加载：已上线文章会一直增长，服务端也不再返回正文。
+  const [postTotals, setPostTotals] = useState<{ pending: number; approved: number }>({ pending: 0, approved: 0 });
+  const [postPages, setPostPages] = useState<{ pending: number; approved: number }>({ pending: 1, approved: 1 });
   const [reports, setReports] = useState<AdminReport[]>();
   // 举报是唯一会无限增长的列表，必须分页。用**游标**而不是页码：
   // offset 在「翻页期间有人新提交举报」时会重复上一条、并永久漏掉真正该出现的那条。
@@ -204,8 +207,12 @@ export default function Admin() {
         if (!signal?.aborted) setSubmissions(data);
       }
       if (active === 'posts') {
-        const data = (await admin.listPosts('pending', signal)).items;
-        if (!signal?.aborted) setPosts(data);
+        const data = await admin.listPosts('pending', 1, signal);
+        if (!signal?.aborted) {
+          setPosts(data.items);
+          setPostTotals(current => ({ ...current, pending: data.total ?? data.items.length }));
+          setPostPages(current => ({ ...current, pending: 1 }));
+        }
       }
       if (active === 'removed') {
         const data = (await admin.listRemovedStations(signal)).items;
@@ -216,8 +223,12 @@ export default function Admin() {
         if (!signal?.aborted) setRevertible(data);
       }
       if (active === 'published') {
-        const data = (await admin.listPosts('approved', signal)).items;
-        if (!signal?.aborted) setPublished(data);
+        const data = await admin.listPosts('approved', 1, signal);
+        if (!signal?.aborted) {
+          setPublished(data.items);
+          setPostTotals(current => ({ ...current, approved: data.total ?? data.items.length }));
+          setPostPages(current => ({ ...current, approved: 1 }));
+        }
       }
       if (active === 'removedPosts') {
         const data = (await admin.listRemovedPosts(signal)).items;
@@ -834,6 +845,21 @@ export default function Admin() {
                   </div>
                 </li>
               ))}
+              {postTotals.pending > pendingPosts.length && (
+                <li>
+                  <button
+                    className="btn btn-small btn-ghost" disabled={busy}
+                    onClick={() => act(async () => {
+                      const next = postPages.pending + 1;
+                      const data = await admin.listPosts('pending', next);
+                      setPosts(current => [...(current ?? []), ...data.items]);
+                      setPostPages(current => ({ ...current, pending: next }));
+                    }, `已载入第 ${postPages.pending + 1} 页`)}
+                  >
+                    加载更多（还有 {postTotals.pending - pendingPosts.length} 条）
+                  </button>
+                </li>
+              )}
             </ul>
           )
       )}
@@ -874,6 +900,21 @@ export default function Admin() {
                   </div>
                 </li>
               ))}
+              {postTotals.approved > publishedPosts.length && (
+                <li>
+                  <button
+                    className="btn btn-small btn-ghost" disabled={busy}
+                    onClick={() => act(async () => {
+                      const next = postPages.approved + 1;
+                      const data = await admin.listPosts('approved', next);
+                      setPublished(current => [...(current ?? []), ...data.items]);
+                      setPostPages(current => ({ ...current, approved: next }));
+                    }, `已载入第 ${postPages.approved + 1} 页`)}
+                  >
+                    加载更多（还有 {postTotals.approved - publishedPosts.length} 条）
+                  </button>
+                </li>
+              )}
             </ul>
           )
       )}

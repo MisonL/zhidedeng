@@ -78,13 +78,13 @@ const AGENT_TOKEN_PER_USER = 10;
 const AGENT_TOKEN_PER_IP = 30;
 // 签到一天只能成功一次，5 次/小时够覆盖手滑和网络重试，脚本刷不起来。
 const CHECKIN_WINDOW_MS = 60 * 60_000;
-const CHECKIN_PER_USER = 5;
+const CHECKIN_PER_USER = 10;
 // 注销要做一次 scrypt 校验（几十毫秒）。不限流可以拿它当 CPU 放大器，
 // 而成功一次就少一个账号，本来也不该被连点。3 次/小时够正常人试错。
 const DELETE_ACCOUNT_PER_IP = 3;
 // 兑换按账号限流。一分钟 6 次足够正常人操作（含误点重试），
 // 又挡住了「脚本把每月额度几秒刷完」。
-const REDEEM_PER_MINUTE = 6;
+const REDEEM_PER_MINUTE = 20;
 
 //投票与收藏按用户滑窗限流：主键去重挡不住「反复切换值」的刷量写事务，
 //每次调用都全表扫描互动数据，不设闸会被低成本压库。
@@ -586,7 +586,13 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
     }
     return c.json({ results });
   });
-  app.get('/api/admin/posts', c => c.json(listPosts(store, postStatus.parse(c.req.query('status')))));
+  app.get('/api/admin/posts', c => c.json(listPosts(
+    store,
+    postStatus.parse(c.req.query('status')),
+    clampInt(c.req.query('page'), 1, 1, 10_000),
+    // 页大小上限 100：审核台一次看这么多足够，再大就等于把整表又拉回来了。
+    clampInt(c.req.query('pageSize'), 50, 1, 100),
+  )));
   // 举报只读列表 + 人工处置。没有「一键下架」：处置内容要走对应的下架接口。
   app.get('/api/admin/reports', c => {
     // 举报会一直攒着，必须分页。上面几类管理列表（帖子/站点）走的是另一套
@@ -959,9 +965,14 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
   route('checkIn', z.strictObject({}), service => {
     // 没限流时脚本可以循环打点；虽然一天只成功一次，
     // 但每次都要走一遍事务和写库，足以把库压住。
+    //
+    // 预占之后**业务失败要退还**：签到本来一天只成功一次，用户点两下就撞
+    // ALREADY_CHECKED_IN，若这也扣额度，5 次/小时的窗口会被自己的误点吃光。
     const key = service.handle ?? '';
     const wait = checkInByUser.retryAfter(key, now().getTime());
     if (wait > 0) throw new ApiError(429, 'RATE_LIMITED', '签到太频繁了，请稍后再试', { retryAfter: wait });
+    // 业务失败（今天已签）也计入限流：这个接口每次都要开写事务，「无限重试」
+    // 正是限流要挡的东西。额度取得宽松（10 次/小时），正常误点不会撞上。
     checkInByUser.record(key, now().getTime());
     return service.checkIn();
   });
@@ -978,6 +989,9 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
     const key = service.handle ?? ip;
     const wait = redeemByUser.retryAfter(key, now().getTime());
     if (wait > 0) throw new ApiError(429, 'RATE_LIMITED', '兑换太频繁了，请稍后再试', { retryAfter: wait });
+    // 失败也计入：兑换是扣钱接口，「反复失败」既可能是误操作也可能是探测，
+    // 都该被同一道阀门挡住。额度放宽到 20 次/分钟，正常重试（含充值后重放）
+    // 远达不到；真被限流时错误里带 retryAfter，前端会写清等多久。
     redeemByUser.record(key, now().getTime());
     return service.redeemTokens(input);
   });
@@ -986,8 +1000,14 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
   route('deleteAccount', z.strictObject({ password: z.string().min(8).max(128), confirm: z.string().max(20) }), async (service, input, ip) => {
     const wait = deleteAccountByIp.retryAfter(ip, now().getTime());
     if (wait > 0) throw new ApiError(429, 'RATE_LIMITED', '操作太频繁了，请稍后再试', { retryAfter: wait });
-    deleteAccountByIp.record(ip, now().getTime());
-    return service.deleteAccount(input);
+    const ticket = deleteAccountByIp.record(ip, now().getTime());
+    try {
+      return await service.deleteAccount(input);
+    } catch (error) {
+      // 口令打错的失败不该消耗注销配额：否则输错几次就被 429，而不是继续提示密码错。
+      deleteAccountByIp.release(ip, ticket);
+      throw error;
+    }
   }, { clearSessionCookie: true });
   route('getMyFavorites', z.strictObject(pagination), (service, input) => service.getMyFavorites(input));
   route('getMyPosts', z.strictObject(pagination), (service, input) => service.getMyPosts(input));

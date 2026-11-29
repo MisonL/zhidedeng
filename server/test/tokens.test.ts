@@ -350,6 +350,43 @@ describe('Token 账本', () => {
     expect(ledger.items.find(item => item.memo?.includes('补签'))?.memo).toContain('2026-11-14');
   });
 
+  it('签到失败（今天已签）不消耗限流额度：误点几下不会把自己锁在 429 里', async () => {
+    const alice = await account('alice');
+    const first = await alice.call('POST', '/api/me/checkin');
+    expect(first.status).toBe(200);
+    // 限流是 5 次/小时，一天只成功一次：把「今天已签」也算进去的话，
+    // 用户点错几下当天就再也看不到「已签到」的提示，只看到 429。
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      expect((await alice.call('POST', '/api/me/checkin')).status).toBe(409);
+    }
+    const last = await alice.call('POST', '/api/me/checkin');
+    expect(last.status).toBe(409);
+    expect(((await last.json()) as { error: { code: string } }).error.code).toBe('ALREADY_CHECKED_IN');
+  });
+
+  it('兑换额度放宽到 20 次/分钟：正常的失败重试不会被自己的 429 拦住', async () => {
+    const alice = await account('alice');
+    // 用户填错日期重试几次是常事。额度只有 6 次/分钟时，边改边试很容易撞 429，
+    // 而错误提示还是「兑换太频繁」，与「日期不对」完全不是一回事。
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      const response = await server.app.request('/api/me/tokens/redeem', {
+        method: 'POST', headers: { ...json, cookie: alice.cookie },
+        body: JSON.stringify({ itemKey: 'makeup', targetId: '2026-01-01', idempotencyKey: `quota-attempt-${attempt}` }),
+      });
+      expect(response.status).toBe(400);
+    }
+    // 仍然限流：失败也计数，否则循环打点就成了免费 DoS。
+    let limited = 0;
+    for (let attempt = 12; attempt < 30; attempt += 1) {
+      const response = await server.app.request('/api/me/tokens/redeem', {
+        method: 'POST', headers: { ...json, cookie: alice.cookie },
+        body: JSON.stringify({ itemKey: 'makeup', targetId: '2026-01-01', idempotencyKey: `quota-attempt-${attempt}` }),
+      });
+      if (response.status === 429) limited += 1;
+    }
+    expect(limited).toBeGreaterThan(0);
+  });
+
   it('作者注销后不再接受送花（花了 Token 也没人收到）', async () => {
     const alice = await account('alice');
     const bob = await account('bob');

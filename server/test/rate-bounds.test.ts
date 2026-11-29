@@ -93,6 +93,21 @@ describe('报价倍率展示与榜单门槛', () => {
     expect(ranking.items.find(item => item.model.slug === modelSlugs()[0])).toMatchObject({ stationCount: 0, lowestRate: null });
   });
 
+  it('有真实数据时，中转站榜不列演示站（虚构倍率不该占排名）', async () => {
+    // 演示站自带 0.35x，score 里的 1/lowestRate 加分会让它排到真实站前面。
+    const real = 'sub-real-rank';
+    server.db.prepare('INSERT INTO entities (kind,id,data) VALUES (?,?,?)').run('station', real, JSON.stringify({
+      slug: real, name: '真实榜站', description: '群友提交', url: 'https://rank.example.com/',
+      source: 'submission', rechargeThreshold: null, paymentMethods: [], uptime: 0.9,
+      firstTokenLatencyMs: null, foundedAt: null, status: null,
+    }));
+    insertOffer(real, modelSlugs()[0], 0.95);
+    const ranking = await (await server.app.request('/api/rankings?tab=station&pageSize=12')).json() as
+      { items: Array<{ station: { slug: string; source: string } }> };
+    expect(ranking.items.some(item => item.station.source === 'demo')).toBe(false);
+    expect(ranking.items[0].station.slug).toBe(real);
+  });
+
   it('真实站还在线但报价被清空：演示价同样不能顶上来', async () => {
     const real = 'sub-real-empty';
     server.db.prepare('INSERT INTO entities (kind,id,data) VALUES (?,?,?)').run('station', real, JSON.stringify({

@@ -9,11 +9,16 @@ import { reviewSubmission } from './submissions.ts';
 // 常规审核走 /admin 页面；这里保留成纯函数，是为了让 curl 和运维脚本也能直接调，
 // 且业务逻辑不依赖 HTTP 层（测试可以绕过路由直接测）。
 
-export function listPosts(store: Store, status: PostStatus) {
+export function listPosts(store: Store, status: PostStatus, page = 1, pageSize = 50) {
+  // 分页 + 列表不带正文：`store.all('post')` 会把全库文章的 JSON 解析一遍，
+  // 已上线文章又只会越攒越多；正文单篇上限 10 万字，整表返回能到几十 MB，
+  // 单进程的事件循环会因此整段阻塞（连 /api/health 一起排队）。
+  // 待审文章需要正文做预览，只有这一种状态回填 body。
+  const withBody = status === 'pending';
   const items = store.all('post').filter(post => post.status === status)
     .sort((a, b) => comparePublishedAt(a.publishedAt, b.publishedAt))
     .map(({ id, kind, title, summary, body, authorHandle, stationSlug, modelSlug, publishedAt, status: current, contentVersion }) => ({
-      id, kind, title, summary, body, authorHandle, stationSlug, modelSlug, publishedAt, status: current,
+      id, kind, title, summary, ...(withBody ? { body } : {}), authorHandle, stationSlug, modelSlug, publishedAt, status: current,
       // 版本号决定「撤销上次修改」按钮出不出来。
       contentVersion: contentVersion ?? 1,
     }));
@@ -46,7 +51,9 @@ export function listPosts(store: Store, status: PostStatus) {
   }).filter(item => item.editOf === null || status === 'pending');
   // 已审核过的编辑不是「一篇文章」，不该出现在文章列表里；只有待审的才需要
   // 审核员看见（上面 filter 只放行 pending 的编辑行）。
-  return { items: [...items, ...queued].sort((a, b) => comparePublishedAt(a.publishedAt, b.publishedAt)) };
+  const all = [...items, ...queued].sort((a, b) => comparePublishedAt(a.publishedAt, b.publishedAt));
+  const start = (page - 1) * pageSize;
+  return { items: all.slice(start, start + pageSize), total: all.length, page, pageSize };
 }
 
 export function reviewPost(store: Store, now: () => Date, id: string, status: PostStatus, reason?: string) {
@@ -527,7 +534,11 @@ export function resolveReport(store: Store, now: () => Date, id: string, status:
   const currentVersion = row.targetType === 'post'
     ? (store.getWithRemoved('post', row.targetId)?.contentVersion ?? null)
     : null;
-  store.db.prepare('UPDATE reports SET status = ?, handledAt = ?, note = ?, handledVersion = ? WHERE id = ?')
-    .run(status, now().toISOString(), note?.trim().slice(0, 500) ?? null, currentVersion, id);
+  // 条件里带 status='open'：两个人（或两个脚本）同时点处置时，后到的那个
+  // 不能覆盖前一个人的备注与处置版本，而是明确告诉他「已经处理过了」。
+  const updated = store.db.prepare(
+    "UPDATE reports SET status = ?, handledAt = ?, note = ?, handledVersion = ? WHERE id = ? AND status = 'open'",
+  ).run(status, now().toISOString(), note?.trim().slice(0, 500) ?? null, currentVersion, id) as { changes?: number };
+  if (Number(updated?.changes ?? 0) === 0) throw new ApiError(409, 'ALREADY_HANDLED', '这条举报已经处理过了');
   return { id, status };
 }
