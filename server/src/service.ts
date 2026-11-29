@@ -609,7 +609,11 @@ export class Service {
     const queued = Number(this.store.db.prepare(
       // targetPostId IS NULL：编辑某篇文章不是「又多了一篇分享」，
       // 不排除的话页头的「分享 N」会比下面的列表多 1。
-      "SELECT count(*) AS count FROM submissions WHERE kind = 'post' AND channel = 'web' AND actorHandle = ? AND targetPostId IS NULL AND status = 'pending'",
+      //
+      // 待审**与被拒**都数：`/api/me/posts` 会把被拒稿列出来（作者要看到原因），
+      // 只数 pending 时页头显示「分享 0」，下面却摆着一张「未通过」的卡片——
+      // 同一屏两个互相矛盾的数字。
+      "SELECT count(*) AS count FROM submissions WHERE kind = 'post' AND channel = 'web' AND actorHandle = ? AND targetPostId IS NULL AND status IN ('pending','rejected')",
     ).get(this.user)!.count);
     return materialized + queued;
   }

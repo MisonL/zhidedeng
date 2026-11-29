@@ -63,6 +63,9 @@ function RankCards({ data }: { data: GetRankingsResponse }) {
   return data.items.map(({ rank, user, shareCount, upCount }) => (
     <RankCard
       key={user.handle} rank={rank}
+      // 达人榜原来是唯一一个点不动的榜：站里已经有 /u/:handle 作者主页。
+      // 哨兵/无主页的 handle 由 RankCard 的 to 处理（不传就只能纯展示）。
+      to={user.handle.startsWith('#') ? undefined : `/u/${encodeURIComponent(user.handle)}`}
       art={<ExpertTile nickname={user.nickname} />}
       title={user.nickname} highlight={`分享 ${shareCount} · 获值 ${upCount}`}
     />

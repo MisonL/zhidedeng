@@ -201,7 +201,10 @@ function MyPosts() {
                       </Link>
                       <ConfirmButton
                         label="撤下这篇文章" tone="red" busy={busy === post.id}
-                        description="撤下后其他人立刻看不到，正文仍保留，可请管理员恢复。确定撤下？"
+                        // 不能承诺「可请管理员恢复」：运营者可能根本没配对外联系方式
+                        // （「商务合作」页会如实写「暂未开通」），作者又没有飞书渠道时，
+                        // 撤下就等于永久下架。这里如实说清代价。
+                        description="撤下后其他人立刻看不到，正文仍保留。恢复只能由管理员操作；本站若没有公布对外联系方式，撤下后可能无法恢复。确定撤下？"
                         confirmLabel="撤下"
                         onConfirm={() => withdraw(post.id)}
                       />

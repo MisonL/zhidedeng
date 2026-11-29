@@ -288,6 +288,21 @@ describe('writes and boundary validation', () => {
     expect(row).toMatchObject({ channel: 'web', status: 'pending', kind: 'station' });
   });
 
+  it.each([
+    ['缺少协议头', 't.me/somewhere'],
+    ['带推广参数', 'https://promo.example.com/?ref=abc'],
+    ['带锚点', 'https://promo.example.com/#pricing'],
+    ['内网地址', 'http://192.168.1.10/'],
+    ['本机地址', 'http://localhost:8080/'],
+  ])('推荐新站时地址%s当场 400，不落一条注定审不过的记录', async (_label, url) => {
+    // 原来只挡「非空」：这些地址都能「提交成功」，用户等审核，最后在
+    // 「我的投稿」里看到「审核时无法物化：url: Invalid input」，白占一次额度。
+    await signIn();
+    const result = await request('suggestStation', { name: '坏地址站', url });
+    expect(result.status).toBe(400);
+    expect(server.db.prepare("SELECT count(*) AS c FROM submissions WHERE channel = 'web' AND kind = 'station'").get()).toEqual({ c: 0 });
+  });
+
   it('推荐新站时模型写错立刻报错，不会变成停在 pending 的坏记录', async () => {
     await signIn();
     const result = await request('suggestStation', {

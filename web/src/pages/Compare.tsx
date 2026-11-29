@@ -103,7 +103,10 @@ export default function Compare() {
                     <button
                       key={station.slug} type="button" className={`tag ${selected ? 'tag-good' : ''}`}
                       aria-pressed={selected} onClick={() => toggle(station.slug)}
-                      disabled={!selected && chosen.length >= COMPARE_LIMIT}
+                      // 用「有效选择数」而不是「URL 里的 slug 数」：三个 slug 全失效时，
+                      // chosen.length 仍是 3，候选按钮会全被禁掉，页面上又没有清空入口，
+                      // 用户只能手改地址栏。
+                      disabled={!selected && picked.length >= COMPARE_LIMIT}
                     >
                       {station.name}
                     </button>
@@ -119,7 +122,12 @@ export default function Compare() {
                 <p className="hint">一次最多对比 {COMPARE_LIMIT} 个站，多出的 {overflow} 个没有显示</p>
               )}
 
-              {picked.length === 0 && <p className="hint">上面选两个站开始对比。</p>}
+              {picked.length === 0 && (
+                <p className="hint">
+                  上面选两个站开始对比。
+                  {chosen.length > 0 && '（地址里的站已失效，直接选上面其它站点即可）'}
+                </p>
+              )}
               {picked.length === 1 && <p className="hint">再选一个就能并排比较了。</p>}
 
               {picked.length > 0 && (

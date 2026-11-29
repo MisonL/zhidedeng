@@ -1108,6 +1108,22 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
     for (const offer of payload.offers) {
       if (!store.get('model', offer.modelSlug)) throw new ApiError(400, 'INVALID_INPUT', `未知模型：${offer.modelSlug}`);
     }
+    // 地址按物化时的同一套规则预校验。原来这里只挡「非空」，于是 `t.me/xxx`、
+    // 带 `?ref=` 的推广链接、内网地址都能「提交成功」，用户等审核，最后在
+    // 「我的投稿」里看到「审核时无法物化：url: Invalid input」——白占一次额度，
+    // 而且完全不知道该怎么改。这里提前把原因说清楚。
+    if (!/^https?:\/\//i.test(payload.url)) throw new ApiError(400, 'INVALID_INPUT', '网址要以 http:// 或 https:// 开头');
+    if (/[?#]/.test(payload.url)) throw new ApiError(400, 'INVALID_INPUT', '网址不要带 ? 或 # 后面的推广参数与锚点');
+    try {
+      const parsed = new URL(payload.url);
+      const host = parsed.hostname.toLowerCase();
+      const blocked = host === 'localhost' || host.endsWith('.local') || /^(127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(host)
+        || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || host === '[::1]' || host === '::1';
+      if (blocked) throw new ApiError(400, 'INVALID_INPUT', '这是内网地址，站外读者打不开，请填公网网址');
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      throw new ApiError(400, 'INVALID_INPUT', '网址格式不对，请填完整的 https:// 地址');
+    }
     // url 的合法性（http/https、非内网、不带 query）由 enqueueSubmission 里的
     // stationSchema 校验兜住，这里不重复实现一套规则。
     const originKey = `web:${service.handle}:station:${createHash('sha256').update(JSON.stringify(payload)).digest('hex')}`;

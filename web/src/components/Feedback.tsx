@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import type { Feedback as Item, FeedbackVerdict } from '@zhidedeng/shared';
 import { api } from '../api';
-import { useMe } from '../state';
-import { formatDate } from '../format';
+import { Link } from 'react-router';
+import { useHere, useMe } from '../state';
+import { formatDate, loginPath } from '../format';
 import AsyncView, { LoadMore } from './AsyncView';
 import { usePaged } from '../hooks';
 
@@ -25,6 +26,8 @@ const VERDICT_LABEL: Record<FeedbackVerdict, string> = { works: '能用', slow: 
  */
 export default function Feedback({ stationSlug, demo }: { stationSlug: string; demo: boolean }) {
   const me = useMe();
+  // 登录后回到这个站点页，而不是首页。
+  const here = useHere();
   const paged = usePaged((page, signal) => api.getFeedback({ stationSlug, page, pageSize: 10 }, signal), [stationSlug]);
   const [verdict, setVerdict] = useState<FeedbackVerdict>('works');
   const [content, setContent] = useState('');
@@ -96,7 +99,12 @@ export default function Feedback({ stationSlug, demo }: { stationSlug: string; d
           {error && <p className="form-error" role="alert">{error}</p>}
           {message && <p className="form-success" role="status">{message}</p>}
         </div>
-      ) : <p className="hint">登录后可以留一句话。</p>}
+      ) : (
+        // 未登录时给一个能点的入口：原来只有一句纯文本，用户不知道要点哪里。
+        <p className="hint">
+          <Link to={loginPath(here)}>登录</Link>后可以给这个站留一句话。
+        </p>
+      )}
 
       <AsyncView state={paged} isEmpty={(items: Item[]) => items.length === 0} empty={<p className="hint">还没有人留下反馈。</p>}>
         {(items: Item[]) => (
