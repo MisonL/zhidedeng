@@ -157,7 +157,8 @@ describe('全量导入', () => {
   it('下一次全量导入里没有的记录会消失，演示数据不受影响', async () => {
     const store = newStore();
     await runImport(store, submission);
-    expect((await runImport(store, { stations: [], posts: [] })).body).toMatchObject({ changed: true });
+    // 清空必须显式声明：默认行为是「空导入一律中止」，见下面的误删闸门用例。
+    expect((await runImport(store, { stations: [], posts: [], allowShrink: true })).body).toMatchObject({ changed: true });
     expect(store.get('station', 'sub-api-example-com')).toBeUndefined();
     expect(store.get('post', 'feishu-rec001')).toBeUndefined();
     expect(submittedOffers(store)).toEqual([]);
@@ -228,8 +229,49 @@ describe('全量导入与软删除', () => {
     expect(submittedOffers(store)).toHaveLength(2);
 
     // 再跑一次全量导入（这次表里没有这个站点了，相当于它被移出收集表）。
-    expect(await runImport(store, { stations: [], posts: [] })).toMatchObject({ status: 200 });
+    expect(await runImport(store, { stations: [], posts: [], allowShrink: true })).toMatchObject({ status: 200 });
     expect(submittedOffers(store)).toHaveLength(2);
+  });
+
+  it('误删闸门：站点读空时中止（单独覆盖，否则会被文章那道闸门遮住）', async () => {
+    const store = newStore();
+    // 先只导站点、不导文章：这样 posts 那道「读空」闸门不会先命中。
+    expect(await runImport(store, { stations: submission.stations, posts: [] })).toMatchObject({ status: 200 });
+    const before = store.all('station').map(station => station.slug).sort();
+    expect(await runImport(store, { stations: [], posts: [] })).toMatchObject({ status: 409, body: { error: { code: 'IMPORT_EMPTY' } } });
+    expect(store.all('station').map(station => station.slug).sort()).toEqual(before);
+    expect(submittedOffers(store)).toHaveLength(2);
+  });
+
+  it('误删闸门：文章读空时中止导入', async () => {
+    const store = newStore();
+    expect(await runImport(store, submission)).toMatchObject({ status: 200 });
+    expect(await runImport(store, { stations: submission.stations, posts: [] })).toMatchObject({
+      status: 409, body: { error: { code: 'IMPORT_EMPTY' } },
+    });
+    // 文章与它的报价都还在。
+    expect(store.get('post', 'feishu-rec001')).toBeDefined();
+    expect(submittedOffers(store)).toHaveLength(2);
+  });
+
+  it('误删闸门：站点数量减半或更少时中止，减到一半以上才放行', async () => {
+    const store = newStore();
+    const base = submission.stations[0];
+    const three = {
+      ...submission,
+      stations: [
+        base,
+        { ...base, slug: 'sub-second-example-com', url: 'https://second.example.com/' },
+        { ...base, slug: 'sub-third-example-com', url: 'https://third.example.com/' },
+      ],
+    };
+    expect(await runImport(store, three)).toMatchObject({ status: 200 });
+    // 3 → 1 不到一半：中止（与同步脚本的 `valid * 2 <= online` 同一口径）。
+    expect(await runImport(store, submission)).toMatchObject({ status: 409, body: { error: { code: 'IMPORT_SHRINK' } } });
+    // 3 → 2 仍在一半以上：放行，同时真的删掉那一个站点。
+    const two = { ...submission, stations: [base, { ...base, slug: 'sub-second-example-com', url: 'https://second.example.com/' }] };
+    expect(await runImport(store, two)).toMatchObject({ status: 200 });
+    expect(store.get('station', 'sub-third-example-com')).toBeUndefined();
   });
 
   it('全量导入不能把已下架的站点顺带复活', async () => {

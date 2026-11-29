@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AdminBatchSubmitRequest, AdminBatchSubmitResponse, AdminSubmissionStateResponse } from '@zhidedeng/shared';
 import type { StationRecord, Store } from '../src/database.ts';
 import { createApp, openDatabase, openStore } from '../src/node-app.ts';
-import { enqueueSubmission, listSubmissions, reviewSubmission, setAutoApprove } from '../src/submissions.ts';
+import { enqueueBatch as enqueueSubmissionBatch, enqueueSubmission, listSubmissions, reviewSubmission, setAutoApprove } from '../src/submissions.ts';
 import { buildBatch, planBatch } from '../../scripts/sync-feishu.ts';
 
 const TOKEN = 'batch-admin-tests-0123456789abcdef';
@@ -94,6 +94,28 @@ describe('批次入队与审核', () => {
       { id: appended.results[0].id, batchId: 'batch-one' },
       { id: first.results[0].id, batchId: 'batch-one' },
     ] });
+  });
+
+  it('重复待审积压超过上限时拒绝新批次（不是拒绝正常的大批量同步）', async () => {
+    const payload = { ...(stationItem('dup-a.example.com').payload as Record<string, unknown>) };
+    const item = { kind: 'station' as const, channel: 'feishu' as const, originKey: 'dup-a.example.com', action: 'upsert' as const, payload };
+    // 先让这条内容上线。
+    const first = enqueueSubmissionBatch(store, { channel: 'feishu', batchId: 'dup-first', items: [item], ip: '127.0.0.1', now: clock() });
+    reviewSubmission(store, clock(), first.results[0].id!, { status: 'approved' });
+    // 之后每轮同步都会把同样的内容再插一条待审，攒到上限。
+    for (let index = 0; index < 300; index += 1) {
+      enqueueSubmission(store, { ...item, batchId: `dup-${index}`, ip: '127.0.0.1', now: clock() });
+    }
+    const refused = (() => {
+      try {
+        enqueueSubmissionBatch(store, { channel: 'feishu', batchId: 'dup-next', items: [item], ip: '127.0.0.1', now: clock() });
+        return null;
+      } catch (error) { return error as { status?: number; code?: string }; }
+    })();
+    expect(refused).toMatchObject({ status: 409, code: 'BATCH_BACKLOG' });
+    // 审完积压后就恢复：正常同步（哪怕一次导入几百个新站）继续能跑。
+    store.db.prepare("UPDATE submissions SET status = 'approved' WHERE status = 'pending' AND channel = 'feishu'").run();
+    expect(enqueueSubmissionBatch(store, { channel: 'feishu', batchId: 'dup-ok', items: [stationItem('fresh.example.com')], ip: '127.0.0.1', now: clock() }).results).toHaveLength(1);
   });
 
   it('SQLITE_BUSY 使批次整体返回 503，不降级成逐条 INTERNAL_ERROR', async () => {

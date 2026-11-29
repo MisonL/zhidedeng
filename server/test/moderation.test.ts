@@ -276,7 +276,9 @@ describe('导入接口', () => {
     expect(await (await admin('/api/admin/import', submission)).json()).toMatchObject({ changed: false });
     expect((await anonymous.get<GetPostsResponse>('/api/posts?station=sub-a-com')).total).toBe(1);
 
-    expect((await admin('/api/admin/import', { stations: [], posts: [] })).status).toBe(200);
+    // 清空线上内容现在必须显式 allowShrink：默认会因「空导入」被 409 挡下
+    // （误删闸门），这条用例要测的是「导入清空后前台怎么变」，所以显式放行。
+    expect((await admin('/api/admin/import', { stations: [], posts: [], allowShrink: true })).status).toBe(200);
     expect((await anonymous.call('GET', '/api/stations/sub-a-com')).status).toBe(404);
     expect((await anonymous.call('GET', '/api/posts/feishu-rec1')).status).toBe(404);
     const favorites = await a.call('GET', '/api/me/favorites');

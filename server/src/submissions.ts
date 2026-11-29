@@ -336,8 +336,40 @@ export function enqueueSubmission(store: Store, input: {
 }
 
 /** 先拒绝批次身份冲突和无版本下架；其余业务校验逐条返回，各自提交事务。 */
+/**
+ * 飞书「重复待审」上限。
+ *
+ * 同步是「每 30 分钟把整张表重发一遍」：内容没变的站点每轮都会新入队一条待审
+ * （人工审核模式下去重只认 pending，已上线的那批被漏掉）。没有上限时，队列
+ * 每天涨几百条，管理员还没审完就超过 1000 条，`/api/admin/submissions` 直接
+ * 拒绝返回、待审页签整页报错。
+ *
+ * 只拦「与已上线内容逐字相同」的待审行：这才是凭空涨出来的那批；一次导入
+ * 几百个新站点是正常同步，不该被挡。超过阈值时明确失败（脚本非 0 退出，
+ * journal 里看得到），审核台仍然可用。
+ */
+export const FEISHU_DUPLICATE_LIMIT = 300;
+
 export function enqueueBatch(store: Store, input: AdminBatchSubmitRequest & { ip: string; now: Date }): AdminBatchSubmitResponse {
   const batch = parse(submissionBatchSchema, { channel: input.channel, batchId: input.batchId, items: input.items });
+  if (batch.channel === 'feishu') {
+    // 只数「与已上线内容完全相同」的待审行——那才是每轮同步凭空涨出来的那批。
+    // 一次性导入几百个新站点是正常同步，不能被这里挡住（有单独的 500/1000 分块
+    // 与审核台限制）。
+    const duplicated = Number((store.db.prepare(
+      `SELECT count(*) AS count FROM submissions AS pending
+        WHERE pending.status = 'pending' AND pending.channel = 'feishu'
+          AND EXISTS (
+            SELECT 1 FROM submissions AS approved
+             WHERE approved.status = 'approved' AND approved.kind = pending.kind
+               AND approved.originKey = pending.originKey AND approved.action = pending.action
+               AND approved.payloadHash = pending.payloadHash
+          )`,
+    ).get() as { count: number }).count);
+    if (duplicated >= FEISHU_DUPLICATE_LIMIT) {
+      throw new ApiError(409, 'BATCH_BACKLOG', `飞书待审队列里有 ${duplicated} 条与已上线内容完全相同的重复条目（上限 ${FEISHU_DUPLICATE_LIMIT}），请先审完再同步`);
+    }
+  }
   const batchId = batch.batchId ?? randomUUID();
   if (batch.items.length > 0) {
     assertBatchChannel(store, batchId, batch.channel);

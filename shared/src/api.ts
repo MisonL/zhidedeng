@@ -620,6 +620,12 @@ export interface CatalogImportPost {
 export interface CatalogImportRequest {
   // 为 true 时，offers 里未收录的 modelSlug 会自动建成待补全的占位模型；默认 false 时仍报错。
   allowNewModels?: boolean;
+  /**
+   * 允许「本次导入比线上少一半以上」。默认 false：一次读空的表格、变量插值失败、
+   * 只传了部分站点的调用，都会让导入把线上内容物理删除，而这条路径没有快照、
+   * 也不进回收站。确需缩量时显式传 true，并在运维记录里写明原因。
+   */
+  allowShrink?: boolean;
   stations: CatalogImportStation[];
   posts: CatalogImportPost[];
 }

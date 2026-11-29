@@ -17,6 +17,7 @@ const singleLine = (max: number) => z.string().min(1).max(max);
 export { httpUrl, offerRate };
 const importSchema: z.ZodType<CatalogImportRequest> = z.strictObject({
   allowNewModels: z.boolean().optional(),
+  allowShrink: z.boolean().optional(),
   stations: z.array(z.strictObject({
     slug: z.string().regex(/^sub-[a-z0-9-]{1,120}$/),
     name: singleLine(60),
@@ -62,6 +63,26 @@ function submissionFingerprint(store: Store) {
 
 function importCatalog(store: Store, input: CatalogImportRequest): CatalogImportResponse {
   return store.transaction(() => {
+    // 闸门一：线上有内容、本次却一条都没解析出来。
+    // 这是「表格读空 / 变量插值失败 / 调用方拼错字段」的典型形状，而导入会
+    // 物理删除线上站点与文章（不是软删、不进回收站、没有快照）。
+    const onlineStations = Number((store.db.prepare(
+      `SELECT count(*) AS c FROM entities WHERE kind = 'station' AND ${IS_SUBMISSION} AND removedAt IS NULL`,
+    ).get() as { c: number }).c);
+    const onlinePosts = Number((store.db.prepare(
+      `SELECT count(*) AS c FROM entities WHERE kind = 'post' AND ${IS_SUBMISSION} AND removedAt IS NULL`,
+    ).get() as { c: number }).c);
+    if (!input.allowShrink && onlineStations > 0 && input.stations.length === 0) {
+      throw new ApiError(409, 'IMPORT_EMPTY', `本次导入没有站点，而线上有 ${onlineStations} 个。为避免误删已中止；确认要清空请带 allowShrink: true`);
+    }
+    if (!input.allowShrink && onlinePosts > 0 && input.posts.length === 0) {
+      throw new ApiError(409, 'IMPORT_EMPTY', `本次导入没有文章，而线上有 ${onlinePosts} 篇。为避免误删已中止；确认要清空请带 allowShrink: true`);
+    }
+    // 闸门二：站点数量不到线上的一半。同步脚本早就有这两道闸门（解析 0 条、
+    // 不到半数），同一套判断在导入路径上一道都没有。
+    if (!input.allowShrink && onlineStations > 0 && input.stations.length * 2 <= onlineStations) {
+      throw new ApiError(409, 'IMPORT_SHRINK', `本次只有 ${input.stations.length} 个站点，线上有 ${onlineStations} 个（不到一半）。为避免批量误删已中止；确认要缩量请带 allowShrink: true`);
+    }
     const stations = input.stations.filter(station => {
       const existing = store.get('station', station.slug);
       if (existing && existing.source !== 'submission' && existing.source !== 'demo') {
