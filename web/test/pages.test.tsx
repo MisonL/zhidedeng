@@ -123,6 +123,29 @@ describe('首页信息流', () => {
     await waitFor(() => expect(callsTo(fetchMock, 'GET', '/api/posts').at(-1)!.url.searchParams.get('kind')).toBe('review'));
   });
 
+  it('首页筛选写进 URL：分享出去还是同一份列表，空态能一键清除', async () => {
+    // MemoryRouter 不反映 window.location，直接看请求参数与「从 URL 进来时的选中态」。
+    const fetchMock = stubApi({
+      'GET /api/posts': () => page([]),
+      'GET /api/vendors': { items: [] },
+    });
+    renderApp('/?kind=review&sort=hot');
+    // 带条件打开：对应按钮要是选中态（原来筛选只存在组件 state，链接不还原）。
+    const review = await screen.findByRole('button', { name: '评测' });
+    expect(review).toHaveAttribute('aria-pressed', 'true');
+    expect(await screen.findByText('没有符合当前筛选的文章')).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'GET', '/api/posts')[0].url.searchParams.get('kind')).toBe('review');
+    expect(callsTo(fetchMock, 'GET', '/api/posts')[0].url.searchParams.get('sort')).toBe('hot');
+
+    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
+    await waitFor(() => {
+      const last = callsTo(fetchMock, 'GET', '/api/posts').at(-1)!;
+      expect(last.url.searchParams.get('kind')).toBeNull();
+      // 请求总是带 sort；清除筛选后应回到默认的 latest。
+      expect(last.url.searchParams.get('sort')).toBe('latest');
+    });
+  });
+
   it('错误与空态', async () => {
     let attempts = 0;
     stubApi({
