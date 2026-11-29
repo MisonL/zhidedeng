@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { z, ZodError } from 'zod';
 import { MAX_RATE, MIN_RATE } from '@zhidedeng/shared';
 import { adminSlug, httpUrl, offerRate, rateBasis } from '@zhidedeng/shared/submission';
@@ -125,6 +127,53 @@ function importCatalog(store: Store, input: CatalogImportRequest): CatalogImport
         if (store.get('model', slug)) throw new ApiError(400, 'INVALID_INPUT', `模型 ${slug} 已存在，报价里请直接用它的 slug`);
         store.put('model', slug, { slug, vendor: 'unknown', name: slug, description: '群友/Agent 提交时自动创建，待补全', tags: [] });
       }
+    }
+    // 覆盖之前把在线站点当前的内容与报价拍成快照，写进 submissions 的
+    // previousPayload / targetStationSlug —— 和投稿覆盖走同一套结构，
+    // 这样「可回退站点」页签能看见它，`POST /api/admin/stations/:slug/revert`
+    // 也能把导入误覆盖的内容整体退回去。
+    //
+    // 投稿路径一直有快照，导入路径没有：一次同步把人工补的描述、报价全换掉之后，
+    // 唯一能恢复的办法是再等一轮"正确的"同步。
+    {
+      const importedAt = new Date().toISOString();
+      const deletedStationIds: string[] = [];
+      const deletedPostIds: string[] = [];
+      const onlineStations = store.db.prepare(
+        `SELECT id, data FROM entities WHERE kind = 'station' AND ${IS_SUBMISSION} AND removedAt IS NULL`,
+      ).all() as Array<{ id: string; data: string }>;
+      for (const { id, data } of onlineStations) {
+        deletedStationIds.push(id);
+        const record = JSON.parse(data) as Record<string, unknown>;
+        const offers = store.db.prepare(
+          'SELECT modelSlug, rate, basis, quotedAt FROM offers WHERE stationSlug = ? ORDER BY modelSlug, basis',
+        ).all(id) as Array<{ modelSlug: string; rate: number; basis: string; quotedAt: string | null }>;
+        const snapshot = JSON.stringify({
+          station: {
+            name: record.name, description: record.description, url: record.url ?? null,
+            rechargeThreshold: record.rechargeThreshold ?? null, paymentMethods: record.paymentMethods ?? [],
+          },
+          offers,
+        });
+        // 每个站只留一份导入快照：否则每轮同步都叠一条，表会无限涨。
+        store.db.prepare(
+          "DELETE FROM submissions WHERE targetStationSlug = ? AND previousPayload IS NOT NULL AND actorHandle = 'import'",
+        ).run(id);
+        store.db.prepare(
+          `INSERT INTO submissions (id, kind, channel, originKey, batchId, action, autoApproved, payload, payloadHash,
+             actorHandle, ip, status, reason, reviewedAt, createdAt, targetPostId, baseVersion, previousPayload, targetStationSlug)
+           VALUES (?, 'station', 'feishu', ?, NULL, 'upsert', 1, ?, ?, 'import', 'import', 'approved', NULL, ?, ?, NULL, NULL, ?, ?)`,
+        ).run(
+          `import-${randomUUID()}`, id, snapshot, createHash('sha256').update(snapshot).digest('hex'),
+          importedAt, importedAt, snapshot, id,
+        );
+      }
+      for (const { id } of store.db.prepare(
+        `SELECT id FROM entities WHERE kind = 'post' AND ${IS_SUBMISSION} AND removedAt IS NULL`,
+      ).all() as Array<{ id: string }>) deletedPostIds.push(id);
+      // 互动行（投票/收藏/送花）**故意不清**：目标被物理删除后它们不可见、
+      // 不计数，但同一 id 重新导回来时读者的投票与收藏会原样恢复——这是既有
+      // 语义（有回归用例钉着）。真正的孤儿清理由运维在确认不再导入后手工做。
     }
     // 只删在线站点的报价。已下架站点的报价要留着，否则恢复之后变成没有报价的空站，
     // 而「可恢复」正是软删除存在的理由——全量导入不该把它变成「恢复了一半」。

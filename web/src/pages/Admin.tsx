@@ -2,8 +2,8 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { feishuHostnameKey } from '@zhidedeng/shared';
 import type { Station, SubmissionRecord } from '@zhidedeng/shared';
-import { admin, adminToken, AdminError } from '../admin';
-import type { AdminDeletedAccount, AdminPostRow, AdminReport, RemovedPost, RemovedStation, RevertibleStation } from '../admin';
+import { admin, adminOperator, adminToken, AdminError } from '../admin';
+import type { AdminAuditRow, AdminDeletedAccount, AdminPostRow, AdminReport, RemovedPost, RemovedStation, RevertibleStation } from '../admin';
 import { displayTime } from '../format';
 import { Skeleton } from '../components/AsyncView';
 import ConfirmButton from '../components/ConfirmButton';
@@ -61,7 +61,7 @@ function impact(submission: SubmissionRecord, current: Station | undefined): str
   return lines;
 }
 
-type Tab = 'submissions' | 'posts' | 'published' | 'removed' | 'removedPosts' | 'revertible' | 'reports' | 'accounts';
+type Tab = 'submissions' | 'posts' | 'published' | 'removed' | 'removedPosts' | 'revertible' | 'reports' | 'accounts' | 'audit';
 
 /**
  * 手动加减 Token。只用于补偿与扣回——理由必填，因为流水就是审计日志，
@@ -171,6 +171,11 @@ export default function Admin() {
   const [moreReports, setMoreReports] = useState(false);
   // 自动通过状态：常驻显示。开着的时候「待审投稿 0」并不代表同步正常。
   const [autoApprove, setAutoApprove] = useState<boolean>();
+  // 操作记录：谁在什么时候对什么做了什么。只追加，不可编辑。
+  const [auditRows, setAuditRows] = useState<AdminAuditRow[]>();
+  const [auditCursor, setAuditCursor] = useState<string | null>(null);
+  const [moreAudit, setMoreAudit] = useState(false);
+  const [operator, setOperator] = useState(adminOperator.get);
   const [error, setError] = useState<string>();
   const [message, setMessage] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -243,6 +248,10 @@ export default function Admin() {
       if (active === 'accounts') {
         const data = (await admin.listDeletedAccounts(signal)).items;
         if (!signal?.aborted) setDeletedAccounts(data);
+      }
+      if (active === 'audit') {
+        const data = await admin.listAudit(null, signal);
+        if (!signal?.aborted) { setAuditRows(data.items); setAuditCursor(data.nextCursor); }
       }
       if (active === 'reports') {
         const data = await admin.listReports('open', REPORTS_PAGE_SIZE, null, signal);
@@ -634,6 +643,9 @@ export default function Admin() {
         </button>
         <button type="button" role="tab" aria-selected={tab === 'accounts'} className={`btn btn-small ${tab === 'accounts' ? 'btn-red' : 'btn-ghost'}`} onClick={() => setTab('accounts')}>
           账号
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'audit'} className={`btn btn-small ${tab === 'audit' ? 'btn-red' : 'btn-ghost'}`} onClick={() => setTab('audit')}>
+          操作记录
         </button>
       </div>
       {autoApprove !== undefined && (
@@ -1145,6 +1157,50 @@ export default function Admin() {
             </ul>
           )
       )}
+      {tab === 'audit' && (
+        auditRows === undefined ? <Skeleton /> : (
+          <>
+            <div className="field">
+              <label className="field-label" htmlFor="operator-name">操作人署名（写进操作记录，便于事后追责）</label>
+              <input
+                id="operator-name" value={operator} maxLength={40} placeholder="例如：张三 / 值班脚本"
+                onChange={event => { setOperator(event.target.value); adminOperator.set(event.target.value); }}
+              />
+            </div>
+            {auditRows.length === 0 ? <p className="state">还没有操作记录</p> : (
+              <ul className="card-list">
+                {auditRows.map(row => (
+                  <li key={row.id}>
+                    <div className="tags">
+                      <span className="tag">{row.actor}</span>
+                      <span className="tag">{row.action}</span>
+                      <span className="hint">{displayTime(row.at)}</span>
+                    </div>
+                    <p className="num">{row.target}</p>
+                    {row.detail !== null && <p className="hint">{JSON.stringify(row.detail)}</p>}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {auditCursor && (
+              <button
+                type="button" className="btn btn-small btn-ghost" disabled={moreAudit}
+                onClick={async () => {
+                  setMoreAudit(true);
+                  try {
+                    const data = await admin.listAudit(auditCursor);
+                    setAuditRows(current => [...(current ?? []), ...data.items]);
+                    setAuditCursor(data.nextCursor);
+                  } finally { setMoreAudit(false); }
+                }}
+              >
+                加载更早的记录
+              </button>
+            )}
+          </>
+        )
+      )}
+
       {tab === 'revertible' && (
         revertible === undefined ? <Skeleton /> : revertible.length === 0
           ? <p className="state">没有可退回的站点投稿。站点投稿是整包替换，通过之后才会留下快照。</p>

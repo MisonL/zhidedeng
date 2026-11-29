@@ -181,6 +181,21 @@ export const SCHEMA = `
     usedAt TEXT NOT NULL,
     PRIMARY KEY (codeId, handle)
   );
+  -- 管理动作审计。全站共用一把 Bearer，审核台与 curl/定时脚本用的是同一把密钥：
+  -- 误批一批投稿、扣错 Token、下架错文章之后，日志里没有任何「谁在什么时候做了什么」。
+  -- actor 来自请求头 x-operator（没带就记 admin），只用于事后追责，不参与鉴权。
+  CREATE TABLE IF NOT EXISTS admin_audit (
+    id     TEXT PRIMARY KEY,
+    actor  TEXT NOT NULL,
+    ip     TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL,
+    detail TEXT,
+    at     TEXT NOT NULL
+  );
+  -- rowid 不能进索引定义（SQLite 直接报 no such column: rowid）；
+  -- 游标的第二段排序键仍在 ORDER BY 里，索引只需要覆盖 at。
+  CREATE INDEX IF NOT EXISTS admin_audit_at ON admin_audit(at);
   CREATE TABLE IF NOT EXISTS rate_limits (
     bucket TEXT NOT NULL,
     key    TEXT NOT NULL,

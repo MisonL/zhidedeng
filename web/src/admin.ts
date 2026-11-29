@@ -32,6 +32,15 @@ export class AdminError extends Error {
 /** 与公开接口一致：没有超时时，后端不响应会让按钮永远转圈。 */
 const ADMIN_TIMEOUT_MS = 30_000;
 
+/**
+ * 操作人署名。全站共用一把管理密钥，审计表里的 actor 只能来自这里：
+ * 不填就记 'admin'，填了就写这个名字。只用于事后追责，不参与鉴权。
+ */
+export const adminOperator = {
+  get: (): string => localStorage.getItem('zhidedeng.admin.operator') ?? '',
+  set: (value: string) => { localStorage.setItem('zhidedeng.admin.operator', value.trim().slice(0, 40)); },
+};
+
 async function request<T>(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
   const token = adminToken.get();
   if (!token) throw new AdminError('请先填写管理密钥', 'NO_TOKEN');
@@ -42,6 +51,9 @@ async function request<T>(path: string, init: { method?: string; body?: unknown;
     signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
     headers: {
       authorization: `Bearer ${token}`,
+      // HTTP 头只能是 Latin-1：中文署名必须百分号编码，否则 fetch 直接抛
+      // 「Cannot convert argument to a ByteString」。服务端解码后再落库。
+      ...(adminOperator.get() ? { 'x-operator': encodeURIComponent(adminOperator.get()) } : {}),
       ...(init.body === undefined ? {} : { 'content-type': 'application/json' }),
     },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
@@ -63,6 +75,16 @@ async function request<T>(path: string, init: { method?: string; body?: unknown;
   return payload as T;
 }
 
+export interface AdminAuditRow {
+  id: string;
+  /** 请求头 x-operator；没带就是 'admin'。 */
+  actor: string;
+  ip: string;
+  action: string;
+  target: string;
+  detail: unknown;
+  at: string;
+}
 export interface PendingSubmissions {
   items: SubmissionRecord[];
   total: number;
@@ -211,6 +233,11 @@ export const admin = {
   // 自动通过是个「决定内容是否绕开人工」的开关，原来只能在 README 里用 curl 打开，
   // 审核台看不到它，开过的人也很容易忘记关。
   getSettings: (signal?: AbortSignal) => request<{ autoApprove: boolean }>('/api/admin/settings', { signal }),
+  // 操作记录：谁、什么时候、对什么、做了什么。分页用游标（按 at,rowid 倒序）。
+  listAudit: (cursor?: string | null, signal?: AbortSignal) =>
+    request<{ items: AdminAuditRow[]; nextCursor: string | null }>(
+      `/api/admin/audit?pageSize=30${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, { signal },
+    ),
   setAutoApprove: (autoApprove: boolean) =>
     request<{ autoApprove: boolean }>('/api/admin/settings', { method: 'POST', body: { autoApprove } }),
   listPosts: (status: string, page = 1, signal?: AbortSignal) =>

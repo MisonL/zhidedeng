@@ -19,7 +19,7 @@ import type { Store } from './database.ts';
 import { Service, isReservedNickname, normalizeNickname } from './service.ts';
 import { ApiError, isDatabaseBusyError } from './errors.ts';
 import { createInviteCode, listInviteCodes, revokeInviteCode } from './invite-codes.ts';
-import { adjustTokens, listDeletedAccounts, listPosts, revertRevision, revertStation, listReports, resolveReport, restoreAccount, restorePost, reviewPost, setAccountDisabled, setCommentHidden, withdrawPost } from './moderation.ts';
+import { adjustTokens, auditAdmin, listAudit, listDeletedAccounts, listPosts, revertRevision, revertStation, listReports, resolveReport, restoreAccount, restorePost, reviewPost, setAccountDisabled, setCommentHidden, withdrawPost } from './moderation.ts';
 import { autoApproveEnabled, enqueueBatch, enqueueSubmission, listSubmissions, reviewSubmission, setAutoApprove, submissionBatchReviewSchema, submissionBatchSchema, submissionQuerySchema, submissionReviewSchema, submissionState } from './submissions.ts';
 
 /**
@@ -364,7 +364,28 @@ export function buildApp(store: Store, now: () => Date, options: AppOptions = {}
     if (denied) return denied;
     await next();
   });
-  app.post(IMPORT_PATH, async c => importResponse(store, await c.req.text()));
+  /**
+   * 记一条管理动作。写在路由里而不是中间件里：中间件只能看到路径，
+   * 看不到「通过了哪几条」「扣了多少钱」这种真正需要追责的内容。
+   */
+  const audit = (c: AppContext, action: string, target: string, detail?: unknown) => auditAdmin(store, {
+    actor: c.req.header('x-operator') ?? 'admin', ip: clientIp(c, trustedProxies), action, target, detail,
+  });
+  app.get('/api/admin/audit', c => c.json(listAudit(
+    store,
+    clampInt(c.req.query('pageSize'), 30, 1, 100),
+    c.req.query('cursor') ?? null,
+  )));
+  app.post(IMPORT_PATH, async c => {
+    // 导入会整包替换线上目录：条数与结果必须留痕（谁、改了哪些站）。
+    const body = await c.req.text();
+    const response = await importResponse(store, body);
+    try {
+      const parsed = JSON.parse(body) as { stations?: unknown[]; posts?: unknown[] };
+      audit(c, 'import', 'catalog', { stations: parsed.stations?.length ?? 0, posts: parsed.posts?.length ?? 0 });
+    } catch { audit(c, 'import', 'catalog', { parse: 'failed' }); }
+    return response;
+  });
   app.post('/api/admin/models', async c => {
     const input = z.strictObject({
       slug: adminSlug,
@@ -460,7 +481,10 @@ export function buildApp(store: Store, now: () => Date, options: AppOptions = {}
   app.get('/api/admin/settings', c => c.json({ autoApprove: autoApproveEnabled(store) }));
   app.post('/api/admin/settings', async c => {
     const { autoApprove } = z.strictObject({ autoApprove: z.boolean() }).parse(await c.req.json());
-    return c.json({ autoApprove: setAutoApprove(store, autoApprove, now()) });
+    const next = setAutoApprove(store, autoApprove, now());
+    // 这个开关决定「内容是否绕开人工审核」，必须留痕。
+    audit(c, 'settings.auto-approve', 'settings', { autoApprove: next });
+    return c.json({ autoApprove: next });
   });
   app.get('/api/admin/submissions', c => {
     const query = submissionQuerySchema.parse({ ...c.req.query(), status: c.req.query('status') ?? 'pending' });
@@ -584,6 +608,10 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
         }
       }
     }
+    audit(c, 'submission.batch-review', 'batchId' in input ? input.batchId : `${ids.length} 条`, {
+      requested: ids.length, approved: results.filter(r => 'status' in r && r.status === 'approved').length,
+      rejected: results.filter(r => 'status' in r && r.status === 'rejected').length, status: input.status,
+    });
     return c.json({ results });
   });
   app.get('/api/admin/posts', c => c.json(listPosts(
@@ -609,8 +637,16 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
     return c.json(resolveReport(store, now, c.req.param('id'), input.status, input.note));
   });
   // 下架 / 恢复已发布的文章。下架是软删除，正文一直留着，误操作能直接撤回。
-  app.post('/api/admin/posts/:id/withdraw', c => c.json(withdrawPost(store, c.req.param('id'), now().toISOString())));
-  app.post('/api/admin/posts/:id/restore', c => c.json(restorePost(store, c.req.param('id'), now)));
+  app.post('/api/admin/posts/:id/withdraw', c => {
+    const result = withdrawPost(store, c.req.param('id'), now().toISOString());
+    audit(c, 'post.withdraw', c.req.param('id'));
+    return c.json(result);
+  });
+  app.post('/api/admin/posts/:id/restore', c => {
+    const result = restorePost(store, c.req.param('id'), now);
+    audit(c, 'post.restore', c.req.param('id'));
+    return c.json(result);
+  });
   app.get('/api/admin/posts/removed', c => {
     const rows = store.db.prepare(
       "SELECT id, removedAt, data FROM entities WHERE kind = 'post' AND removedAt IS NOT NULL ORDER BY removedAt DESC",
@@ -644,37 +680,51 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
     if (input.status === 'rejected' && !input.reason) {
       throw new ApiError(400, 'REASON_REQUIRED', '拒绝文章时必须填写理由，作者要靠它修改后重投');
     }
-    return c.json(reviewPost(store, now, c.req.param('id'), input.status, input.reason));
+    const result = reviewPost(store, now, c.req.param('id'), input.status, input.reason);
+    audit(c, 'post.review', c.req.param('id'), { status: input.status, reason: input.reason });
+    return c.json(result);
   });
   // 已注销账号：只读列表 + 恢复。管理员不能代用户注销（没有可代持的凭据）。
   app.get('/api/admin/accounts/deleted', c => c.json(listDeletedAccounts(store)));
   app.post('/api/admin/accounts/:handle/restore', async c => {
     const { handle } = z.strictObject({ handle: z.string().trim().min(1).max(200) }).parse(c.req.param());
-    return c.json(restoreAccount(store, handle, now()));
+    const result = restoreAccount(store, handle, now());
+    audit(c, 'account.restore', handle);
+    return c.json(result);
   });
   // 撤销最近一次站点投稿上线：站点投稿是整包替换，没有回退就等于删报价历史。
   app.post('/api/admin/stations/:slug/revert', async c => {
     const { slug } = z.strictObject({ slug: z.string().trim().min(1).max(200) }).parse(c.req.param());
-    return c.json(revertStation(store, slug, now()));
+    const result = revertStation(store, slug, now());
+    audit(c, 'station.revert', slug, result);
+    return c.json(result);
   });
   // 撤销最近一次编辑上线：误批之后能退回上一版，而不是只能下架。
   app.post('/api/admin/posts/:id/revert', async c => {
     const { id } = z.strictObject({ id: z.string().trim().min(1).max(200) }).parse(c.req.param());
-    return c.json(revertRevision(store, id, now()));
+    const result = revertRevision(store, id, now());
+    audit(c, 'post.revert-revision', id, result);
+    return c.json(result);
   });
   // 直接加减 Token。只用于补偿与扣回，理由必填。
   app.post('/api/admin/accounts/:handle/tokens', async c => {
     const { handle } = z.strictObject({ handle: z.string().trim().min(1).max(200) }).parse(c.req.param());
     const body = z.strictObject({ delta: z.number().int().min(-100_000).max(100_000).refine(value => value !== 0, '加减额不能为 0'), memo: z.string().trim().min(1).max(200) }).parse(await c.req.json());
-    return c.json(adjustTokens(store, handle, body, now()));
+    const result = adjustTokens(store, handle, body, now());
+    audit(c, 'account.tokens', handle, body);
+    return c.json(result);
   });
   app.post('/api/admin/users/:handle/disable', async c => {
     const { disabled } = z.strictObject({ disabled: z.boolean() }).parse(await c.req.json());
-    return c.json(setAccountDisabled(store, c.req.param('handle'), disabled, now()));
+    const result = setAccountDisabled(store, c.req.param('handle'), disabled, now());
+    audit(c, 'account.disable', c.req.param('handle'), { disabled });
+    return c.json(result);
   });
   app.post('/api/admin/comments/:id/hide', async c => {
     const { hidden } = z.strictObject({ hidden: z.boolean() }).parse(await c.req.json());
-    return c.json(setCommentHidden(store, c.req.param('id'), hidden));
+    const result = setCommentHidden(store, c.req.param('id'), hidden);
+    audit(c, 'comment.hide', c.req.param('id'), { hidden });
+    return c.json(result);
   });
 
   function route<K extends ApiRouteName>(

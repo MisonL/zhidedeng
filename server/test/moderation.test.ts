@@ -248,6 +248,52 @@ describe('管理接口鉴权', () => {
   });
 });
 
+describe('管理动作审计', () => {
+  it('审核、加减 Token、下架、自动通过开关都会留下操作人与动作', async () => {
+    // 全站共用一把 Bearer：没有这张表时，误批、扣错钱之后完全无法追责。
+    const alice = await account('alice');
+    const created = await alice.call('POST', '/api/posts', { kind: 'community', title: '待审', summary: 's', body: 'b' });
+    const id = ((await created.json()) as { id: string }).id;
+    // 头只能是 Latin-1：中文署名要百分号编码（前端也是这么发的）。
+    const operator = { ...bearer, 'x-operator': encodeURIComponent('值班-小王') };
+    await server.app.request(`/api/admin/posts/${id}/review`, {
+      method: 'POST', headers: operator, body: JSON.stringify({ status: 'approved' }),
+    });
+    await server.app.request('/api/admin/accounts/alice/tokens', {
+      method: 'POST', headers: operator, body: JSON.stringify({ delta: 50, memo: '补偿' }),
+    });
+    await server.app.request(`/api/admin/posts/${id}/withdraw`, { method: 'POST', headers: operator });
+    await server.app.request('/api/admin/settings', {
+      method: 'POST', headers: operator, body: JSON.stringify({ autoApprove: true }),
+    });
+
+    const audit = await (await server.app.request('/api/admin/audit', { headers: bearer })).json() as
+      { items: Array<{ actor: string; action: string; target: string; detail: unknown }> };
+    const actions = audit.items.map(item => item.action);
+    expect(actions).toContain('post.review');
+    expect(actions).toContain('account.tokens');
+    expect(actions).toContain('post.withdraw');
+    expect(actions).toContain('settings.auto-approve');
+    // 请求头里的署名要落库；没带时记 admin。
+    expect(audit.items.find(item => item.action === 'account.tokens')).toMatchObject({ actor: '值班-小王', target: 'alice' });
+    // 资金类动作连金额与理由一起留痕，否则「谁扣了 50」还是查不出来。
+    expect(JSON.stringify(audit.items.find(item => item.action === 'account.tokens')?.detail)).toContain('补偿');
+  });
+
+  it('未带署名时记为 admin，且审计只有读接口', async () => {
+    await account('alice');
+    await server.app.request('/api/admin/accounts/alice/tokens', {
+      method: 'POST', headers: bearer, body: JSON.stringify({ delta: -1, memo: '测试' }),
+    });
+    const audit = await (await server.app.request('/api/admin/audit', { headers: bearer })).json() as
+      { items: Array<{ actor: string; action: string }> };
+    expect(audit.items[0]).toMatchObject({ actor: 'admin', action: 'account.tokens' });
+    // 只有 GET：写入路径不存在，审计记录不能被删改。
+    const del = await server.app.request('/api/admin/audit/anything', { method: 'DELETE', headers: bearer });
+    expect(del.status).toBe(404);
+  });
+});
+
 describe('导入接口', () => {
   const submission = {
     stations: [{ slug: 'sub-a-com', name: '示例站', description: 'd', url: 'https://a.com/', rechargeThreshold: null, paymentMethods: [], offers: [{ modelSlug: 'o3', rate: 0.5 }] }],

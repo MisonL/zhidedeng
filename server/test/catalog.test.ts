@@ -274,6 +274,46 @@ describe('全量导入与软删除', () => {
     expect(store.get('station', 'sub-third-example-com')).toBeUndefined();
   });
 
+  it('导入覆盖在线站点时留快照，可用 revert 整包退回去（投稿路径有，导入路径原来没有）', async () => {
+    const store = newStore();
+    expect(await runImport(store, submission)).toMatchObject({ status: 200 });
+    expect(store.get('station', 'sub-api-example-com')).toMatchObject({ name: '示例站' });
+
+    // 下一轮同步把名称、描述、报价全换掉（表格被改过的典型情形）。
+    const changed = {
+      ...submission,
+      stations: [{
+        ...submission.stations[0], name: '被同步改过的站', description: '同步覆盖后的描述',
+        offers: [{ modelSlug: 'o3', rate: 0.9 }],
+      }],
+    };
+    expect(await runImport(store, changed)).toMatchObject({ status: 200 });
+    expect(store.get('station', 'sub-api-example-com')).toMatchObject({ name: '被同步改过的站' });
+
+    const snapshot = store.db.prepare(
+      "SELECT previousPayload FROM submissions WHERE targetStationSlug = 'sub-api-example-com' AND previousPayload IS NOT NULL",
+    ).get() as { previousPayload: string } | undefined;
+    // 没有这一步，误覆盖只能等下一轮「正确的」同步，或者永远回不去。
+    expect(snapshot).toBeDefined();
+    const previous = JSON.parse(snapshot!.previousPayload) as { station: { name: string }; offers: Array<{ modelSlug: string; rate: number }> };
+    expect(previous.station.name).toBe('示例站');
+    // 快照里是**覆盖前**的两条报价，不是新导入的那一条。
+    expect(previous.offers).toHaveLength(2);
+    expect(previous.offers).toContainEqual(expect.objectContaining({ modelSlug: 'gpt-4-1', rate: 0.5 }));
+  });
+
+  it('同一站反复导入只留一份导入快照，不会每轮叠一条', async () => {
+    const store = newStore();
+    expect(await runImport(store, submission)).toMatchObject({ status: 200 });
+    for (let round = 0; round < 3; round += 1) {
+      expect(await runImport(store, submission)).toMatchObject({ status: 200 });
+    }
+    const rows = Number((store.db.prepare(
+      "SELECT count(*) AS c FROM submissions WHERE targetStationSlug = 'sub-api-example-com' AND previousPayload IS NOT NULL",
+    ).get() as { c: number }).c);
+    expect(rows).toBe(1);
+  });
+
   it('全量导入不能把已下架的站点顺带复活', async () => {
     // 下架是软删除，store.get 看不见它，于是会被当成新站点重新 INSERT，
     // removedAt 一并清成 null——一次同步就把人工下架撤销了。

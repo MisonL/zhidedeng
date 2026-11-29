@@ -322,13 +322,34 @@ describe('审核台的批量语义', () => {
     expect(screen.queryByText(/^已通过 1 条$/)).not.toBeInTheDocument();
   });
 
+  it('操作记录页签列出「谁、什么动作、对什么」，并支持署名', async () => {
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/audit': {
+        items: [{ id: 'a1', actor: '值班-小王', ip: '127.0.0.1', action: 'account.tokens', target: 'alice', detail: { delta: 50, memo: '补偿' }, at: '2026-11-10T03:00:00.000Z' }],
+        nextCursor: null,
+      },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: '操作记录' }));
+    expect(await screen.findByText('值班-小王')).toBeInTheDocument();
+    expect(screen.getByText('account.tokens')).toBeInTheDocument();
+    expect(screen.getByText('alice')).toBeInTheDocument();
+    // 资金类动作要连金额与理由一起看得见。
+    expect(screen.getByText(/"memo":"补偿"/)).toBeInTheDocument();
+    // 署名输入框：写进后续请求头（百分号编码，HTTP 头只能是 Latin-1）。
+    const input = screen.getByLabelText(/操作人署名/);
+    fireEvent.change(input, { target: { value: '张三' } });
+    expect(localStorage.getItem('zhidedeng.admin.operator')).toBe('张三');
+  });
+
   it('页签有 tablist/tab 语义，「退出」不冒充页签', async () => {
     stubApi({ 'GET /api/admin/submissions': { items: [submission], total: 1 } });
     await unlock();
     expect(screen.getByRole('tablist')).toBeInTheDocument();
     const tabs = screen.getAllByRole('tab');
-    // 待审投稿 / 待审文章 / 已上线文章 / 已下架站点 / 已下架文章 / 可回退站点 / 举报 / 账号
-    expect(tabs.map(tab => tab.textContent?.trim().split(' ')[0])).toEqual(['待审投稿', '待审文章', '已上线文章', '已下架站点', '已下架文章', '可回退站点', '举报', '账号']);
+    // 待审投稿 / 待审文章 / 已上线文章 / 已下架站点 / 已下架文章 / 可回退站点 / 举报 / 账号 / 操作记录
+    expect(tabs.map(tab => tab.textContent?.trim().split(' ')[0])).toEqual(['待审投稿', '待审文章', '已上线文章', '已下架站点', '已下架文章', '可回退站点', '举报', '账号', '操作记录']);
     expect(tabs.some(tab => tab.textContent?.includes('退出'))).toBe(false);
     expect(screen.getByRole('tab', { name: /待审投稿/ })).toHaveAttribute('aria-selected', 'true');
   });

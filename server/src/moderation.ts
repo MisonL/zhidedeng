@@ -498,6 +498,43 @@ export function listReports(
   };
 }
 
+/**
+ * 记一条管理动作。只用于事后追责，不参与鉴权。
+ *
+ * 全站共用一把 Bearer：审核台、curl、定时同步脚本都是它。`x-operator`
+ * 只是「这条请求是谁发的」的自述，写进库里的人得自己负责——但总比完全没有强：
+ * 误批一批投稿、扣错 Token 之后，至少能回答「什么时候、对什么、做了什么」。
+ */
+export function auditAdmin(
+  store: Store,
+  input: { actor: string; ip: string; action: string; target: string; detail?: unknown },
+): void {
+  // 头里传的是百分号编码（HTTP 头只能是 Latin-1，中文直接发会抛 ByteString 错误）。
+  // 解码失败就按原文处理，再只保留可见字符并封顶长度。
+  let decoded = input.actor;
+  try { decoded = decodeURIComponent(input.actor); } catch { /* 不是编码过的手写值 */ }
+  const actor = decoded.replace(/[^\p{L}\p{N}_.@ -]/gu, '').trim().slice(0, 40) || 'admin';
+  const detail = input.detail === undefined ? null : JSON.stringify(input.detail).slice(0, 2000);
+  store.db.prepare('INSERT INTO admin_audit (id, actor, ip, action, target, detail, at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(crypto.randomUUID(), actor, input.ip, input.action.slice(0, 60), input.target.slice(0, 200), detail, new Date().toISOString());
+}
+
+export function listAudit(store: Store, pageSize = 30, cursor?: string | null) {
+  const after = parseCursor(cursor);
+  const rows = (after === null
+    ? store.db.prepare('SELECT rowid, * FROM admin_audit ORDER BY at DESC, rowid DESC LIMIT ?').all(pageSize)
+    : store.db.prepare(
+      'SELECT rowid, * FROM admin_audit WHERE (at < ? OR (at = ? AND rowid < ?)) ORDER BY at DESC, rowid DESC LIMIT ?',
+    ).all(after.createdAt, after.createdAt, after.rowid, pageSize)) as unknown as Array<{
+      rowid: number; id: string; actor: string; ip: string; action: string; target: string; detail: string | null; at: string;
+    }>;
+  const last = rows[rows.length - 1];
+  return {
+    items: rows.map(({ rowid: _rowid, ...row }) => ({ ...row, detail: row.detail === null ? null : JSON.parse(row.detail) })),
+    nextCursor: rows.length === pageSize && last !== undefined ? `${last.at}|${last.rowid}` : null,
+  };
+}
+
 function parseCursor(cursor?: string | null): { createdAt: string; rowid: number } | null {
   if (!cursor) return null;
   const index = cursor.lastIndexOf('|');
