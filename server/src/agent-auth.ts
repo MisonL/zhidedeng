@@ -12,10 +12,16 @@ export function agentTokenHash(header: string | undefined): string {
 
 /** 只按唯一 tokenHash 查库；账号禁用和凭证吊销使用同一个拒绝响应。 */
 export function activeAgentHandle(store: Store, tokenHash: string): string {
-  const row = store.db.prepare(`SELECT agent_tokens.handle FROM agent_tokens
+  const row = store.db.prepare(`SELECT agent_tokens.handle, agent_tokens.expiresAt FROM agent_tokens
     JOIN accounts ON accounts.handle = agent_tokens.handle
     WHERE agent_tokens.tokenHash = ? AND agent_tokens.revokedAt IS NULL AND accounts.disabledAt IS NULL AND accounts.deletedAt IS NULL`).get(tokenHash);
   if (!row) throw unauthenticated();
+  // 过期的凭证与吊销同样拒绝：长期 bearer 泄漏后不能永久可用。
+  // 老库迁移时按迁移时间回填 90 天，不会在升级瞬间把人踢下线。
+  const expiresAt = row.expiresAt as string | null;
+  if (expiresAt !== null && Date.parse(expiresAt) <= Date.now()) {
+    throw new ApiError(401, 'TOKEN_EXPIRED', 'Agent 凭证已过期（有效期 90 天），请在「Agent 凭证」页重新签发');
+  }
   return row.handle as string;
 }
 

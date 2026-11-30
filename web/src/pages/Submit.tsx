@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import type { PostKind, RateBasis } from '@zhidedeng/shared';
@@ -44,8 +44,56 @@ export default function Submit() {
   const [serverError, setServerError] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
   const [preview, setPreview] = useState(false);
+  // 本地草稿：长文写一半刷新、点错链接、手机切后台被回收，内容就永久丢了——
+  // 本站没有别的找回通道。只保存在本浏览器（localStorage），不进服务器，
+  // 因为未提交的内容不该在平台上留一份。
+  const [draftRestored, setDraftRestored] = useState(false);
+  const draftKey = `zhidedeng.submit-draft.${kind}`;
+  const draftTouched = useRef(false);
 
-  const change = (field: keyof typeof form, value: string) => setForm((current) => ({ ...current, [field]: value }));
+  useEffect(() => {
+    if (draftTouched.current) return;
+    try {
+      const raw = localStorage.getItem(draftKey);
+      if (!raw) return;
+      const saved = JSON.parse(raw) as Partial<typeof form>;
+      // 只回填有内容的字段，覆盖空表单；用户已经动手时（touched）不抢。
+      if (saved.title || saved.summary || saved.body) {
+        setForm((current) => ({ ...current, ...saved }));
+        setDraftRestored(true);
+      }
+    } catch { /* 草稿坏了就当没有 */ }
+  }, [draftKey]);
+
+  // 输入后延迟落盘：每个字符都写 localStorage 会在长文时卡住输入。
+  useEffect(() => {
+    if (!draftTouched.current) return;
+    const timer = setTimeout(() => {
+      // 定时器可能在「提交成功、草稿已清除」之后才触发：那一刻 touched 已经
+      // 被清成 false，必须在这里再判一次，否则刚删掉的草稿又被写回去。
+      if (!draftTouched.current) return;
+      try {
+        if (form.title || form.summary || form.body) localStorage.setItem(draftKey, JSON.stringify(form));
+        else localStorage.removeItem(draftKey);
+      } catch { /* 隐私模式下写不进去，不影响提交 */ }
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [draftKey, form]);
+
+  const change = (field: keyof typeof form, value: string) => {
+    draftTouched.current = true;
+    setForm((current) => ({ ...current, [field]: value }));
+  };
+
+  /**
+   * 提交成功后清掉本地草稿：留着会让下一次投稿从旧内容开始。
+   * 必须同时撤掉 touched 标记——否则下面那个防抖 effect 会在 400ms 后
+   * 把表单里的内容**再写回去**，草稿永远删不掉（实测就是这样）。
+   */
+  const clearDraft = () => {
+    draftTouched.current = false;
+    try { localStorage.removeItem(draftKey); } catch { /* 忽略 */ }
+  };
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -65,6 +113,7 @@ export default function Submit() {
       setServerError(undefined);
       try {
         await api.suggestModel(fields);
+        clearDraft();
         me.refreshMe();
         toast('已提交，审核通过后进入模型库');
         // 模型补录的进度在「我的投稿」（getMySubmissions），不在「我的分享」。
@@ -102,6 +151,7 @@ export default function Submit() {
       setSubmitting(true);
       setServerError(undefined);
       try {
+        clearDraft();
         await api.suggestStation({
           name, url,
           ...(stationForm.description.trim() ? { description: stationForm.description.trim() } : {}),
@@ -124,11 +174,17 @@ export default function Submit() {
       Object.entries({ title, summary, body }).filter(([, value]) => !value).map(([field]) => [field, REQUIRED[field as keyof typeof REQUIRED]]),
     );
     setErrors(missing);
-    if (Object.keys(missing).length) return;
+    if (Object.keys(missing).length) {
+      // 把焦点送到第一个缺失项：表单很长，错误红字在顶部时用户还得自己找。
+      const first = (['title', 'summary', 'body'] as const).find(field => missing[field]);
+      if (first) document.getElementById(`submit-${first}`)?.focus();
+      return;
+    }
 
     setSubmitting(true);
     setServerError(undefined);
     try {
+      clearDraft();
       await api.createPost({
         kind: kind as PostKind, title, summary, body,
         stationSlug: form.stationSlug || undefined,
@@ -238,6 +294,14 @@ export default function Submit() {
               <p className="hint">不同口径的倍率不能直接比大小，选错会让榜上的排序失真。</p>
             </div>
           </>
+        )}
+        {draftRestored && (
+          <p className="demo-notice" role="note">
+            已恢复上次没写完的草稿（只存在这台设备上）。
+            <button type="button" className="text-btn" onClick={() => { setForm({ title: '', summary: '', body: '', stationSlug: '', modelSlug: '' }); clearDraft(); setDraftRestored(false); }}>
+              清空重写
+            </button>
+          </p>
         )}
         {!isModel && !isStation && (
           <PostFields

@@ -180,6 +180,26 @@ describe('投稿', () => {
     });
   });
 
+  it('写一半的草稿存在本机，刷新后能恢复，提交成功即清除', async () => {
+    // 本站没有别的找回通道：长文刷新/切后台被回收就永久丢了。
+    stubApi({ 'POST /api/posts': () => makePost('draft-1', { title: '草稿标题', source: 'user', status: 'pending' }) });
+    localStorage.clear();
+    const first = renderApp('/submit?kind=review');
+    fireEvent.change(await screen.findByLabelText('标题'), { target: { value: '草稿标题' } });
+    fireEvent.change(screen.getByLabelText('摘要'), { target: { value: '草稿摘要' } });
+    fireEvent.change(screen.getByLabelText(/^正文/), { target: { value: '草稿正文' } });
+    // 防抖 400ms 后才落盘。
+    await waitFor(() => expect(localStorage.getItem('zhidedeng.submit-draft.review')).toContain('草稿标题'), { timeout: 3000 });
+    first.unmount();
+
+    renderApp('/submit?kind=review');
+    expect(await screen.findByText(/已恢复上次没写完的草稿/)).toBeInTheDocument();
+    expect(screen.getByLabelText('标题')).toHaveValue('草稿标题');
+
+    fireEvent.click(screen.getByRole('button', { name: '提交审核' }));
+    await waitFor(() => expect(localStorage.getItem('zhidedeng.submit-draft.review')).toBeNull(), { timeout: 3000 });
+  });
+
   it('必填缺失时不提交，服务端错误显示在表单内', async () => {
     const fetchMock = stubApi({ 'POST /api/posts': () => apiError(400, 'VALIDATION', '标题太短') });
     renderApp('/submit');

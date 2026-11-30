@@ -53,7 +53,7 @@ export default function AgentTokens() {
   return (
     <section className="settings-agent-tokens" aria-labelledby="agent-tokens-title">
       <h2 id="agent-tokens-title" className="section-title">AI Agent 凭证</h2>
-      <p className="hint">注册满 7 天、已有一篇通过的非演示投稿，或持有有效邀请码即可生成，每个账号最多 5 个活跃凭证。</p>
+      <p className="hint">注册满 7 天、已有一篇通过的非演示投稿，或持有有效邀请码即可生成，每个账号最多 5 个活跃凭证；每个凭证 90 天后自动失效。</p>
       <form className="settings-form" onSubmit={generate} noValidate>
         <div className="field">
           <label className="field-label" htmlFor="agent-token-label">凭证名称</label>
@@ -81,14 +81,17 @@ export default function AgentTokens() {
         {items => (
           <div className="table-scroll">
             <table className="data-table agent-token-table" aria-label="Agent 凭证列表">
-              <thead><tr><th>名称</th><th>前缀</th><th>创建时间</th><th>最后使用</th><th>使用次数</th><th>状态</th><th>操作</th></tr></thead>
+              <thead><tr><th>名称</th><th>前缀</th><th>创建时间</th><th>过期时间</th><th>最后使用</th><th>使用次数</th><th>状态</th><th>操作</th></tr></thead>
               <tbody>
                 {items.map(token => (
                   <tr key={token.id}>
                     <td>{token.label}</td><td><code>{token.tokenPrefix}</code></td>
                     <td><time dateTime={token.createdAt}>{displayTime(token.createdAt)}</time></td>
+                    <td>{token.expiresAt === null ? '长期有效' : <time dateTime={token.expiresAt}>{displayTime(token.expiresAt)}</time>}</td>
                     <td>{token.lastUsedAt === null ? '尚未使用' : <time dateTime={token.lastUsedAt}>{displayTime(token.lastUsedAt)}</time>}</td>
-                    <td className="num">{token.useCount}</td><td>{token.status === 'active' ? '活跃' : '已吊销'}</td>
+                    <td className="num">{token.useCount}</td>
+                    {/* 过期与吊销分开说：该做的事一样（重新签发），但原因不同。 */}
+                    <td>{token.status === 'active' ? '活跃' : token.status === 'expired' ? '已过期' : '已吊销'}</td>
                     <td>{token.status === 'active' && <button type="button" className="btn btn-ghost" aria-label={'吊销 ' + token.label} disabled={busy} onClick={() => revoke(token.id)}>吊销</button>}</td>
                   </tr>
                 ))}

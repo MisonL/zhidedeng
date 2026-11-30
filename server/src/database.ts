@@ -8,6 +8,9 @@ export type PostRecord = Omit<Post, 'votes' | 'currentUserVote' | 'favorited' | 
   authorNickname?: string;
   source?: ContentSource | 'user';
 };
+/** Agent 凭证有效期：长期 bearer，但不应永久有效（泄漏后无法收回）。 */
+export const AGENT_TOKEN_TTL_MS = 90 * 86_400_000;
+
 export interface Entities {
   vendor: Vendor;
   model: Model;
@@ -434,6 +437,14 @@ export function ensureAgentTokenColumns(store: Store) {
   if (!table) return; // 表不存在时由 SCHEMA 的 CREATE TABLE 建全，不需要补列。
   store.transaction(() => {
     ensureColumn(store.db, 'tokenPrefix', "TEXT NOT NULL DEFAULT ''", 'agent_tokens');
+    // 过期时间。老库里的存量凭证没有这一列：按**迁移时间** +90 天回填，
+    // 而不是按签发时间——否则久未使用的凭证会在升级瞬间集体失效。
+    const added = !store.db.prepare('PRAGMA table_info(agent_tokens)').all().some(row => row.name === 'expiresAt');
+    ensureColumn(store.db, 'expiresAt', 'TEXT', 'agent_tokens');
+    if (added) {
+      const expiresAt = new Date(Date.now() + AGENT_TOKEN_TTL_MS).toISOString();
+      store.db.prepare('UPDATE agent_tokens SET expiresAt = ? WHERE expiresAt IS NULL').run(expiresAt);
+    }
   });
 }
 
@@ -529,6 +540,27 @@ export function ensurePostEventColumns(store: Store) {
 export function ensureAccountColumns(store: Store) {
   store.transaction(() => {
     ensureColumn(store.db, 'deletedAt', 'TEXT', 'accounts');
+    // 昵称查重索引：原来注册/改昵称都要 `store.all('user')` 把全部用户 JSON
+    // 反序列化再逐个 normalize。用户上到几万时，一次改资料就是几万次 JSON.parse，
+    // 而且是在事务里——直接把写锁按住。存归一后的 key，查重变成一次索引查找。
+    ensureColumn(store.db, 'nicknameKey', 'TEXT', 'accounts');
+    store.db.prepare('CREATE INDEX IF NOT EXISTS accounts_nicknameKey ON accounts(nicknameKey)').run();
+    // 回填：列刚加上时全部为 NULL，不填的话已有昵称查不到重（新用户能和 TA 重名）。
+    const missing = store.db.prepare(
+      "SELECT handle FROM accounts WHERE nicknameKey IS NULL",
+    ).all() as Array<{ handle: string }>;
+    for (const row of missing) {
+      const user = store.db.prepare("SELECT data FROM entities WHERE kind = 'user' AND id = ?")
+        .get(row.handle) as { data?: string } | undefined;
+      if (!user?.data) continue;
+      // 动态 import 会让这里变成异步初始化；normalizeNickname 是纯函数，
+      // 直接内联同一套规则（保持与 service.ts 一致，见那里的注释）。
+      const nickname = (JSON.parse(user.data) as { nickname?: string }).nickname ?? '';
+      const key = nickname
+        .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF\u00AD]/g, '')
+        .normalize('NFKC').trim().toLowerCase();
+      store.db.prepare('UPDATE accounts SET nicknameKey = ? WHERE handle = ?').run(key, row.handle);
+    }
   });
 }
 

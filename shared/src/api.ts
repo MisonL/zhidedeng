@@ -140,7 +140,7 @@ export interface CreateAgentTokenRequest {
   inviteCode?: string;
 }
 // 明文只在本次签发返回，之后列表只能读到展示前缀。
-export type CreateAgentTokenResponse = Pick<AgentToken, 'id' | 'tokenPrefix' | 'label' | 'createdAt'> & { token: string };
+export type CreateAgentTokenResponse = Pick<AgentToken, 'id' | 'tokenPrefix' | 'label' | 'createdAt' | 'expiresAt'> & { token: string };
 export type GetAgentTokensRequest = EmptyRequest;
 export type GetAgentTokensResponse = AgentToken[];
 export type ReportTargetType = 'post' | 'station' | 'comment';
@@ -598,6 +598,13 @@ export interface SearchResponse {
   models: Model[];
   stations: Station[];
   posts: Post[];
+  /**
+   * 每组的**命中总数**（不是返回条数）。
+   *
+   * 原来只有数组长度可用，于是标题写「模型 10」「中转站 10」——命中 40 个时
+   * 用户会以为全站就这么多，也没有任何去完整列表的入口。
+   */
+  totals: { models: number; stations: number; posts: number };
 }
 export type GetHotSearchesRequest = PaginationQuery;
 export type GetHotSearchesResponse = PaginatedResponse<string>;

@@ -20,7 +20,7 @@ import { Service, isReservedNickname, normalizeNickname } from './service.ts';
 import { ApiError, isDatabaseBusyError } from './errors.ts';
 import { createInviteCode, listInviteCodes, revokeInviteCode } from './invite-codes.ts';
 import { adjustTokens, auditAdmin, listAudit, listDeletedAccounts, listPosts, revertRevision, revertStation, listReports, resolveReport, restoreAccount, restorePost, reviewPost, setAccountDisabled, setCommentHidden, withdrawPost } from './moderation.ts';
-import { autoApproveEnabled, enqueueBatch, enqueueSubmission, listSubmissions, reviewSubmission, setAutoApprove, submissionBatchReviewSchema, submissionBatchSchema, submissionQuerySchema, submissionReviewSchema, submissionState } from './submissions.ts';
+import { autoApproveEnabled, FEISHU_DUPLICATE_LIMIT, enqueueBatch, enqueueSubmission, listSubmissions, reviewSubmission, setAutoApprove, submissionBatchReviewSchema, submissionBatchSchema, submissionQuerySchema, submissionReviewSchema, submissionState } from './submissions.ts';
 
 /**
  * 把查询参数收敛成一个安全的整数。
@@ -355,7 +355,23 @@ export function buildApp(store: Store, now: () => Date, options: AppOptions = {}
       checks.frontend = 'missing';
       return c.json({ status: 'degraded', checks, mode: options.siteMode ?? 'production' }, 503);
     }
-    return c.json({ status: 'ok', checks, mode: options.siteMode ?? 'production' });
+    // 队列与同步时效：只报「数据库能查」不足以发现「同步停了三天」——
+    // 站点看起来一切正常，内容却早就旧了。这两项不进 degraded（新站可能确实
+    // 还没接过飞书），只作为可被监控拉取的信号暴露出来。
+    const pending = Number((store.db.prepare(
+      "SELECT count(*) AS c FROM submissions WHERE status = 'pending'",
+    ).get() as { c: number }).c);
+    const lastSync = store.db.prepare(
+      "SELECT max(createdAt) AS at FROM submissions WHERE channel = 'feishu'",
+    ).get() as { at: string | null };
+    return c.json({
+      status: 'ok',
+      checks,
+      mode: options.siteMode ?? 'production',
+      queue: { pending, feishuLimit: FEISHU_DUPLICATE_LIMIT },
+      // 从没同步过时是 null（新站），监控据此区分「没配置」与「停了」。
+      lastFeishuSyncAt: lastSync.at,
+    });
   });
 
   // 管理接口：导入、审核投稿、隐藏评论。不进公开契约和 /docs，普通登录用户也没有权限。
@@ -820,7 +836,9 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
       // 重名判定用同一个归一函数：否则「管理员」与「管理员\u200B」在库里并存，
       // 界面上看起来是两个一模一样的名字。
       const wantedKey = normalizeNickname(wantedNickname);
-      const nicknameTaken = store.all('user').some(user => normalizeNickname(user.nickname) === wantedKey);
+      // 走 accounts.nicknameKey 索引，别扫全部 user JSON（见 database.ts 的回填注释）。
+      const nicknameTaken = store.db.prepare('SELECT 1 FROM accounts WHERE nicknameKey = ? AND deletedAt IS NULL')
+        .get(wantedKey) !== undefined;
       if (nicknameTaken) throw new ApiError(409, 'NICKNAME_TAKEN', '这个昵称已被使用，请换一个');
     };
     if (taken()) throw new ApiError(409, 'USERNAME_TAKEN', '这个用户名无法使用，请换一个');
@@ -838,6 +856,8 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
       checkNickname();
       store.db.prepare('INSERT INTO accounts (handle, usernameKey, passwordHash, createdAt) VALUES (?, ?, ?, ?)').run(handle, usernameKey, passwordHash, now().toISOString());
       store.put('user', handle, { handle, nickname: wantedNickname, avatar: '', bio: '', tokens: 0 });
+      const regNameKey = normalizeNickname(wantedNickname);
+      store.db.prepare('UPDATE accounts SET nicknameKey = ? WHERE handle = ?').run(regNameKey, handle);
       // 注册赠币也走流水：不记的话「余额 = 流水累加」在第一个用户身上就对不上，
       // 后面所有对账都是错的。
       appendLedger(store, {

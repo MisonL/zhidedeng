@@ -48,7 +48,13 @@ export interface AgentToken {
   lastUsedAt: ISODateTime | null;
   revokedAt: ISODateTime | null;
   useCount: number;
-  status: 'active' | 'revoked';
+  /**
+   * 过期时间。凭证是长期有效的 bearer token，一旦泄漏就永久可用——
+   * 新签发的凭证 90 天后自动失效，需要重新签发。
+   * 为 null 表示早期签发、没有有效期（迁移时按迁移时间补 90 天）。
+   */
+  expiresAt: ISODateTime | null;
+  status: 'active' | 'revoked' | 'expired';
 }
 
 export type Author = Pick<User, 'handle' | 'nickname' | 'avatar'>;

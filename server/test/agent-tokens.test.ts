@@ -64,7 +64,7 @@ function revoke(cookie: string, id: string) {
 async function issued(cookie: string, body: unknown = { label: '测试 Agent' }) {
   const response = await issue(cookie, body);
   expect(response.status).toBe(200);
-  return await response.json() as { id: string; token: string; tokenPrefix: string; label: string; createdAt: string };
+  return await response.json() as { id: string; token: string; tokenPrefix: string; label: string; createdAt: string; expiresAt: string };
 }
 const count = () => Number(server.db.prepare('SELECT count(*) AS count FROM agent_tokens').get()!.count);
 
@@ -74,9 +74,10 @@ describe('Agent 凭证签发与秘密边界', () => {
     const result = await issued(account(), { label: '  本地 Agent  ' });
     expect(result.token).toMatch(/^zd_[A-Za-z0-9_-]{43}$/);
     expect(Buffer.from(result.token.slice(3), 'base64url')).toHaveLength(32);
+    // 凭证 90 天后自动失效：签发响应与列表都带上 expiresAt。
     expect(result).toEqual({
       id: expect.any(String), token: expect.any(String), tokenPrefix: result.token.slice(0, 8) + '\u2026',
-      label: '本地 Agent', createdAt: START,
+      label: '本地 Agent', createdAt: START, expiresAt: new Date(Date.parse(START) + 90 * 86_400_000).toISOString(),
     });
     const hash = createHash('sha256').update(result.token).digest('hex');
     const row = server.db.prepare('SELECT * FROM agent_tokens WHERE tokenHash = ?').get(hash)!;
@@ -109,8 +110,8 @@ describe('Agent 凭证签发与秘密边界', () => {
     expect(response.status).toBe(200);
     const items = await response.json() as Record<string, unknown>[];
     expect(items).toEqual([
-      { id: second.id, label: '第二个', tokenPrefix: second.tokenPrefix, createdAt: clock.toISOString(), lastUsedAt: null, useCount: 0, revokedAt: null, status: 'active' },
-      { id: first.id, label: '第一个', tokenPrefix: first.tokenPrefix, createdAt: START, lastUsedAt: START, useCount: 7, revokedAt: null, status: 'active' },
+      { id: second.id, label: '第二个', tokenPrefix: second.tokenPrefix, createdAt: clock.toISOString(), lastUsedAt: null, useCount: 0, revokedAt: null, expiresAt: second.expiresAt, status: 'active' },
+      { id: first.id, label: '第一个', tokenPrefix: first.tokenPrefix, createdAt: START, lastUsedAt: START, useCount: 7, revokedAt: null, expiresAt: first.expiresAt, status: 'active' },
     ]);
     for (const item of items) {
       expect(item).not.toHaveProperty('token');
@@ -409,7 +410,9 @@ describe('旧库启动兼容', () => {
       openStore(existing.db).put('user', 'Legacy', { handle: 'Legacy', nickname: '老用户', avatar: '', bio: '', tokens: INITIAL_TOKENS });
       const cookie = 'session=' + createSession(openStore(existing.db), 'Legacy', clock);
       const entities = existing.db.prepare('SELECT * FROM entities ORDER BY kind, id').all();
-      const accounts = existing.db.prepare('SELECT * FROM accounts').all();
+      // 迁移会新增 accounts.nicknameKey（昵称查重索引），所以按业务列快照：
+      // 重启后除了这个由迁移回填的列，账号数据必须一字不差。
+      const accounts = existing.db.prepare('SELECT handle, usernameKey, passwordHash, createdAt, deletedAt FROM accounts').all();
       const sessions = existing.db.prepare('SELECT * FROM sessions').all();
       existing.db.exec('DROP TABLE IF EXISTS agent_tokens');
       expect(existing.db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'agent_tokens'").get()).toBeUndefined();
@@ -420,23 +423,45 @@ describe('旧库启动兼容', () => {
       expect(existing.db.prepare('PRAGMA index_info(agent_tokens_handle)').all().map(row => row.name)).toEqual(['handle']);
       expect(existing.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'agent_tokens' ORDER BY name").all()).toEqual(oldTables);
       expect(existing.db.prepare('SELECT * FROM entities ORDER BY kind, id').all()).toEqual(entities);
-      expect(existing.db.prepare('SELECT * FROM accounts').all()).toEqual(accounts);
+      expect(existing.db.prepare('SELECT handle, usernameKey, passwordHash, createdAt, deletedAt FROM accounts').all()).toEqual(accounts);
+      // 回填正确：老库里的昵称也要能被查重命中（否则新用户能和 TA 重名）。
+      expect(existing.db.prepare("SELECT nicknameKey FROM accounts WHERE handle = 'Legacy'").get()).toEqual({ nicknameKey: '老用户' });
       expect(existing.db.prepare('SELECT * FROM sessions').all()).toEqual(sessions);
       const response = await existing.app.request(PATH, { method: 'POST', headers: { ...json, cookie }, body: JSON.stringify({ label: '重启保留' }) });
       expect(response.status).toBe(200);
-      const token = await response.json() as { id: string; tokenPrefix: string };
+      const token = await response.json() as { id: string; tokenPrefix: string; expiresAt: string };
       existing.db.close();
       existing = createApp({ dbPath, now: () => clock });
       const listed = await existing.app.request(PATH, { headers: { cookie } });
       expect(listed.status).toBe(200);
       expect(await listed.json()).toEqual([{
         id: token.id, label: '重启保留', tokenPrefix: token.tokenPrefix, createdAt: START,
-        lastUsedAt: null, revokedAt: null, useCount: 0, status: 'active',
+        lastUsedAt: null, revokedAt: null, expiresAt: token.expiresAt, useCount: 0, status: 'active',
       }]);
     } finally {
       existing.db.close();
       rmSync(directory, { recursive: true });
     }
+  });
+});
+
+describe('凭证过期', () => {
+  it('超过有效期的凭证被拒绝，并明确告知是过期而不是无效', async () => {
+    const cookie = account();
+    const token = await issued(cookie);
+    // 把过期时间改到过去，模拟 90 天后的请求。
+    server.db.prepare('UPDATE agent_tokens SET expiresAt = ? WHERE id = ?')
+      .run(new Date(Date.parse(START) - 1000).toISOString(), token.id);
+    const response = await server.app.request('/api/agent/status', {
+      headers: { authorization: `Bearer ${token.token}` },
+    });
+    expect(response.status).toBe(401);
+    // 与「凭证无效」区分：用户需要知道该重新签发，而不是检查是不是复制错了。
+    expect(await response.json()).toMatchObject({ error: { code: 'TOKEN_EXPIRED' } });
+    // 列表里状态是 expired，且仍允许吊销（清掉不再用的记录）。
+    const items = await (await server.app.request(PATH, { headers: { cookie } })).json() as
+      Array<{ id: string; status: string }>;
+    expect(items.find(item => item.id === token.id)?.status).toBe('expired');
   });
 });
 

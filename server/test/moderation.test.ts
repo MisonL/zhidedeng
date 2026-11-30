@@ -415,6 +415,26 @@ describe('GET /api/site', () => {
   });
 });
 
+describe('昵称查重走索引', () => {
+  it('改昵称能挡住归一化后重名，也能改回自己原来的昵称', async () => {
+    // 查重从「全表扫 + 逐个 normalize」改成 accounts.nicknameKey 索引，
+    // 语义必须完全不变：零宽字符、全角、大小写都算同一个昵称。
+    const alice = await account('alice3');
+    const bob = await account('bob3');
+    await alice.call('PATCH', '/api/me', { nickname: '独家报道' });
+
+    const dup = await bob.call('PATCH', '/api/me', { nickname: '独家\u200B报道' });
+    expect(dup.status).toBe(409);
+    expect(await dup.json()).toMatchObject({ error: { code: 'NICKNAME_TAKEN' } });
+
+    // 改成自己当前的名字不该被判重（排除自身）。
+    expect((await alice.call('PATCH', '/api/me', { nickname: '独家报道' })).status).toBe(200);
+    // 保留身份照旧被挡。
+    const reserved = await bob.call('PATCH', '/api/me', { nickname: '管理员' });
+    expect(reserved.status).toBe(400);
+  });
+});
+
 describe('GET /api/health', () => {
   it('不需要登录，也不写库', async () => {
     const response = await server.app.request('/api/health');
@@ -422,7 +442,14 @@ describe('GET /api/health', () => {
     // checks 里会逐项列出检查了什么，方便排障时判断是哪一层坏了。
     // mode 也一并返回：运维不翻环境变量就能确认这个环境是演示还是生产。
     // 测试环境 NODE_ENV=test，按「非生产即 demo」的默认规则落到 demo。
-    expect(await response.json()).toEqual({ status: 'ok', checks: { database: 'ok' }, mode: 'demo' });
+    // queue 与 lastFeishuSyncAt 是给监控的信号：只看「数据库能查」发现不了
+    // 「同步停了三天」——站点看着正常，内容早就旧了。
+    const body = await response.json() as Record<string, unknown>;
+    expect(body).toMatchObject({ status: 'ok', checks: { database: 'ok' }, mode: 'demo' });
+    expect(body.queue).toMatchObject({ pending: expect.any(Number), feishuLimit: expect.any(Number) });
+    expect(body).toHaveProperty('lastFeishuSyncAt');
+    // 健康检查不带 Set-Cookie（探活不该顺便种会话）。
+    expect(body.status).toBe('ok');
     expect(response.headers.get('set-cookie')).toBeNull();
   });
 });

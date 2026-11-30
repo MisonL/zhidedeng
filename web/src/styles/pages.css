@@ -5,6 +5,8 @@
 .page-sub a, .me-tip a { color: var(--red); }
 .section-title { margin: 24px 0 10px; color: var(--ink); font-size: 17px; font-weight: 700; line-height: 1.4; }
 .section-title .hint { margin-left: 4px; font-weight: 400; }
+/* 搜索结果标题右侧的「查看全部」：命中数超过展示条数时才出现。 */
+.section-more { float: right; font-size: 13px; font-weight: 400; }
 .page .card-list { padding-inline: 0; }
 .page > .card-list:last-child > :last-child, .page > .card-list:last-child > :last-child .post-foot { padding-bottom: 0; }
 .section-title:first-child { margin-top: 0; }

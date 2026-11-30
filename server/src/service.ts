@@ -750,11 +750,17 @@ export class Service {
         // 与站内其他用户重名同样会让人分不清谁是谁；注册时也走这条。
         // 归一后再比：只 trim+lowercase 时「管理员」和「管理员\u200B」会被当成两个名字。
         const wantedKey = normalizeNickname(nickname);
-        const taken = this.store.all('user').find(other => other.handle !== this.user
-          && normalizeNickname(other.nickname) === wantedKey);
+        // 索引查重：原来要把全部用户反序列化再逐个 normalize，而这里在事务里，
+        // 用户多了等于每次改资料都把写锁按住几百毫秒（见 database.ts 的回填）。
+        const taken = this.store.db.prepare(
+          'SELECT 1 FROM accounts WHERE nicknameKey = ? AND handle != ? AND deletedAt IS NULL',
+        ).get(wantedKey, this.user) !== undefined;
         if (taken) throw new ApiError(409, 'NICKNAME_TAKEN', '这个昵称已被使用，请换一个');
       }
       this.store.put('user', this.user, { ...user, ...input });
+      // 昵称变了要同步索引；只改简介时 key 不变，写一次也无害。
+      this.store.db.prepare('UPDATE accounts SET nicknameKey = ? WHERE handle = ?')
+        .run(normalizeNickname((input.nickname ?? user.nickname)), this.user);
       return this.getMe();
     });
   }
@@ -1940,10 +1946,15 @@ export class Service {
   }
 
   search(q: string): SearchResponse {
+    const models = this.getModels({ q, pageSize: 10 });
+    const stations = this.getStations({ q, pageSize: 10 });
+    const posts = this.getPosts({ q, pageSize: 10 });
     return {
-      models: this.getModels({ q, pageSize: 10 }).items,
-      stations: this.getStations({ q, pageSize: 10 }).items,
-      posts: this.getPosts({ q, pageSize: 10 }).items,
+      models: models.items,
+      stations: stations.items,
+      posts: posts.items,
+      // 命中总数单独回：数组被截到 10 条，长度不能当总数。
+      totals: { models: models.total, stations: stations.total, posts: posts.total },
     };
   }
 

@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { AgentToken, CreateAgentTokenRequest, CreateAgentTokenResponse, RevokeAgentTokenResponse } from '@zhidedeng/shared';
-import type { Store } from './database.ts';
+import { AGENT_TOKEN_TTL_MS, type Store } from './database.ts';
 import { ApiError } from './errors.ts';
 import { inviteCodeError, inviteCodeProblem, inviteCodeRedeemedBy, redeemInviteCode } from './invite-codes.ts';
 
@@ -50,9 +50,14 @@ export function createAgentToken(store: Store, input: CreateAgentTokenRequest & 
     const token = 'zd_' + randomBytes(32).toString('base64url');
     const tokenHash = createHash('sha256').update(token).digest('hex');
     // 哈希无法还原展示前缀，只保存前八个字符，不保存完整明文。
-    const record = { id: randomUUID(), tokenPrefix: token.slice(0, 8) + '\u2026', label: input.label, createdAt: input.now.toISOString() };
-    store.db.prepare('INSERT INTO agent_tokens (id, handle, tokenHash, label, tokenPrefix, createdAt) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(record.id, input.handle, tokenHash, record.label, record.tokenPrefix, record.createdAt);
+    const record = {
+      id: randomUUID(), tokenPrefix: token.slice(0, 8) + '\u2026', label: input.label,
+      createdAt: input.now.toISOString(),
+      // 90 天后自动失效：凭证是长期 bearer，泄漏后不可能靠用户手动吊销兜住。
+      expiresAt: new Date(input.now.getTime() + AGENT_TOKEN_TTL_MS).toISOString(),
+    };
+    store.db.prepare('INSERT INTO agent_tokens (id, handle, tokenHash, label, tokenPrefix, createdAt, expiresAt) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(record.id, input.handle, tokenHash, record.label, record.tokenPrefix, record.createdAt, record.expiresAt);
     // 凭证真的签出去了才核销邀请码：前面任何一步抛错都不该消耗次数。
     if (input.inviteCode !== undefined) redeemInviteCode(store, input.inviteCode, input.handle, input.now);
     return { ...record, token };
@@ -63,13 +68,20 @@ export function createAgentToken(store: Store, input: CreateAgentTokenRequest & 
 }
 
 export function listAgentTokens(store: Store, handle: string): AgentToken[] {
-  const rows = store.db.prepare('SELECT id, label, tokenPrefix, createdAt, lastUsedAt, revokedAt, useCount FROM agent_tokens WHERE handle = ? ORDER BY createdAt DESC, rowid DESC').all(handle);
-  return rows.map(row => ({
-    id: row.id as string, label: row.label as string, tokenPrefix: row.tokenPrefix as string,
-    createdAt: row.createdAt as string, lastUsedAt: row.lastUsedAt as string | null,
-    revokedAt: row.revokedAt as string | null, useCount: Number(row.useCount),
-    status: row.revokedAt === null ? 'active' : 'revoked',
-  }));
+  const rows = store.db.prepare('SELECT id, label, tokenPrefix, createdAt, lastUsedAt, revokedAt, expiresAt, useCount FROM agent_tokens WHERE handle = ? ORDER BY createdAt DESC, rowid DESC').all(handle);
+  const now = Date.now();
+  return rows.map(row => {
+    const expiresAt = row.expiresAt as string | null;
+    // 过期与吊销分开显示：吊销是主动收回，过期是到点失效，用户该做的事一样
+    // （重新签发），但「为什么不能用了」不同。
+    const expired = expiresAt !== null && Date.parse(expiresAt) <= now;
+    return {
+      id: row.id as string, label: row.label as string, tokenPrefix: row.tokenPrefix as string,
+      createdAt: row.createdAt as string, lastUsedAt: row.lastUsedAt as string | null,
+      revokedAt: row.revokedAt as string | null, expiresAt, useCount: Number(row.useCount),
+      status: row.revokedAt !== null ? 'revoked' as const : expired ? 'expired' as const : 'active' as const,
+    };
+  });
 }
 
 export function revokeAgentToken(store: Store, handle: string, id: string, now: Date): RevokeAgentTokenResponse {

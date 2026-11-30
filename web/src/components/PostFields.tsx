@@ -30,13 +30,25 @@ export default function PostFields({ idPrefix, value, onChange, errors, catalog,
     <>
       <div className="field">
         <label className="field-label" htmlFor={`${idPrefix}-title`}>标题</label>
-        <input id={`${idPrefix}-title`} maxLength={100} value={value.title} onChange={(event) => onChange('title', event.target.value)} aria-invalid={Boolean(errors.title)} />
-        {errors.title && <p className="form-error">{errors.title}</p>}
+        {/* 错误用 aria-describedby 挂到输入框上：只画一行红字，读屏用户
+            既不知道哪里错了、也不知道该改哪个框。role=alert 让改错时立刻播报。 */}
+        <input
+          id={`${idPrefix}-title`} maxLength={100} value={value.title}
+          onChange={(event) => onChange('title', event.target.value)}
+          aria-invalid={Boolean(errors.title)}
+          aria-describedby={errors.title ? `${idPrefix}-title-error` : undefined}
+        />
+        {errors.title && <p className="form-error" id={`${idPrefix}-title-error`} role="alert">{errors.title}</p>}
       </div>
       <div className="field">
         <label className="field-label" htmlFor={`${idPrefix}-summary`}>摘要</label>
-        <textarea id={`${idPrefix}-summary`} rows={2} maxLength={200} value={value.summary} onChange={(event) => onChange('summary', event.target.value)} aria-invalid={Boolean(errors.summary)} />
-        {errors.summary && <p className="form-error">{errors.summary}</p>}
+        <textarea
+          id={`${idPrefix}-summary`} rows={2} maxLength={200} value={value.summary}
+          onChange={(event) => onChange('summary', event.target.value)}
+          aria-invalid={Boolean(errors.summary)}
+          aria-describedby={errors.summary ? `${idPrefix}-summary-error` : undefined}
+        />
+        {errors.summary && <p className="form-error" id={`${idPrefix}-summary-error`} role="alert">{errors.summary}</p>}
       </div>
       <div className="field-row">
         <div className="field">
@@ -65,8 +77,15 @@ export default function PostFields({ idPrefix, value, onChange, errors, catalog,
         </div>
         {preview
           ? <div className="preview-box"><Markdown>{value.body || '还没有内容'}</Markdown></div>
-          : <textarea id={`${idPrefix}-body`} rows={12} value={value.body} onChange={(event) => onChange('body', event.target.value)} aria-invalid={Boolean(errors.body)} />}
-        {errors.body && <p className="form-error">{errors.body}</p>}
+          : (
+            <textarea
+              id={`${idPrefix}-body`} rows={12} value={value.body}
+              onChange={(event) => onChange('body', event.target.value)}
+              aria-invalid={Boolean(errors.body)}
+              aria-describedby={errors.body ? `${idPrefix}-body-error` : undefined}
+            />
+          )}
+        {errors.body && <p className="form-error" id={`${idPrefix}-body-error`} role="alert">{errors.body}</p>}
       </div>
     </>
   );

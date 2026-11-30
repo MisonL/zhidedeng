@@ -183,8 +183,17 @@ describe('seed and read endpoints', () => {
     const stations = await ok('search', { q: '蹬蹬' });
     expect(stations.stations.length).toBeGreaterThan(0);
     expect(stations.posts.length).toBeGreaterThan(0);
-    for (const items of Object.values(await ok('search', { q: 'a' }))) expect(items.length).toBeLessThanOrEqual(10);
-    expect(await ok('search', { q: "' OR 1=1 --" })).toEqual({ models: [], stations: [], posts: [] });
+    for (const key of ['models', 'stations', 'posts']) {
+      expect((await ok('search', { q: 'a' }))[key as 'models'].length).toBeLessThanOrEqual(10);
+    }
+    // totals 是命中总数，不是数组长度：数组被截到 10 条，长度不能当总数用。
+    const broad = await ok('search', { q: 'a' });
+    for (const key of ['models', 'stations', 'posts']) {
+      expect(broad.totals[key as 'models']).toBeGreaterThanOrEqual(broad[key as 'models'].length);
+    }
+    expect(await ok('search', { q: "' OR 1=1 --" })).toEqual({
+      models: [], stations: [], posts: [], totals: { models: 0, stations: 0, posts: 0 },
+    });
   });
 
  it('putVote/putFavorite 共享每用户滑窗，超限429 且响应带 retryAfter', async () => {

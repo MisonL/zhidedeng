@@ -5,9 +5,12 @@ import { apiError, callsTo, deferred, renderApp, stubApi } from './helpers';
 const PATH = '/api/account/agent-tokens';
 const token = {
   id: 'agent-1', label: '本地 Agent', tokenPrefix: 'zd_AAAAA\u2026', createdAt: '2026-11-08T04:00:00.000Z',
-  lastUsedAt: null, useCount: 0, revokedAt: null, status: 'active',
+  lastUsedAt: null, useCount: 0, revokedAt: null, expiresAt: '2027-02-06T04:00:00.000Z', status: 'active',
 };
-const issued = { id: token.id, label: token.label, tokenPrefix: token.tokenPrefix, createdAt: token.createdAt, token: 'zd_' + 'A'.repeat(43) };
+const issued = {
+  id: token.id, label: token.label, tokenPrefix: token.tokenPrefix, createdAt: token.createdAt,
+  expiresAt: token.expiresAt, token: 'zd_' + 'A'.repeat(43),
+};
 const open = async () => {
   renderApp('/me?tab=settings');
   await screen.findByRole('heading', { name: 'AI Agent 凭证' });
@@ -15,16 +18,29 @@ const open = async () => {
 
 describe('账户设置里的 Agent 凭证', () => {
   it('列出前缀、使用次数和吊销状态，未使用时间保持未知语义', async () => {
-    stubApi({ ['GET ' + PATH]: [token, { ...token, id: 'agent-2', label: '旧 Agent', status: 'revoked', revokedAt: token.createdAt, useCount: 7, lastUsedAt: token.createdAt }] });
+    stubApi({
+      ['GET ' + PATH]: [
+        token,
+        { ...token, id: 'agent-2', label: '旧 Agent', status: 'revoked', revokedAt: token.createdAt, useCount: 7, lastUsedAt: token.createdAt },
+        // 过期与吊销分开显示：该做的事一样，原因不同。
+        { ...token, id: 'agent-3', label: '过期 Agent', status: 'expired', expiresAt: '2026-11-01T04:00:00.000Z' },
+      ],
+    });
     await open();
     expect(await screen.findByText('本地 Agent')).toBeInTheDocument();
     const table = screen.getByRole('table', { name: 'Agent 凭证列表' });
-    expect(within(table).getAllByText(token.tokenPrefix)).toHaveLength(2);
-    expect(within(table).getByText('尚未使用')).toBeInTheDocument();
+    expect(within(table).getAllByText(token.tokenPrefix)).toHaveLength(3);
+    // 三条凭证里有两条从未使用（活跃的 + 过期的），用 getAllByText。
+    expect(within(table).getAllByText('尚未使用').length).toBeGreaterThan(0);
     expect(within(table).getByText('活跃')).toBeInTheDocument();
     expect(within(table).getByText('已吊销')).toBeInTheDocument();
+    expect(within(table).getByText('已过期')).toBeInTheDocument();
+    // 过期凭证不能再点吊销（已经失效，不需要收回）。
+    expect(within(table).queryByRole('button', { name: '吊销 过期 Agent' })).not.toBeInTheDocument();
     expect(within(table).getByText('7')).toBeInTheDocument();
     expect(within(table).getByRole('button', { name: '吊销 本地 Agent' })).toBeInTheDocument();
+    // 过期时间要露出来：长期 bearer 泄漏后只能靠「到期」兜底，用户得知道还剩多久。
+    expect(within(table).getAllByText(/2027/).length).toBeGreaterThan(0);
     expect(within(table).queryByRole('button', { name: '吊销 旧 Agent' })).not.toBeInTheDocument();
   });
 
