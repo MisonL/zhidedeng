@@ -337,7 +337,24 @@ export function buildApp(store: Store, now: () => Date, options: AppOptions = {}
     return c.json({ contact: contact === '' ? null : contact });
   });
 
-  app.get('/api/health', c => {
+  const pendingSnapshot = () => ({
+    pending: Number((store.db.prepare("SELECT count(*) AS c FROM submissions WHERE status = 'pending'").get() as { c: number }).c),
+    feishuLimit: FEISHU_DUPLICATE_LIMIT,
+  });
+  /**
+   * 同步心跳：同步脚本每轮会先查一次线上状态，那里会写 'sync:last-seen'。
+   * 不再拿「最新一条飞书投稿时间」当同步时间——内容级去重后内容不变就不入队，
+   * 健康的站点会被误报成「同步停了」。老部署没有心跳时回落到投稿时间。
+   */
+  const lastSyncAt = () => {
+    const heartbeat = store.db.prepare("SELECT value FROM settings WHERE key = 'sync:last-seen'").get() as
+      { value: string } | undefined;
+    if (heartbeat) return heartbeat.value;
+    const row = store.db.prepare("SELECT max(createdAt) AS at FROM submissions WHERE channel = 'feishu'").get() as
+      { at: string | null };
+    return row.at;
+  };
+  app.get('/api/health', async c => {
     // 数据库可达是底线；配了静态目录时再确认前端入口还在。
     store.db.prepare('SELECT 1').get();
     // mode 一并播报：运维不用翻环境变量就能确认这个环境是演示还是生产。
@@ -358,24 +375,15 @@ export function buildApp(store: Store, now: () => Date, options: AppOptions = {}
     // 队列与同步时效：只报「数据库能查」不足以发现「同步停了三天」——
     // 站点看起来一切正常，内容却早就旧了。这两项不进 degraded（新站可能确实
     // 还没接过飞书），只作为可被监控拉取的信号暴露出来。
-    const pending = Number((store.db.prepare(
-      "SELECT count(*) AS c FROM submissions WHERE status = 'pending'",
-    ).get() as { c: number }).c);
-    // 心跳来自同步脚本每轮的状态查询（见 /api/admin/submissions/state）；
-    // 老部署没有心跳时回落到最新一条飞书投稿时间。
-    const heartbeat = store.db.prepare("SELECT value FROM settings WHERE key = 'sync:last-seen'").get() as
-      { value: string } | undefined;
-    const lastSync = heartbeat
-      ? { at: heartbeat.value }
-      : store.db.prepare("SELECT max(createdAt) AS at FROM submissions WHERE channel = 'feishu'")
-        .get() as { at: string | null };
+    // 队列与同步时效属于运营内部数据，只给带管理 Bearer 的请求（监控容器内
+    // 探活可以带 SYNC_TOKEN）：无鉴权的公开探活只回 status/checks/mode。
+    const admin = (await authorizeAdmin(c.req.header('authorization'), options.syncToken)) === null;
+    const details = admin ? { queue: pendingSnapshot(), lastFeishuSyncAt: lastSyncAt() } : {};
     return c.json({
       status: 'ok',
       checks,
       mode: options.siteMode ?? 'production',
-      queue: { pending, feishuLimit: FEISHU_DUPLICATE_LIMIT },
-      // 从没同步过时是 null（新站），监控据此区分「没配置」与「停了」。
-      lastFeishuSyncAt: lastSync.at,
+      ...details,
     });
   });
 
@@ -454,7 +462,14 @@ export function buildApp(store: Store, now: () => Date, options: AppOptions = {}
     const input = submissionBatchSchema.parse(await c.req.json());
     return c.json(enqueueBatch(store, { ...input, ip: clientIp(c, trustedProxies), now: now() }));
   });
-  app.get('/api/admin/submissions/state', c => c.json(submissionState(store)));
+  app.get('/api/admin/submissions/state', c => {
+    // 同步脚本每轮开跑都会先读一次线上状态，这就是天然的心跳（见 /api/health）。
+    const at = now().toISOString();
+    store.db.prepare(
+      "INSERT INTO settings (key, value, updatedAt) VALUES ('sync:last-seen', ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updatedAt=excluded.updatedAt",
+    ).run(at, at);
+    return c.json(submissionState(store));
+  });
   // 邀请码管理。这套接口和别的管理接口一样走 Bearer，不在公开契约里开放给浏览器会话。
   app.post('/api/admin/invite-codes', async c => {
     const input = z.strictObject({

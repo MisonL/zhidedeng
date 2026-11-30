@@ -460,15 +460,30 @@ describe('GET /api/health', () => {
     // checks 里会逐项列出检查了什么，方便排障时判断是哪一层坏了。
     // mode 也一并返回：运维不翻环境变量就能确认这个环境是演示还是生产。
     // 测试环境 NODE_ENV=test，按「非生产即 demo」的默认规则落到 demo。
-    // queue 与 lastFeishuSyncAt 是给监控的信号：只看「数据库能查」发现不了
-    // 「同步停了三天」——站点看着正常，内容早就旧了。
+    // 公开探活只回 status/checks/mode：审核积压数与同步心跳属于运营内部数据，
+    // 不应让任何人无鉴权轮询。
     const body = await response.json() as Record<string, unknown>;
-    expect(body).toMatchObject({ status: 'ok', checks: { database: 'ok' }, mode: 'demo' });
-    expect(body.queue).toMatchObject({ pending: expect.any(Number), feishuLimit: expect.any(Number) });
-    expect(body).toHaveProperty('lastFeishuSyncAt');
-    // 健康检查不带 Set-Cookie（探活不该顺便种会话）。
-    expect(body.status).toBe('ok');
+    expect(body).toEqual({ status: 'ok', checks: { database: 'ok' }, mode: 'demo' });
+    expect(body).not.toHaveProperty('queue');
+
+    // 带管理 token 才给队列与同步心跳：只看「数据库能查」发现不了
+    // 「同步停了三天」——站点看着正常，内容早就旧了。
+    const detailed = await (await server.app.request('/api/health', { headers: bearer })).json() as Record<string, unknown>;
+    expect(detailed.queue).toMatchObject({ pending: expect.any(Number), feishuLimit: expect.any(Number) });
+    expect(detailed).toHaveProperty('lastFeishuSyncAt');
     expect(response.headers.get('set-cookie')).toBeNull();
+  });
+
+  it('同步脚本读一次线上状态就写一次心跳，健康检查据此判断同步时效', async () => {
+    // 内容级去重后「内容没变就不入队」，拿最新一条飞书投稿时间当同步时间会
+    // 把健康站点误报成「同步停了」。心跳来自同步脚本每轮的状态查询。
+    expect(await (await server.app.request('/api/health', { headers: bearer })).json()).toMatchObject({ lastFeishuSyncAt: null });
+    await server.app.request('/api/admin/submissions/state', { headers: bearer });
+    const after = await (await server.app.request('/api/health', { headers: bearer })).json() as { lastFeishuSyncAt: string };
+    expect(Date.parse(after.lastFeishuSyncAt)).toBeGreaterThan(0);
+    // 公开探活仍然不暴露这些运营数据。
+    const publicBody = await (await server.app.request('/api/health')).json() as Record<string, unknown>;
+    expect(publicBody).not.toHaveProperty('lastFeishuSyncAt');
   });
 });
 
