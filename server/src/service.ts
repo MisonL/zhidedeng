@@ -1934,10 +1934,16 @@ export class Service {
       byAuthor.set(record.authorHandle, entry);
     }
     // 只列有公开文章的人，注册本身不会让账号出现在榜单上。
-    const items = this.store.all('user').map(user => {
-      const stats = byAuthor.get(user.handle) ?? { shareCount: 0, upCount: 0 };
-      return { rank: 0, user, shareCount: stats.shareCount, upCount: stats.upCount };
-    }).filter(item => item.shareCount > 0).sort((a, b) => b.upCount - a.upCount || b.shareCount - a.shareCount);
+    // 原来先 store.all('user') 反序列化全部用户再过滤：用户上万时，打开排行榜
+    // 要解析上万个 JSON。现在只按有文章的 handle 逐个取（作者数远小于用户数），
+    // 取不到的（账号已删）直接跳过，与原先 filter 后的结果一致。
+    const items = [...byAuthor.entries()]
+      .filter(([, stats]) => stats.shareCount > 0)
+      .flatMap(([handle, stats]) => {
+        const user = this.store.get('user', handle);
+        return user ? [{ rank: 0, user, shareCount: stats.shareCount, upCount: stats.upCount }] : [];
+      })
+      .sort((a, b) => b.upCount - a.upCount || b.shareCount - a.shareCount);
     return { tab: 'expert', ...paginate(items.slice(0, 12).map((item, index) => ({ ...item, rank: index + 1 })), query) };
   }
 

@@ -216,6 +216,33 @@ describe('投稿', () => {
 });
 
 describe('评论', () => {
+  it('回复很多的评论默认只展开前 3 条，可展开/收起', async () => {
+    const author = { handle: 'demo-pedal', nickname: '虚构踏板', avatar: '' };
+    const replies = Array.from({ length: 6 }, (_, index) => ({
+      id: `r${index}`, targetType: 'post', targetId: 'p1', author, content: `回复内容 ${index}`,
+      parentId: 'c1', createdAt: '2026-11-03T08:00:00.000Z',
+    }));
+    stubApi({
+      'GET /api/posts/p1': makePost('p1'),
+      'GET /api/comments': page([{
+        id: 'c1', targetType: 'post', targetId: 'p1', author, content: '热评',
+        parentId: null, createdAt: '2026-11-03T08:00:00.000Z', replies,
+      }]),
+    });
+    renderApp('/posts/p1');
+    expect(await screen.findByText('热评')).toBeInTheDocument();
+    // 默认 3 条：几十条回复全部铺开会把后面的评论挤到屏幕外。
+    expect(screen.getByText('回复内容 0')).toBeInTheDocument();
+    expect(screen.getByText('回复内容 2')).toBeInTheDocument();
+    expect(screen.queryByText('回复内容 3')).toBeNull();
+    const toggle = screen.getByRole('button', { name: '展开其余 3 条回复' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    expect(screen.getByText('回复内容 5')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '收起回复' }));
+    expect(screen.queryByText('回复内容 5')).toBeNull();
+  });
+
   it('发表评论与回复', async () => {
     const author = { handle: 'demo-pedal', nickname: '虚构踏板', avatar: '' };
     const top = {

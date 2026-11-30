@@ -12,6 +12,8 @@ import ReportButton from './ReportButton';
 import { Avatar } from './visuals';
 
 const MAX_LENGTH = 2000;
+/** 回复默认展示条数，其余折叠。 */
+const REPLY_PREVIEW = 3;
 
 function CommentForm({ label, submitLabel, onSubmit }: {
   label: string; submitLabel: string; onSubmit: (content: string) => Promise<void>;
@@ -58,6 +60,9 @@ export default function Comments({ targetType, targetId }: { targetType: TargetT
   const [added, setAdded] = useState<Comment[]>([]);
   const [replies, setReplies] = useState<Record<string, CommentReply[]>>({});
   const [replyTo, setReplyTo] = useState<string>();
+  // 一条评论挂几十条回复时，全部展开会把整页撑成一条竖线，也把后面的评论挤到
+  // 屏幕外。默认只显示前几条，其余点开再看。
+  const [expandedReplies, setExpandedReplies] = useState<Set<string>>(new Set());
   // 本地已删除/已墓碑的 id。删除后就地更新，不整页重取：
   // 重取会让列表跳回第一页，用户正看到第 3 页时删一条会莫名其妙回到顶部。
   const [removedIds, setRemovedIds] = useState<Set<string>>(new Set());
@@ -167,6 +172,14 @@ export default function Comments({ targetType, targetId }: { targetType: TargetT
               .filter((comment, index, list) => list.findIndex(({ id }) => id === comment.id) === index)
               .map((comment) => {
                 const tombstoned = tombstones.has(comment.id) || comment.deleted;
+                // 与服务端回复合并、去重、滤掉本地删掉的——下面渲染与折叠计数共用这一份。
+                const allReplies = [...comment.replies, ...(replies[comment.id] ?? [])]
+                  // 回复和顶层评论走同一套规则：删掉的滤除、墓碑保留文案。
+                  // 漏掉这一层时，删回复会请求成功但列表还显示原文和删除按钮。
+                  .filter((reply) => !removedIds.has(reply.id))
+                  .filter((reply, index, list) => list.findIndex(({ id }) => id === reply.id) === index);
+                const expanded = expandedReplies.has(comment.id);
+                const shown = expanded ? allReplies : allReplies.slice(0, REPLY_PREVIEW);
                 return (
               <li key={comment.id} className="comment">
                 <Avatar nickname={comment.author.nickname} avatar={comment.author.avatar} />
@@ -200,12 +213,20 @@ export default function Comments({ targetType, targetId }: { targetType: TargetT
                       onSubmit={(content) => addReply(comment.id, content)}
                     />
                   )}
-                  {[...comment.replies, ...(replies[comment.id] ?? [])]
-                    // 回复和顶层评论走同一套规则：删掉的滤除、墓碑保留文案。
-                    // 漏掉这一层时，删回复会请求成功但列表还显示原文和删除按钮。
-                    .filter((reply) => !removedIds.has(reply.id))
-                    .filter((reply, index, list) => list.findIndex(({ id }) => id === reply.id) === index)
-                    .map((reply) => {
+                  {allReplies.length > REPLY_PREVIEW && (
+                    <button
+                      type="button" className="text-btn comment-replies-toggle"
+                      aria-expanded={expanded}
+                      onClick={() => setExpandedReplies((current) => {
+                        const next = new Set(current);
+                        if (next.has(comment.id)) next.delete(comment.id); else next.add(comment.id);
+                        return next;
+                      })}
+                    >
+                      {expanded ? '收起回复' : `展开其余 ${allReplies.length - REPLY_PREVIEW} 条回复`}
+                    </button>
+                  )}
+                  {shown.map((reply) => {
                       const replyGone = tombstones.has(reply.id) || reply.deleted;
                       return (
                     <div key={reply.id} className="comment-reply">
