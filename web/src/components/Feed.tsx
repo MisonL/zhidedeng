@@ -30,10 +30,10 @@ export default function Feed({ title, heading: Heading = 'h2', kind: fixedKind }
       const next = new URLSearchParams(current);
       if (value === '' || (key === 'sort' && value === 'latest')) next.delete(key);
       else next.set(key, value);
-      // 改筛选回到第一页：留在第 3 页会得到「筛选后第 3 页」这种空列表。
-      next.delete('page');
+      // 用 push（默认）而不是 replace：replace 会把上一条历史记录顶掉，
+      // 后退直接离开页面——和「筛选可后退」的目标相反。
       return next;
-    }, { replace: true });
+    });
   };
   const rawKind = params.get('kind');
   const ownKind: PostKind | '' = FEED_KINDS.includes(rawKind as PostKind) ? rawKind as PostKind : '';

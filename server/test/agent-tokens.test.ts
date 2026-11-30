@@ -465,6 +465,18 @@ describe('凭证过期', () => {
   });
 });
 
+describe('凭证配额只数还能用的', () => {
+  it('过期凭证不占 5 个活跃名额', async () => {
+    // 不然 90 天后用户必须先手动吊销旧凭证才能签发新的，而界面显示「已过期」。
+    const cookie = account();
+    for (let index = 0; index < 5; index += 1) await issued(cookie, { label: `旧凭证 ${index}` });
+    server.db.prepare("UPDATE agent_tokens SET expiresAt = ? WHERE handle = 'Alice'")
+      .run(new Date(Date.parse(START) - 1000).toISOString());
+    const response = await issue(cookie, { label: '新凭证' });
+    expect(response.status).toBe(200);
+  });
+});
+
 describe('改密码与凭证吊销', () => {
   it('改密码会一并吊销 Agent 凭证，盗号者拿到的长期凭证同时失效', async () => {
     const cookie = account();

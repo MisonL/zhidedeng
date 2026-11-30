@@ -1,4 +1,5 @@
 import type { Banner, ContentSource, Model, Post, Station, User, Vendor } from '@zhidedeng/shared';
+import { normalizeNickname } from './nicknames.ts';
 
 export type StationRecord = Omit<Station, 'votes' | 'currentUserVote' | 'favorited' | 'favoriteCount' | 'commentCount' | 'lowestRate' | 'score' | 'lastConfirmedAt'>;
 // 用户投稿不写 source，读取时即 'user'。
@@ -133,7 +134,10 @@ export const SCHEMA = `
     -- 注销是用户自己的决定，恢复是管理员补救。两者在界面上是完全不同的状态。
     -- 行本身保留：usernameKey 的 UNIQUE 让这个用户名永久被占用，避免同名接管
     -- 旧内容（引用全是裸 handle 字符串，没有一处能区分上一任和下一任）。
-    deletedAt TEXT
+    deletedAt TEXT,
+    -- 归一化后的昵称（零宽/全角/大小写折叠），用于注册与改资料查重。
+    -- 有索引 accounts_nicknameKey；注销时清空（旧昵称重新可用），恢复时写回 handle。
+    nicknameKey TEXT
   );
   CREATE TABLE IF NOT EXISTS sessions (
     tokenHash TEXT PRIMARY KEY, handle TEXT NOT NULL REFERENCES accounts(handle), expiresAt TEXT NOT NULL
@@ -147,7 +151,10 @@ export const SCHEMA = `
     createdAt TEXT NOT NULL,
     lastUsedAt TEXT,
     revokedAt TEXT,
-    useCount INTEGER NOT NULL DEFAULT 0
+    useCount INTEGER NOT NULL DEFAULT 0,
+    -- 过期时间：长期 bearer 泄漏后不能永久可用。过期凭证鉴权 401 TOKEN_EXPIRED，
+    -- 且不占每账号 5 个活跃名额。
+    expiresAt TEXT
   );
   -- entities 的读取几乎都是「按 kind 取在线条目再按 rowid 排序」，
   -- 而主键是 (kind, id)，排 rowid 会让 SQLite 建临时 B 树排序。
@@ -439,12 +446,11 @@ export function ensureAgentTokenColumns(store: Store) {
     ensureColumn(store.db, 'tokenPrefix', "TEXT NOT NULL DEFAULT ''", 'agent_tokens');
     // 过期时间。老库里的存量凭证没有这一列：按**迁移时间** +90 天回填，
     // 而不是按签发时间——否则久未使用的凭证会在升级瞬间集体失效。
-    const added = !store.db.prepare('PRAGMA table_info(agent_tokens)').all().some(row => row.name === 'expiresAt');
     ensureColumn(store.db, 'expiresAt', 'TEXT', 'agent_tokens');
-    if (added) {
-      const expiresAt = new Date(Date.now() + AGENT_TOKEN_TTL_MS).toISOString();
-      store.db.prepare('UPDATE agent_tokens SET expiresAt = ? WHERE expiresAt IS NULL').run(expiresAt);
-    }
+    // 无条件回填空值，而不是「只在刚加列时回填」：ALTER 与 UPDATE 之间被 kill、
+    // 或某条写入路径漏写，都会留下永久不过期的凭证（fail-open）。重跑一次自愈。
+    const expiresAt = new Date(Date.now() + AGENT_TOKEN_TTL_MS).toISOString();
+    store.db.prepare('UPDATE agent_tokens SET expiresAt = ? WHERE expiresAt IS NULL').run(expiresAt);
   });
 }
 
@@ -553,13 +559,18 @@ export function ensureAccountColumns(store: Store) {
       const user = store.db.prepare("SELECT data FROM entities WHERE kind = 'user' AND id = ?")
         .get(row.handle) as { data?: string } | undefined;
       if (!user?.data) continue;
-      // 动态 import 会让这里变成异步初始化；normalizeNickname 是纯函数，
-      // 直接内联同一套规则（保持与 service.ts 一致，见那里的注释）。
-      const nickname = (JSON.parse(user.data) as { nickname?: string }).nickname ?? '';
-      const key = nickname
-        .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF\u00AD]/g, '')
-        .normalize('NFKC').trim().toLowerCase();
-      store.db.prepare('UPDATE accounts SET nicknameKey = ? WHERE handle = ?').run(key, row.handle);
+      let nickname = '';
+      try {
+        nickname = (JSON.parse(user.data) as { nickname?: string }).nickname ?? '';
+      } catch {
+        // 一条坏行不该让整个进程起不来：跳过它，key 保持 NULL，下次启动会再试。
+        console.warn(JSON.stringify({ event: 'nickname-backfill.skipped', handle: row.handle }));
+        continue;
+      }
+      // 用与注册/改资料同一个函数：内联复制一旦漂移（比如以后再加过滤字符），
+      // 老账号与新账号的查重口径就会不一致。
+      store.db.prepare('UPDATE accounts SET nicknameKey = ? WHERE handle = ?')
+        .run(normalizeNickname(nickname), row.handle);
     }
   });
 }

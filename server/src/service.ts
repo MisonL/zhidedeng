@@ -10,6 +10,9 @@ import type {
 } from '@zhidedeng/shared';
 import { createHash } from 'node:crypto';
 import { ApiError, isDatabaseBusyError, isUniqueConstraintError } from './errors.ts';
+import { isReservedNickname, normalizeNickname } from './nicknames.ts';
+// 保留从 service.ts 转出的旧导入路径（app.ts 等仍从 service 取）。
+export { isReservedNickname, normalizeNickname } from './nicknames.ts';
 import { verifyPassword } from './auth.ts';
 import { Store } from './database.ts';
 import type { PostRecord, StationRecord } from './database.ts';
@@ -133,39 +136,6 @@ const descendingNullsLast = (a: number | null, b: number | null) => (b ?? -Infin
  * 代价是「什么值得蹬官方」这类带前后缀的写法拦不住——那由审核界面
  * 的高亮与重名判定兜底，比误伤一大片正常用户划算。
  */
-/**
- * 昵称的可比形式：去掉不可见字符 + NFKC 归一 + 转小写。
- *
- * 只做 trim 不够。实测「管理员」被保留名单拒绝，但「管理员\u200B」
- * （尾部零宽空格）、「管理员\u200D」、「管\u200B理员」都能注册成功——
- * 视觉上完全一样，等于绕过了保留身份，也给重名判定开了口子。
- * NFKC 顺带把全角、兼容字符折成标准形态（「ＡＤＭＩＮ」→「admin」）。
- */
-export function normalizeNickname(nickname: string): string {
-  return nickname
-    // 零宽、方向控制符、BOM 等：肉眼不可见，但参与字符串比较
-    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF\u00AD]/g, '')
-    .normalize('NFKC')
-    .trim()
-    .toLowerCase();
-}
-
-/** 昵称是否用了保留身份。注册与改资料走同一套判定。 */
-export function isReservedNickname(nickname: string): boolean {
-  const normalized = normalizeNickname(nickname);
-  // 降级占位带 handle 后缀（`已注销用户·xxx`）以便区分不同的人，
-  // 所以这里对这一个前缀额外做「开头匹配」。其余保留词仍只做整段相等：
-  // 按包含判定会把「官方粉丝」「系统工程师」这类正常昵称一起挡掉。
-  if (normalized.startsWith('已注销用户')) return true;
-  return RESERVED_NICKNAMES.has(normalized);
-}
-
-const RESERVED_NICKNAMES = new Set([
-  '官方', '管理员', 'admin', 'administrator', '客服', '版主', '小编', '系统',
-  // 作者实体缺失时的降级占位。不挡住的话，任何人都能把昵称改成这个字符串，
-  // 冒充「已注销」身份；而真正的降级占位反而失去区分力。
-  '已注销用户',
-]);
 
 /** 报价表的展示顺序：综合在前，其余按「谁更常被拿来比」排。 */
 const BASIS_ORDER = ['blended', 'input', 'output', 'package'];
@@ -244,6 +214,9 @@ export class Service {
       handle: this.user, nickname: this.user, avatar: '', bio: '', tokens: balanceOf(this.store, this.user),
     };
     this.store.put('user', this.user, rebuilt);
+    // user 行丢失后回落昵称为 handle，查重索引也必须同步，避免新显示名漏查。
+    this.store.db.prepare('UPDATE accounts SET nicknameKey = ? WHERE handle = ?')
+      .run(normalizeNickname(rebuilt.nickname), this.user);
     return rebuilt;
   }
 
@@ -268,8 +241,11 @@ export class Service {
   private checkinDays(): Set<string> {
     const rows = this.store.db.prepare(
       `SELECT date FROM checkins WHERE userHandle = ?
-       UNION SELECT substr(onceKey, 9) FROM token_ledger WHERE handle = ? AND onceKey LIKE 'checkin:%'`,
-    ).all(this.user, this.user) as Array<{ date: string }>;
+       UNION SELECT substr(onceKey, 9) FROM token_ledger WHERE handle = ? AND onceKey LIKE 'checkin:%'
+       -- 补签只写 checkins（不补 Token，所以没有账本行）；注销会删掉 checkins，
+       -- 恢复后这一天会从并集里消失、连续天数回退。兑换单一直留着，也算一处判据。
+       UNION SELECT targetId FROM redemptions WHERE handle = ? AND itemKey = 'makeup' AND targetType = 'date'`,
+    ).all(this.user, this.user, this.user) as Array<{ date: string }>;
     return new Set(rows.map(row => row.date));
   }
 
@@ -714,7 +690,9 @@ export class Service {
     const last = this.store.db.prepare('SELECT date,streak FROM checkins WHERE userHandle=? ORDER BY date DESC LIMIT 1')
       .get(this.user) as { date: string; streak: number } | undefined;
     const streak = last && (last.date === today || last.date === yesterday)
-      ? Number(last.streak)
+      // 「今天已签但 checkins 行丢失」：最后一行是昨天，今天只在账本里，
+      // 实际连续应当是昨天的 streak + 1，不能直接回昨天那个数。
+      ? Number(last.streak) + (last.date === yesterday && days.has(today) ? 1 : 0)
       : days.has(today) ? this.streakEndingOn(days, today)
         : days.has(yesterday) ? this.streakEndingOn(days, yesterday) : 0;
     return {
@@ -1601,6 +1579,10 @@ export class Service {
     this.store.transaction(() => {
       // 1) 墓碑与凭证：立刻失效，不留 30 天的会话空窗。
       this.store.db.prepare('UPDATE accounts SET deletedAt = ? WHERE handle = ?').run(at, this.user);
+      // 昵称索引一并清空：注销时 user 行被删、旧昵称就应当重新可被使用
+      // （全表扫描时代就是这个语义）。留着 key 会让那个名字被别人永远占不到，
+      // 恢复账号时再按处理后的昵称（handle）重新写入。
+      this.store.db.prepare('UPDATE accounts SET nicknameKey = NULL WHERE handle = ?').run(this.user);
       this.store.db.prepare('DELETE FROM sessions WHERE handle = ?').run(this.user);
       this.store.db.prepare('UPDATE agent_tokens SET revokedAt = ? WHERE handle = ? AND revokedAt IS NULL').run(at, this.user);
       // 2) 个人资料：删掉 user 实体行，署名在读取时降级为「已注销用户·handle」。

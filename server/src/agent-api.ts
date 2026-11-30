@@ -219,7 +219,7 @@ export class AgentApi {
 
   private enqueue(kind: SubmissionKind, payload: unknown, originKey: string, hostname: string | null, request: AgentRequest): AgentSubmitResponse {
     // JSON 正文读取期间可能发生禁用或吊销，不能仅依赖读取前的校验。
-    activeAgentHandle(this.store, request.tokenHash);
+    activeAgentHandle(this.store, request.tokenHash, request.now);
     let release: (() => void) | undefined;
     try {
       const result = enqueueSubmission(this.store, {
@@ -234,7 +234,7 @@ export class AgentApi {
         // 去重早退发生在 beforeInsert 之后，预占要在这里退掉。
         onDeduplicated: () => { this.refundAsDedupe(request, release); },
         beforeInsert: () => {
-          activeAgentHandle(this.store, request.tokenHash);
+          activeAgentHandle(this.store, request.tokenHash, request.now);
           if (this.pendingCount(request.handle) >= ACCOUNT_PENDING) {
             throw new ApiError(409, 'TOO_MANY_PENDING', `单账号待审投稿已达 ${ACCOUNT_PENDING} 条，请等待审核`);
           }

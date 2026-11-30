@@ -398,9 +398,20 @@ export function syncItemHash(item: SyncItemLike): string {
 export function filterUnchanged(
   items: AdminBatchSubmitRequest['items'],
   previous: Record<string, string> | null,
+  /** 线上仍存在的站点 originKey（hostname）。给了就把「线上没了」的条目一律重发。 */
+  onlineStations?: ReadonlySet<string> | null,
 ): { items: AdminBatchSubmitRequest['items']; skipped: number } {
   if (!previous) return { items, skipped: 0 };
-  const kept = items.filter(item => previous[syncItemKey(item)] !== syncItemHash(item));
+  const kept = items.filter((item) => {
+    if (previous[syncItemKey(item)] !== syncItemHash(item)) return true;
+    // 指纹相同还不够：站点可能被管理员在审核台下架了，而表格里还留着那一行。
+    // 只按指纹跳过的话，它永远不会按「表格里还有」重新上架——部署文档明确承诺
+    // 过这条路径。线上已经不在的站点必须重发。
+    if (onlineStations && item.kind === 'station' && (item.action ?? 'upsert') === 'upsert') {
+      return !onlineStations.has(feishuHostnameKey(item.originKey));
+    }
+    return false;
+  });
   return { items: kept, skipped: items.length - kept.length };
 }
 
@@ -632,7 +643,11 @@ async function main(
     : ['localhost', '127.0.0.1', '[::1]'].includes(config.site.hostname) ? null : stateFile();
   const previous = full || statePath === null ? null : readSyncState(statePath);
   const { items: changed, skipped: unchangedCount } =
-    filterUnchanged(plan.payload.items, previous);
+    filterUnchanged(
+      plan.payload.items, previous,
+      // 线上站点的 hostname 集合；表格里有、线上已经不在的站必须重发。
+      state === null ? null : new Set(state.stations.map(station => feishuHostnameKey(station.originKey))),
+    );
   const payload = { ...plan.payload, items: changed };
   console.log(state === null
     ? `同步计划：上架/更新 ${stationCount}，评价 ${postCount}，下架未检测`
@@ -643,10 +658,16 @@ async function main(
     console.log(JSON.stringify(payload, null, 2));
     return;
   }
+  if (payload.items.length === 0) {
+    // 空批次不发请求：服务端对 feishu 渠道的重复闸门在空批次上也会执行，
+    // 积压 ≥300 条时会把「本轮什么都没变」的健康轮次变成每 30 分钟一次 409。
+    console.log('本轮没有需要提交的内容（内容未变且无需下架）');
+    return;
+  }
   const batchId = randomUUID();
   const result: AdminBatchSubmitResponse = { batchId, results: [] };
-  // 串行分块，共用同一 batchId；空批次保留一次请求，返回明确的入队结果。
-  for (let offset = 0; offset < Math.max(payload.items.length, 1); offset += BATCH_SIZE) {
+  // 串行分块，共用同一 batchId。
+  for (let offset = 0; offset < payload.items.length; offset += BATCH_SIZE) {
     const items = payload.items.slice(offset, offset + BATCH_SIZE);
     const response = await fetch(new URL('/api/admin/submissions/batch', config.site), {
       method: 'POST',
@@ -661,7 +682,6 @@ async function main(
     for (const item of chunk.results.filter(item => item.error)) console.log(`[失败] ${item.kind} ${item.originKey}：${item.error!.code} ${item.error!.message}`);
     result.results.push(...chunk.results);
   }
-  // 全量成功后才更新状态：失败那一轮不能把「已发过」记下来，否则下次会静默漏掉。
   const failed = result.results.filter(item => item.error);
   // 结果已按请求顺序校验；同 hostname 的遗留实体各有下架条目，按位置逐条对账。
   const accepted = payload.items.filter((_item, index) => !result.results[index].error);
@@ -673,14 +693,15 @@ async function main(
   const removeCount = accepted.filter(item => item.kind === 'station' && item.action === 'remove').length;
   const reviewCount = accepted.filter(item => item.kind === 'post').length;
   console.log(`批次 ${result.batchId} 入队完成：新增 ${newCount}，更新 ${updateCount}，下架 ${removeCount}，评价 ${reviewCount}，失败 ${failed.length}`);
-  if (failed.length > 0) throw new Error(`批次 ${result.batchId} 有 ${failed.length} 条入队失败`);
   if (!dryRun && statePath !== null) {
-    // results 只覆盖**发送出去的**条目，按发送顺序对账；跳过的条目上一轮就已经
-    // 是这个指纹，文件是整份覆盖的，所以要把两类都并进去。
+    // 只写「被接受」的条目：失败的下轮重试，跳过的保持原指纹。
+    // 不能因为「这一轮有失败」就整份不写——那样已经成功入队的几百条下一轮
+    // 会原样重发，重复队列又回来了。
     const successful = changed.filter((_item, index) => !result.results[index]?.error);
     const kept = plan.payload.items.filter(item => !changed.includes(item));
     writeSyncState(statePath, [...kept, ...successful]);
   }
+  if (failed.length > 0) throw new Error(`批次 ${result.batchId} 有 ${failed.length} 条入队失败`);
 }
 
 // 两边都 realpath 再比：import.meta.url 会 realpath 并做 percent-encoding，

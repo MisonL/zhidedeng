@@ -144,6 +144,9 @@ export default function Comments({ targetType, targetId }: { targetType: TargetT
     const created = await api.createComment({ targetType, targetId, content, parentId }) as CommentReply;
     if (targetKey.current !== key) return;
     setReplies((map) => ({ ...map, [parentId]: [...(map[parentId] ?? []), created] }));
+    // 新回复排在末尾，若该评论的回复被折叠，用户会看不到自己刚发的那条、
+    // 以为失败又发一遍。发完自动展开这条评论。
+    setExpandedReplies((current) => new Set(current).add(parentId));
     setReplyTo(undefined);
   }
 
@@ -213,19 +216,6 @@ export default function Comments({ targetType, targetId }: { targetType: TargetT
                       onSubmit={(content) => addReply(comment.id, content)}
                     />
                   )}
-                  {allReplies.length > REPLY_PREVIEW && (
-                    <button
-                      type="button" className="text-btn comment-replies-toggle"
-                      aria-expanded={expanded}
-                      onClick={() => setExpandedReplies((current) => {
-                        const next = new Set(current);
-                        if (next.has(comment.id)) next.delete(comment.id); else next.add(comment.id);
-                        return next;
-                      })}
-                    >
-                      {expanded ? '收起回复' : `展开其余 ${allReplies.length - REPLY_PREVIEW} 条回复`}
-                    </button>
-                  )}
                   {shown.map((reply) => {
                       const replyGone = tombstones.has(reply.id) || reply.deleted;
                       return (
@@ -251,6 +241,19 @@ export default function Comments({ targetType, targetId }: { targetType: TargetT
                     </div>
                       );
                     })}
+                  {allReplies.length > REPLY_PREVIEW && (
+                    <button
+                      type="button" className="text-btn comment-replies-toggle"
+                      aria-expanded={expanded}
+                      onClick={() => setExpandedReplies((current) => {
+                        const next = new Set(current);
+                        if (next.has(comment.id)) next.delete(comment.id); else next.add(comment.id);
+                        return next;
+                      })}
+                    >
+                      {expanded ? '收起回复' : `展开其余 ${allReplies.length - REPLY_PREVIEW} 条回复`}
+                    </button>
+                  )}
                 </div>
               </li>
                 );

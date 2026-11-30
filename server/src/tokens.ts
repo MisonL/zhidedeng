@@ -331,8 +331,9 @@ export function redeem(store: Store, handle: string, input: {
       // 恢复账号后只看 checkins 会让人用卡补一个其实签过的日期（白花 30 Token）。
       const signedDays = new Set((store.db.prepare(
         `SELECT date FROM checkins WHERE userHandle = ?
-         UNION SELECT substr(onceKey, 9) FROM token_ledger WHERE handle = ? AND onceKey LIKE 'checkin:%'`,
-      ).all(handle, handle) as Array<{ date: string }>).map(row => row.date));
+         UNION SELECT substr(onceKey, 9) FROM token_ledger WHERE handle = ? AND onceKey LIKE 'checkin:%'
+         UNION SELECT targetId FROM redemptions WHERE handle = ? AND itemKey = 'makeup' AND targetType = 'date'`,
+      ).all(handle, handle, handle) as Array<{ date: string }>).map(row => row.date));
       if (signedDays.has(targetId)) throw new ApiError(409, 'ALREADY_CHECKED_IN', '昨天已经签到过了，不需要补签');
       // 补签只恢复连续天数，不补发那天的 Token：漏签那天本来就没挣到，
       // 用完卡又拿到币，等于签到可以花钱买，签到榜就没意义了。

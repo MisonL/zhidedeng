@@ -361,9 +361,14 @@ export function buildApp(store: Store, now: () => Date, options: AppOptions = {}
     const pending = Number((store.db.prepare(
       "SELECT count(*) AS c FROM submissions WHERE status = 'pending'",
     ).get() as { c: number }).c);
-    const lastSync = store.db.prepare(
-      "SELECT max(createdAt) AS at FROM submissions WHERE channel = 'feishu'",
-    ).get() as { at: string | null };
+    // 心跳来自同步脚本每轮的状态查询（见 /api/admin/submissions/state）；
+    // 老部署没有心跳时回落到最新一条飞书投稿时间。
+    const heartbeat = store.db.prepare("SELECT value FROM settings WHERE key = 'sync:last-seen'").get() as
+      { value: string } | undefined;
+    const lastSync = heartbeat
+      ? { at: heartbeat.value }
+      : store.db.prepare("SELECT max(createdAt) AS at FROM submissions WHERE channel = 'feishu'")
+        .get() as { at: string | null };
     return c.json({
       status: 'ok',
       checks,
@@ -1011,7 +1016,7 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
     c.header('cache-control', 'no-store');
     const handle = sessionHandle(store, c.req.header('cookie'), now());
     if (!handle) throw new ApiError(401, 'UNAUTHENTICATED', '请先登录');
-    return c.json(listAgentTokens(store, handle));
+    return c.json(listAgentTokens(store, handle, now()));
   });
   app.delete(API_ROUTES.revokeAgentToken.path, c => {
     c.header('cache-control', 'no-store');

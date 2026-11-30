@@ -59,7 +59,11 @@ function SearchResults({ q }: { q: string }) {
           )}
           {posts.length > 0 && (
             <section className="module page" aria-labelledby="result-posts">
-              <h2 className="section-title" id="result-posts">文章 <span className="num hint">{posts.length}</span></h2>
+              <h2 className="section-title" id="result-posts">
+                文章 <span className="num hint">{totals.posts}</span>
+                {/* 文章没有独立的搜索列表页：只说明「还有更多」，不给死链。 */}
+                {totals.posts > posts.length && <span className="hint">（仅显示前 {posts.length} 篇）</span>}
+              </h2>
               <div className="card-list">{posts.map((post) => <PostCard key={post.id} post={post} />)}</div>
             </section>
           )}

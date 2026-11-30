@@ -2,7 +2,7 @@ import type { AdminDisableUserResponse, Post, PostStatus } from '@zhidedeng/shar
 import type { Store } from './database.ts';
 import { ApiError } from './errors.ts';
 import { appendLedger, balanceOf } from './tokens.ts';
-import { comparePublishedAt } from './service.ts';
+import { comparePublishedAt, normalizeNickname } from './service.ts';
 import { reviewSubmission } from './submissions.ts';
 
 // 管理接口的动作，由 app.ts 在 Bearer 校验之后调用。
@@ -318,6 +318,11 @@ export function restoreAccount(store: Store, handle: string, now: Date): { handl
   if (account.deletedAt === null) throw new ApiError(409, 'ALREADY_ACTIVE', '这个账号没有注销，不需要恢复');
   store.transaction(() => {
     store.db.prepare('UPDATE accounts SET deletedAt = NULL WHERE handle = ?').run(account.handle);
+    // 恢复后的展示名回落到 handle（旧昵称已随 user 行删除），昵称索引必须跟着改：
+    // 不改的话 key 还是旧昵称，别人取 handle 这个名字不会被判重，页面上会出现
+    // 两个同名账号；而旧昵称反倒被一个不再使用它的账号占着。
+    store.db.prepare('UPDATE accounts SET nicknameKey = ? WHERE handle = ?')
+      .run(normalizeNickname(account.handle), account.handle);
     // user 实体行在注销时删掉了，恢复时必须重建，否则 /api/me 会走 requireUser 的
     // 自动重建分支（昵称=handle、tokens 初始值），看起来像「凭空多了一笔 Token」。
     if (!store.get('user', account.handle)) {

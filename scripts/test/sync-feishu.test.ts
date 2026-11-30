@@ -861,6 +861,10 @@ describe('内容没变就不重发（同步侧去重）', () => {
     expect(filterUnchanged([item, changedPrice], previous).items).toEqual([changedPrice]);
     // 第一次运行（没有状态文件）一律全量。
     expect(filterUnchanged([item], null)).toMatchObject({ items: [item], skipped: 0 });
+    // 指纹相同但线上已经没有这个站（被管理员下架）→ 必须重发，否则永远不会
+    // 按「表格里还留着」重新上架。
+    expect(filterUnchanged([item], previous, new Set(['other.example.com'])).items).toEqual([item]);
+    expect(filterUnchanged([item], previous, new Set(['a.example.com'])).skipped).toBe(1);
   });
 
   it('状态文件原子写入、损坏时按「没同步过」处理', async () => {

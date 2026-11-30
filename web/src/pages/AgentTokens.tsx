@@ -15,7 +15,8 @@ export default function AgentTokens() {
   const [issued, setIssued] = useState<CreateAgentTokenResponse>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string }>();
-  const activeCount = tokens.data?.filter(token => token.revokedAt === null).length;
+  // 过期凭证不算活跃：服务端配额也不数它们（否则界面说 0/5、签发却被拒）。
+  const activeCount = tokens.data?.filter(token => token.status === 'active').length;
 
   async function generate(event: FormEvent) {
     event.preventDefault();

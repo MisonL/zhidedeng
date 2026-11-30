@@ -433,6 +433,24 @@ describe('昵称查重走索引', () => {
     const reserved = await bob.call('PATCH', '/api/me', { nickname: '管理员' });
     expect(reserved.status).toBe(400);
   });
+
+  it('注销后旧昵称重新可被使用，恢复后昵称索引回落到 handle', async () => {
+    // 索引化之前昵称查重看的是在线 user 行：注销删行，旧昵称自然就空出来了。
+    // 索引化之后必须显式清 key，否则那个名字被一个已注销的账号永远占着。
+    const alice = await account('alice4');
+    const bob = await account('bob4');
+    await alice.call('PATCH', '/api/me', { nickname: '抢手昵称' });
+    await alice.call('POST', '/api/me/delete', { password: PASSWORD, confirm: '注销' });
+    expect((await bob.call('PATCH', '/api/me', { nickname: '抢手昵称' })).status).toBe(200);
+
+    // 恢复该账号：展示名回落到 handle，索引也要跟着变，否则别人用 handle
+    // 当昵称不会被判重，页面上会出现两个同名账号。
+    await server.app.request('/api/admin/accounts/alice4/restore', { method: 'POST', headers: bearer });
+    const third = await account('carol4');
+    expect((await third.call('PATCH', '/api/me', { nickname: 'alice4' })).status).toBe(409);
+    const key = server.db.prepare("SELECT nicknameKey FROM accounts WHERE handle = 'alice4'").get() as { nicknameKey: string };
+    expect(key.nicknameKey).toBe('alice4');
+  });
 });
 
 describe('GET /api/health', () => {

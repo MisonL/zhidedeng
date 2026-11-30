@@ -66,8 +66,10 @@ export default function Submit() {
   }, [draftKey]);
 
   // 输入后延迟落盘：每个字符都写 localStorage 会在长文时卡住输入。
+  // 只存文章类表单（字段是 title/summary/body）；模型与站点是短表单，
+  // 而且它们的字段根本不在 form 里，存了也只会得到一份空草稿。
   useEffect(() => {
-    if (!draftTouched.current) return;
+    if (!draftTouched.current || isModel || isStation) return;
     const timer = setTimeout(() => {
       // 定时器可能在「提交成功、草稿已清除」之后才触发：那一刻 touched 已经
       // 被清成 false，必须在这里再判一次，否则刚删掉的草稿又被写回去。
@@ -151,12 +153,12 @@ export default function Submit() {
       setSubmitting(true);
       setServerError(undefined);
       try {
-        clearDraft();
         await api.suggestStation({
           name, url,
           ...(stationForm.description.trim() ? { description: stationForm.description.trim() } : {}),
           ...(offerInput ? { offers: [offerInput] } : {}),
         });
+        clearDraft();
         me.refreshMe();
         toast('已提交，审核通过后进入中转站库');
         // 同上：站点推荐也在「我的投稿」里。
@@ -184,12 +186,12 @@ export default function Submit() {
     setSubmitting(true);
     setServerError(undefined);
     try {
-      clearDraft();
       await api.createPost({
         kind: kind as PostKind, title, summary, body,
         stationSlug: form.stationSlug || undefined,
         modelSlug: form.modelSlug || undefined,
       });
+      clearDraft();
       me.refreshMe();
       toast('已提交，审核通过后公开');
       navigate('/me?tab=posts');
@@ -226,6 +228,16 @@ export default function Submit() {
                   // 换类型等于换一套字段，上一类的校验和报错都不再适用。
                   setErrors({});
                   setServerError(undefined);
+                  // 草稿要按类型隔离：key 变了但 form 还是上一类的内容时，
+                  // 落盘 effect 会把文章正文写进 model/station 的草稿键（串稿）。
+                  // 文章类之间（评测/爆料…）保留同一份草稿是有意的——它们字段相同。
+                  const wasPost = !isModel && !isStation;
+                  const willBePost = value !== 'model' && value !== 'station';
+                  if (wasPost !== willBePost) {
+                    setForm({ title: '', summary: '', body: '', stationSlug: '', modelSlug: '' });
+                    setDraftRestored(false);
+                    draftTouched.current = false;
+                  }
                   setParams({ kind: value }, { replace: true });
                 }}
               />

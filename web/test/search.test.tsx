@@ -14,13 +14,17 @@ describe('搜索命中总数', () => {
         models: vendors[0].models,
         stations: [station],
         posts: [makePost('s1')],
-        totals: { models: 40, stations: 1, posts: 1 },
+        totals: { models: 40, stations: 1, posts: 40 },
       },
     });
     renderApp('/search?q=DeepSeek');
     const models = await screen.findByRole('region', { name: /模型/ });
     expect(within(models).getByText('40')).toBeInTheDocument();
     expect(within(models).getByRole('link', { name: '查看全部' })).toHaveAttribute('href', '/models?q=DeepSeek');
+    // 文章组没有独立列表页：用文字说明还有更多，不摆一条死链。
+    const posts = screen.getByRole('region', { name: /文章/ });
+    expect(within(posts).getByText('40')).toBeInTheDocument();
+    expect(within(posts).getByText('（仅显示前 1 篇）')).toBeInTheDocument();
     // 没超过展示条数的组不给入口（点了也只是同一批内容）。
     const stations = screen.getByRole('region', { name: /中转站/ });
     expect(within(stations).queryByRole('link', { name: '查看全部' })).toBeNull();

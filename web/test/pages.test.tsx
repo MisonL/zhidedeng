@@ -200,6 +200,20 @@ describe('投稿', () => {
     await waitFor(() => expect(localStorage.getItem('zhidedeng.submit-draft.review')).toBeNull(), { timeout: 3000 });
   });
 
+  it('提交失败时草稿保留，修好后不用重写', async () => {
+    // 回归：clearDraft 曾在 await 之前调用，接口一失败草稿就没了。
+    stubApi({ 'POST /api/posts': () => apiError(429, 'RATE_LIMITED', '慢一点') });
+    localStorage.clear();
+    renderApp('/submit?kind=review');
+    fireEvent.change(await screen.findByLabelText('标题'), { target: { value: '失败也别丢' } });
+    fireEvent.change(screen.getByLabelText('摘要'), { target: { value: '摘要' } });
+    fireEvent.change(screen.getByLabelText(/^正文/), { target: { value: '正文' } });
+    await waitFor(() => expect(localStorage.getItem('zhidedeng.submit-draft.review')).toContain('失败也别丢'), { timeout: 3000 });
+    fireEvent.click(screen.getByRole('button', { name: '提交审核' }));
+    expect(await screen.findByText('慢一点')).toBeInTheDocument();
+    expect(localStorage.getItem('zhidedeng.submit-draft.review')).toContain('失败也别丢');
+  });
+
   it('必填缺失时不提交，服务端错误显示在表单内', async () => {
     const fetchMock = stubApi({ 'POST /api/posts': () => apiError(400, 'VALIDATION', '标题太短') });
     renderApp('/submit');
@@ -241,6 +255,32 @@ describe('评论', () => {
     expect(screen.getByText('回复内容 5')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '收起回复' }));
     expect(screen.queryByText('回复内容 5')).toBeNull();
+  });
+
+  it('回复被折叠时，刚发出的回复会自动展开', async () => {
+    const author = { handle: 'demo-pedal', nickname: '虚构踏板', avatar: '' };
+    const replies = Array.from({ length: 4 }, (_, index) => ({
+      id: `r${index}`, targetType: 'post', targetId: 'p1', author, content: `旧回复 ${index}`,
+      parentId: 'c1', createdAt: '2026-11-03T08:00:00.000Z',
+    }));
+    stubApi({
+      'GET /api/posts/p1': makePost('p1'),
+      'GET /api/comments': page([{
+        id: 'c1', targetType: 'post', targetId: 'p1', author, content: '热评',
+        parentId: null, createdAt: '2026-11-03T08:00:00.000Z', replies,
+      }]),
+      'POST /api/comments': ({ body }: { body: { content: string; parentId?: string } }) => ({
+        id: 'r-new', targetType: 'post', targetId: 'p1', author, content: body.content,
+        parentId: body.parentId, createdAt: '2026-11-03T09:00:00.000Z',
+      }),
+    });
+    renderApp('/posts/p1');
+    expect(await screen.findByText('热评')).toBeInTheDocument();
+    fireEvent.click((await screen.findAllByRole('button', { name: '回复' })).at(-1)!);
+    fireEvent.change(await screen.findByLabelText(/^回复 /, {}, { timeout: 8000 }), { target: { value: '我的新回复' } });
+    fireEvent.click(screen.getByRole('button', { name: '发表回复' }));
+    // 新回复排在末尾；如果仍折叠，用户会以为没发出去。
+    await waitFor(() => expect(screen.getByText('我的新回复')).toBeInTheDocument(), { timeout: 8000, interval: 100 });
   });
 
   it('发表评论与回复', async () => {

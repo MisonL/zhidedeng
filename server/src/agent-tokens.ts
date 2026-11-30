@@ -45,7 +45,11 @@ export function createAgentToken(store: Store, input: CreateAgentTokenRequest & 
 }): CreateAgentTokenResponse {
   const issued = store.transaction(() => {
     requireEligibility(store, input.handle, input.now, input.inviteCode, input.inviteCodes ?? []);
-    const active = Number(store.db.prepare('SELECT count(*) AS count FROM agent_tokens WHERE handle = ? AND revokedAt IS NULL').get(input.handle)!.count);
+    // 只数「还能用」的：过期凭证不算配额，否则 90 天后用户必须先手动吊销旧凭证
+    // 才能签发新的，而界面上它已经显示成「已过期」。
+    const active = Number(store.db.prepare(
+      'SELECT count(*) AS count FROM agent_tokens WHERE handle = ? AND revokedAt IS NULL AND (expiresAt IS NULL OR expiresAt > ?)',
+    ).get(input.handle, input.now.toISOString())!.count);
     if (active >= MAX_ACTIVE_TOKENS) throw new ApiError(409, 'TOKEN_LIMIT', '每个账号最多保留 5 个活跃凭证，请先吊销不再使用的凭证');
     const token = 'zd_' + randomBytes(32).toString('base64url');
     const tokenHash = createHash('sha256').update(token).digest('hex');
@@ -67,14 +71,14 @@ export function createAgentToken(store: Store, input: CreateAgentTokenRequest & 
   return issued;
 }
 
-export function listAgentTokens(store: Store, handle: string): AgentToken[] {
+export function listAgentTokens(store: Store, handle: string, now: Date = new Date()): AgentToken[] {
   const rows = store.db.prepare('SELECT id, label, tokenPrefix, createdAt, lastUsedAt, revokedAt, expiresAt, useCount FROM agent_tokens WHERE handle = ? ORDER BY createdAt DESC, rowid DESC').all(handle);
-  const now = Date.now();
+  const nowMs = now.getTime();
   return rows.map(row => {
     const expiresAt = row.expiresAt as string | null;
     // 过期与吊销分开显示：吊销是主动收回，过期是到点失效，用户该做的事一样
     // （重新签发），但「为什么不能用了」不同。
-    const expired = expiresAt !== null && Date.parse(expiresAt) <= now;
+    const expired = expiresAt !== null && Date.parse(expiresAt) <= nowMs;
     return {
       id: row.id as string, label: row.label as string, tokenPrefix: row.tokenPrefix as string,
       createdAt: row.createdAt as string, lastUsedAt: row.lastUsedAt as string | null,
