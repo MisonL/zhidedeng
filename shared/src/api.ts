@@ -106,6 +106,15 @@ export interface RevokeInviteCodeResponse {
 
 export interface AdminSubmissionStateResponse {
   stations: { slug: string; submissionId: string; originKey: string; url: string | null; name: string }[];
+  /**
+   * 仍在待审的站点 originKey（hostname）。
+   *
+   * 同步脚本用它判断「这条内容是不是已经在队列里」：被管理员下架、但表格里
+   * 还留着的站点必须重发；可如果已经有一轮重发在待审，再每 30 分钟发一次
+   * 又会把队列堆起来。待审的就不再重发。
+   * 旧服务端没有这个字段，脚本按空数组处理。
+   */
+  pendingOriginKeys?: string[];
 }
 
 export interface ApiErrorResponse {

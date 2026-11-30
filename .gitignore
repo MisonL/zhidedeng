@@ -23,3 +23,6 @@ assets-src/
 .claude/skills/**/*.local.*
 .claude/skills/**/*.env*
 .claude/skills/**/.env*
+
+# 飞书同步的内容指纹状态文件：运行时产物（本地手动跑同步会生成），不入库。
+scripts/.sync-state.json

@@ -576,7 +576,11 @@ async function readSubmissionState(config: Config): Promise<AdminSubmissionState
     && typeof station.name === 'string' && (station.url === null || typeof station.url === 'string'))) {
     throw new Error('线上投稿状态结构无法识别，中止同步');
   }
-  return body as unknown as AdminSubmissionStateResponse;
+  // 旧服务端没有 pendingOriginKeys：当作空数组（会重发，但至少不崩）。
+  const pendingOriginKeys = Array.isArray(body.pendingOriginKeys)
+    ? (body.pendingOriginKeys as unknown[]).filter((key): key is string => typeof key === 'string')
+    : [];
+  return { ...(body as object), pendingOriginKeys } as AdminSubmissionStateResponse;
 }
 
 function batchResult(body: unknown, items: AdminBatchSubmitRequest['items']): AdminBatchSubmitResponse {
@@ -646,7 +650,11 @@ async function main(
     filterUnchanged(
       plan.payload.items, previous,
       // 线上站点的 hostname 集合；表格里有、线上已经不在的站必须重发。
-      state === null ? null : new Set(state.stations.map(station => feishuHostnameKey(station.originKey))),
+      state === null ? null : new Set([
+        ...state.stations.map(station => feishuHostnameKey(station.originKey)),
+        // 已经有一轮重发在待审：再发只会多一条 pending。
+        ...(state.pendingOriginKeys ?? []).map(key => feishuHostnameKey(key)),
+      ]),
     );
   const payload = { ...plan.payload, items: changed };
   console.log(state === null

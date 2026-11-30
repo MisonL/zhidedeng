@@ -464,10 +464,16 @@ export function buildApp(store: Store, now: () => Date, options: AppOptions = {}
   });
   app.get('/api/admin/submissions/state', c => {
     // 同步脚本每轮开跑都会先读一次线上状态，这就是天然的心跳（见 /api/health）。
-    const at = now().toISOString();
-    store.db.prepare(
-      "INSERT INTO settings (key, value, updatedAt) VALUES ('sync:last-seen', ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updatedAt=excluded.updatedAt",
-    ).run(at, at);
+    // 心跳写失败不能拖垮整轮同步：这个 GET 原本只读，批量审核占着写锁时
+    // 它可能撞 SQLITE_BUSY，而「读状态失败」会让脚本直接中止。
+    try {
+      const at = now().toISOString();
+      store.db.prepare(
+        "INSERT INTO settings (key, value, updatedAt) VALUES ('sync:last-seen', ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updatedAt=excluded.updatedAt",
+      ).run(at, at);
+    } catch (error) {
+      console.warn(JSON.stringify({ event: 'sync-heartbeat.failed', error: (error as Error).message }));
+    }
     return c.json(submissionState(store));
   });
   // 邀请码管理。这套接口和别的管理接口一样走 Bearer，不在公开契约里开放给浏览器会话。

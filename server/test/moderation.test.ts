@@ -434,6 +434,18 @@ describe('昵称查重走索引', () => {
     expect(reserved.status).toBe(400);
   });
 
+  it('恢复账号时若 handle 已被别人当昵称占用，直接拒绝并说明原因', async () => {
+    // 注销释放了昵称；期间别人把它注册成昵称，恢复后的展示名也是这个字符串。
+    // 直接写回索引会造出两个同名活跃账号，页面上分不清谁是谁。
+    const alice = await account('alice5');
+    await alice.call('POST', '/api/me/delete', { password: PASSWORD, confirm: '注销' });
+    const thief = await account('thief5');
+    expect((await thief.call('PATCH', '/api/me', { nickname: 'alice5' })).status).toBe(200);
+    const restore = await server.app.request('/api/admin/accounts/alice5/restore', { method: 'POST', headers: bearer });
+    expect(restore.status).toBe(409);
+    expect(await restore.json()).toMatchObject({ error: { code: 'NICKNAME_TAKEN' } });
+  });
+
   it('注销后旧昵称重新可被使用，恢复后昵称索引回落到 handle', async () => {
     // 索引化之前昵称查重看的是在线 user 行：注销删行，旧昵称自然就空出来了。
     // 索引化之后必须显式清 key，否则那个名字被一个已注销的账号永远占着。

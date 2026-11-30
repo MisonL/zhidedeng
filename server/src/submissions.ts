@@ -783,7 +783,15 @@ export function submissionState(store: Store): AdminSubmissionStateResponse {
     if (!feishuHosts.has(key) || !submissionId) continue;
     stations.push({ slug: station.slug, submissionId, originKey, url: station.url, name: station.name });
   }
-  return { stations: stations.sort((a, b) => a.originKey.localeCompare(b.originKey) || a.slug.localeCompare(b.slug)) };
+  // 待审的站点 originKey：同步脚本据此避免「下架后每 30 分钟重发一条 pending」。
+  const pendingRows = store.db.prepare(
+    "SELECT originKey FROM submissions WHERE kind = 'station' AND action = 'upsert' AND status = 'pending'",
+  ).all() as Array<{ originKey: string }>;
+  const pendingOriginKeys = [...new Set(pendingRows.map(row => row.originKey))].sort();
+  return {
+    stations: stations.sort((a, b) => a.originKey.localeCompare(b.originKey) || a.slug.localeCompare(b.slug)),
+    pendingOriginKeys,
+  };
 }
 
 /**

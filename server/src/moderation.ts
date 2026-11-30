@@ -316,6 +316,15 @@ export function restoreAccount(store: Store, handle: string, now: Date): { handl
     { handle: string; deletedAt: string | null } | undefined;
   if (!account) throw new ApiError(404, 'NOT_FOUND', '账号不存在');
   if (account.deletedAt === null) throw new ApiError(409, 'ALREADY_ACTIVE', '这个账号没有注销，不需要恢复');
+  // 注销时昵称已释放，期间可能被别人注册成昵称。恢复后的展示名是 handle，
+  // 直接写回 key 会让两个活跃账号同名（页面上分不出谁是谁）。
+  // 这是少见的管理动作，宁可拒绝并说清原因，也不要制造重名。
+  const conflict = store.db.prepare(
+    'SELECT 1 FROM accounts WHERE nicknameKey = ? AND handle != ? AND deletedAt IS NULL',
+  ).get(normalizeNickname(account.handle), account.handle);
+  if (conflict) {
+    throw new ApiError(409, 'NICKNAME_TAKEN', `「${account.handle}」这个昵称已被其他账号占用，请先让对方修改昵称，再恢复这个账号`);
+  }
   store.transaction(() => {
     store.db.prepare('UPDATE accounts SET deletedAt = NULL WHERE handle = ?').run(account.handle);
     // 恢复后的展示名回落到 handle（旧昵称已随 user 行删除），昵称索引必须跟着改：

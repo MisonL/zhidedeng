@@ -40,6 +40,17 @@ describe('投稿全链路（HTTP 层）', () => {
     expect((await server.app.request('/api/admin/submissions', { headers: { authorization: 'Bearer wrong' } })).status).toBe(403);
   });
 
+  it('状态接口播报待审站点 originKey，同步脚本据此避免重复入队', async () => {
+    // 被下架的站要从表格重发；但已有一轮重发在待审时不能再发——否则每 30 分钟
+    // 多一条 pending，又会堆回几百条。
+    const state = async () => await (await server.app.request('/api/admin/submissions/state', { headers: admin })).json() as {
+      stations: unknown[]; pendingOriginKeys?: string[];
+    };
+    expect((await state()).pendingOriginKeys).toEqual([]);
+    await queue('feishu');
+    expect((await state()).pendingOriginKeys).toEqual(['route.example.com']);
+  });
+
   it('默认只列 pending，按 createdAt 升序', async () => {
     // 幂等键不含 channel，同 payload 只入队一条；这里用不同描述制造两条
     queue('agent');
