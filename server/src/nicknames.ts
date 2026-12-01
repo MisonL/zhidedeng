@@ -15,10 +15,16 @@
  */
 export function normalizeNickname(nickname: string): string {
   return nickname
-    // 零宽、方向控制符、BOM、软连字符、以及所有 Unicode 格式符（Cf）与控制符（Cc）。
+    // 零宽、方向控制符、BOM、软连字符、以及 Unicode 格式符（Cf）与控制符（Cc）。
     // 只列零宽那一撮不够：`\u0000`、`\u2065` 这类同样肉眼不可见，实测都能绕过
     // 保留身份判定注册成「管理员」。
-    .replace(/[\p{Cf}\p{Cc}]/gu, '')
+    //
+    // **U+200C（ZWNJ）与 U+200D（ZWJ）必须保留**：它们在波斯语、乌尔都语、
+    // 阿拉伯语与部分印度语系里是正字法的一部分（`می‌رزا` 的 ZWNJ 决定词素边界），
+    // 不是隐藏字符。一并剥掉会让这批用户的标准拼写与不带 ZWNJ 的写法判成重名，
+    // 第二次注册直接吃 NICKNAME_TAKEN——那是把正常输入法输出当成攻击。
+    // 保留身份判定在 isReservedNickname 里另行剥掉它们（见 compact）。
+    .replace(/[\p{Cf}\p{Cc}]/gu, char => (char === '\u200C' || char === '\u200D' ? char : ''))
     // 空白字形：韩文填充符 U+3164/U+FFA0、谚文字母填充符 U+115F/U+1160、
     // 盲文空白 U+2800。它们不是 Cf，但渲染出来是一段空格，拼在保留词后面
     // 就能绕过整段相等判定。
@@ -38,7 +44,17 @@ export function isReservedNickname(nickname: string): boolean {
   // 判定，「John Smith」和「JohnSmith」就会被当成同一个人。
   // 顺带去掉组合附加符（Mn）：`管理员` + 一个组合重音符渲染出来仍是「管理员」，
   // 这类字符不改字面却改变比较结果。只在保留词判定上剥，不影响正常重名判定。
-  const compact = normalized.replace(/\s+/g, '').replace(/\p{M}/gu, '');
+  //
+  // ⚠️ 这里的前提是**保留词表只有 CJK 与 ASCII**：阿拉伯语、希伯来语、天城文
+  // 里组合符是正确拼写的一部分（`مُحَمَّد` 去掉 Mn 就成了另一个词）。将来若把
+  // 非拉丁保留词加进 RESERVED_NICKNAMES，必须先按语种收窄这一行，否则会把
+  // 正常名字误判成保留身份。
+  const compact = normalized
+    .replace(/\s+/g, '')
+    .replace(/\p{M}/gu, '')
+    // ZWNJ/ZWJ 在正常昵称里是正字法字符（见 normalizeNickname），但拼在保留词
+    // 中间时同样能骗过整段相等判定，所以只在这一层剥掉。
+    .replace(/[\u200B\u200C\u200D\uFEFF]/gu, '');
   // 降级占位带 handle 后缀（`已注销用户·xxx`）以便区分不同的人，
   // 所以这里对这一个前缀额外做「开头匹配」。其余保留词仍只做整段相等：
   // 按包含判定会把「官方粉丝」「系统工程师」这类正常昵称一起挡掉。

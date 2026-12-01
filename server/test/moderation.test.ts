@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Comment, CurrentUser, GetMyFavoritesResponse, GetPostsResponse, GetRankingsResponse, Post, SearchResponse, StationDetail } from '@zhidedeng/shared';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createApp } from '../src/node-app.ts';
 
 /** 测试口令用常量：username/password 相邻字面量会被 GitGuardian 当成硬编码凭据（已误报三次）。 */
@@ -415,6 +418,35 @@ describe('GET /api/site', () => {
   });
 });
 
+describe('昵称 key 的规则升级', () => {
+  it('规则变版本号后重算旧 key，老账号不会被新写法绕过去', async () => {
+    // 老库的 nicknameKey 是按旧规则（剥掉 ZWNJ）算的。规则升级后若只补 NULL，
+    // 老 key 继续留着：别人用新写法查重撞不上，同一账号两种 key 并存。
+    const dir = mkdtempSync(join(tmpdir(), 'zdd-nickkey-'));
+    const dbFile = join(dir, 'data.db');
+    const withZwnj = 'می\u200Cرزا';
+    const first = createApp({ dbPath: dbFile, now: () => clock, syncToken: TOKEN });
+    const registered = await first.app.request('/api/auth/register', {
+      method: 'POST', headers: json, body: JSON.stringify({ username: 'migra1', password: PASSWORD }),
+    });
+    expect(registered.status).toBe(200);
+    // 模拟旧规则留下的 key：注册后的 key 是 handle，直接改成剥掉 ZWNJ 的昵称。
+    first.db.prepare("UPDATE entities SET data = ? WHERE kind = 'user' AND id = ?")
+      .run(JSON.stringify({ handle: 'migra1', nickname: withZwnj, avatar: '', bio: '', tokens: 120, createdAt: clock.toISOString() }), 'migra1');
+    first.db.prepare('UPDATE accounts SET nicknameKey = ? WHERE handle = ?').run('میرزا', 'migra1');
+    first.db.prepare("INSERT INTO settings (key, value, updatedAt) VALUES ('nicknameKey:version', '1', ?) ON CONFLICT(key) DO UPDATE SET value='1'")
+      .run(clock.toISOString());
+    expect(first.db.prepare('SELECT nicknameKey FROM accounts WHERE handle = ?').get('migra1')).toEqual({ nicknameKey: 'میرزا' });
+    first.db.close();
+
+    const restarted = createApp({ dbPath: dbFile, now: () => clock, syncToken: TOKEN });
+    // 重算后 key 必须是新规则（保留 ZWNJ），版本号也推进到 2。
+    expect(restarted.db.prepare('SELECT nicknameKey FROM accounts WHERE handle = ?').get('migra1')).toEqual({ nicknameKey: withZwnj });
+    expect(restarted.db.prepare("SELECT value FROM settings WHERE key = 'nicknameKey:version'").get()).toEqual({ value: '2' });
+    restarted.db.close();
+  });
+});
+
 describe('昵称查重走索引', () => {
   it('改昵称能挡住归一化后重名，也能改回自己原来的昵称', async () => {
     // 查重从「全表扫 + 逐个 normalize」改成 accounts.nicknameKey 索引，
@@ -458,6 +490,17 @@ describe('昵称查重走索引', () => {
     // 那是另一条规则，不该混进这条用例里。
     clock = new Date(clock.getTime() + 3_600_000);
     expect((await (await account('normalone')).call('PATCH', '/api/me', { nickname: 'John Smith' })).status).toBe(200);
+  });
+
+  it('波斯语/乌尔都语昵称里的 ZWNJ 是正字法字符，不能与无 ZWNJ 写法判重名', async () => {
+    // ZWNJ（U+200C）决定词素边界，是波斯语输入法的标准输出，不是隐藏字符。
+    // 一并剥掉会让两个**不同**的名字撞 key，第二个用户注册/改名直接失败。
+    const plain = 'میرزا';
+    const withZwnj = 'می\u200Cرزا';
+    expect((await (await account('fa1')).call('PATCH', '/api/me', { nickname: plain })).status).toBe(200);
+    expect((await (await account('fa2')).call('PATCH', '/api/me', { nickname: withZwnj })).status).toBe(200);
+    // 但拼在保留词中间时必须仍被挡下（保留身份判定另一层剥 ZWNJ）。
+    expect((await (await account('fa3')).call('PATCH', '/api/me', { nickname: '管\u200C理员' })).status).toBe(400);
   });
 
   it('恢复账号时若 handle 已被别人当昵称占用，直接拒绝并说明原因', async () => {

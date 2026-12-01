@@ -560,9 +560,17 @@ export function ensureAccountColumns(store: Store) {
     ensureColumn(store.db, 'nicknameKey', 'TEXT', 'accounts');
     store.db.prepare('CREATE INDEX IF NOT EXISTS accounts_nicknameKey ON accounts(nicknameKey)').run();
     // 回填：列刚加上时全部为 NULL，不填的话已有昵称查不到重（新用户能和 TA 重名）。
-    const missing = store.db.prepare(
-      "SELECT handle FROM accounts WHERE nicknameKey IS NULL",
-    ).all() as Array<{ handle: string }>;
+    // 另外 normalizeNickname 的规则会演进（v2 起保留 ZWNJ/ZWJ，那是波斯语/乌尔都语
+    // 的正字法字符），老库里的 key 是按旧规则算的，不重算就会和新的查重口径不一致：
+    // 用户改一次昵称后，老 key 留着，别人还能用旧写法撞上来。用 settings 里的版本
+    // 号记一次，规则变了才全量重算（启动路径，不在请求热路径上）。
+    const KEY_VERSION = '2';
+    const versionRow = store.db.prepare("SELECT value FROM settings WHERE key = 'nicknameKey:version'").get() as { value: string } | undefined;
+    const needsRebuild = versionRow?.value !== KEY_VERSION;
+    const missing = (needsRebuild
+      ? store.db.prepare('SELECT handle FROM accounts').all()
+      : store.db.prepare('SELECT handle FROM accounts WHERE nicknameKey IS NULL').all()
+    ) as Array<{ handle: string }>;
     for (const row of missing) {
       const user = store.db.prepare("SELECT data FROM entities WHERE kind = 'user' AND id = ?")
         .get(row.handle) as { data?: string } | undefined;
@@ -579,6 +587,11 @@ export function ensureAccountColumns(store: Store) {
       // 老账号与新账号的查重口径就会不一致。
       store.db.prepare('UPDATE accounts SET nicknameKey = ? WHERE handle = ?')
         .run(normalizeNickname(nickname), row.handle);
+    }
+    if (needsRebuild) {
+      store.db.prepare(
+        'INSERT INTO settings (key, value, updatedAt) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updatedAt=excluded.updatedAt',
+      ).run('nicknameKey:version', KEY_VERSION, new Date().toISOString());
     }
   });
 }
