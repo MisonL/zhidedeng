@@ -35,7 +35,24 @@ export function wordsToIpv4(high: number, low: number): number[] {
 const PRIVATE_TLDS = ['localhost', 'local', 'internal', 'example'];
 const PRIVATE_NAMES = new Set(['localhost', 'localhost.localdomain', 'local', 'internal']);
 
-/** 判断一个已经规范化（URL 解析后）的 hostname 是否指向内网或保留地址。 */
+/**
+ * 把各种 IPv4 字面量写法折成点分四段；不是 IPv4 就返回 null。
+ *
+ * `new URL()` 能识别的写法比这更多（八进制、十六进制、少段），直接借它来做
+ * 规范化，避免自己再实现一遍解析规则（少实现一处就少一处漏判）。
+ */
+function normalizeIpv4Host(host: string): number[] | null {
+  if (!/^[0-9a-fx.]+$/i.test(host)) return null;
+  try {
+    const normalized = new URL(`http://${host}/`).hostname;
+    return ipv4ToParts(normalized);
+  } catch {
+    return null;
+  }
+}
+
+/** 判断一个 hostname 是否指向内网或保留地址。 */
+
 export function isPrivateHostname(hostname: string): boolean {
   const host = hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.+$/, '');
   if (PRIVATE_NAMES.has(host)) return true;
@@ -46,7 +63,15 @@ export function isPrivateHostname(hostname: string): boolean {
 
   if (!host.includes(':')) {
     const parts = ipv4ToParts(host);
-    return parts !== null && isPrivateIpv4(parts);
+    // 点分四段里带八进制（`0177.0.0.1`）：Number('0177') = 177，会被当成公网 IP。
+    // 先借 URL 规范化，再按点分解析——规范化后的结果才可信。
+    if (parts !== null && !/\b0[0-7]+\b/.test(host)) return isPrivateIpv4(parts);
+    // 非点分十进制的 IPv4 写法：`2130706433`、`0x7f000001`、`0177.0.0.1`、`127.1`
+    // 都是 WHATWG URL 认可的地址，解析后会规范化成点分形式；但本函数也可能被
+    // 直接喂原始 hostname（CLI、表单预检），所以这里自己再规范化一次。
+    // 不做的话，这类写法会被判成「普通域名」放行——等真去抓取时就是 SSRF。
+    const normalized = normalizeIpv4Host(host);
+    return normalized !== null && isPrivateIpv4(normalized);
   }
 
   // WHATWG URL 会把内嵌 IPv4 的 IPv6 规范化成一串十六进制分组，这里统一按分组判断。

@@ -123,6 +123,17 @@ describe('服务端 SEO', () => {
         }).on('error', reject);
       });
       expect(await at('zd.example.com')).toContain('Sitemap: https://zd.example.com/sitemap.xml');
+      // 仓库里的 nginx 模板只透传 Host（转发 Host + X-Forwarded-Proto），
+      // 没有 X-Forwarded-Host：此时必须用 Host 兜底，否则回落到内网地址。
+      const viaHost = await new Promise<string>((resolve, reject) => {
+        get({ host: '127.0.0.1', port, path: '/robots.txt', headers: { host: 'zd.example.com', 'x-forwarded-proto': 'https' } }, (response) => {
+          let body = '';
+          response.setEncoding('utf8');
+          response.on('data', chunk => { body += chunk; });
+          response.on('end', () => resolve(body));
+        }).on('error', reject);
+      });
+      expect(viaHost).toContain('Sitemap: https://zd.example.com/sitemap.xml');
       // 带协议或路径的 host 不采信：那是会被拼进 canonical 的字符串。
       expect(await at('https://evil.example.com/')).toContain(`Sitemap: http://127.0.0.1:${port}/sitemap.xml`);
     } finally {

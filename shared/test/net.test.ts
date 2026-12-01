@@ -1,6 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import { isPrivateHostname } from '../src/net.ts';
 
+describe('isPrivateHostname 识别内网地址的其它写法', () => {
+  // `2130706433`、`0x7f000001`、`127.1`、`0177.0.0.1` 都是 WHATWG URL 认可的
+  // 127.0.0.1；原来只认点分四段，这些写法会被当成普通域名放行（将来做探测就是 SSRF）。
+  it.each([
+    '2130706433', '0x7f000001', '0x7f.1', '127.1', '0177.0.0.1', '127.0.0.1',
+    '3232235777', '0xa9fea9fe',
+  ])('%s 判为内网', host => {
+    expect(isPrivateHostname(host)).toBe(true);
+  });
+
+  it.each(['1.1.1.1', '8.8.8.8', 'example.org', 'api.example.net', 'bücher.com'])('%s 仍是公网/普通域名', host => {
+    expect(isPrivateHostname(host)).toBe(false);
+  });
+});
+
 describe('isPrivateHostname', () => {
   it.each([
     ['127.0.0.1', true], ['10.0.0.1', true], ['192.168.1.1', true], ['169.254.169.254', true],

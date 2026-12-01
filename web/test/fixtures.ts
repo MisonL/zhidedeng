@@ -56,7 +56,8 @@ export function rankings(tab: 'model' | 'station' | 'community' | 'expert'): Get
   if (tab === 'community') return { ...base, tab, items: [{ rank: 1, post: makePost('hot', { title: '社区热帖一号' }) }] };
   return {
     ...base, tab,
-    items: [{ rank: 1, user: { handle: 'ace', nickname: '蹬车达人', avatar: '', bio: '只测不吹', tokens: 900 }, shareCount: 12, upCount: 340 }],
+    // 达人榜只回公开身份字段：余额不进公开榜单（服务端已白名单，这里也照契约写）。
+    items: [{ rank: 1, user: { handle: 'ace', nickname: '蹬车达人', avatar: '' }, shareCount: 12, upCount: 340 }],
   };
 }
 

@@ -284,7 +284,13 @@ export interface CommunityRanking {
 
 export interface ExpertRanking {
   rank: number;
-  user: User;
+  /**
+   * 只给公开身份字段。
+   *
+   * 原来是整条 `User`，而 `User` 带 `tokens`（余额）——`/api/rankings` 是匿名可读的
+   * 公开接口，等于把所有人的 Token 余额和登录名一起挂了出来。榜单只需要展示名。
+   */
+  user: Pick<User, 'handle' | 'nickname' | 'avatar'>;
   shareCount: number;
   upCount: number;
 }

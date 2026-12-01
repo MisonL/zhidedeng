@@ -6,7 +6,7 @@ import { compress } from 'hono/compress';
 import type { Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z, ZodError } from 'zod';
-import { API_ROUTES, MAX_RATE, MIN_RATE, PROFILE_LIMITS } from '@zhidedeng/shared';
+import { API_ROUTES, isPrivateHostname, MAX_RATE, MIN_RATE, PROFILE_LIMITS } from '@zhidedeng/shared';
 import type { ApiContracts, ApiRouteName, ChangePasswordRequest, LoginRequest, RegisterRequest } from '@zhidedeng/shared';
 import { modelSchema, rateBasis } from '@zhidedeng/shared/submission';
 import { AttemptLimiter, burnPasswordCheck, clearedSessionCookie, confirmLoginCredentials, createSession, deleteOtherSessions, deleteSession, hashPassword, INITIAL_TOKENS, isWeakPassword, RESERVED_HANDLES, sessionCookie, sessionHandle, USERNAME, verifyPassword } from './auth.ts';
@@ -1220,10 +1220,12 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
     if (/[?#]/.test(payload.url)) throw new ApiError(400, 'INVALID_INPUT', '网址不要带 ? 或 # 后面的推广参数与锚点');
     try {
       const parsed = new URL(payload.url);
-      const host = parsed.hostname.toLowerCase();
-      const blocked = host === 'localhost' || host.endsWith('.local') || /^(127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(host)
-        || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || host === '[::1]' || host === '::1';
-      if (blocked) throw new ApiError(400, 'INVALID_INPUT', '这是内网地址，站外读者打不开，请填公网网址');
+      // 用共享实现，不在这里再抄一份正则：手写版本漏了 100.64/10、组播、
+      // 以及 `2130706433`、`0x7f.1` 这类 WHATWG URL 会规范化成 127.0.0.1 的写法，
+      // 结果是「Agent 通道拒绝、网页通道放行」。
+      if (isPrivateHostname(parsed.hostname)) {
+        throw new ApiError(400, 'INVALID_INPUT', '这是内网地址，站外读者打不开，请填公网网址');
+      }
     } catch (error) {
       if (error instanceof ApiError) throw error;
       throw new ApiError(400, 'INVALID_INPUT', '网址格式不对，请填完整的 https:// 地址');

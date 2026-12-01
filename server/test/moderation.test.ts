@@ -434,6 +434,32 @@ describe('昵称查重走索引', () => {
     expect(reserved.status).toBe(400);
   });
 
+  it('不可见字符与空白字形拼在保留身份后面也注册不了', async () => {
+    // 只挡零宽那一撮不够：NUL、U+2065、韩文填充符 U+3164、盲文空白 U+2800
+    // 渲染出来都看不见，拼在「管理员」后面就是一个同名账号。
+    const sneaky = [
+      '管理员\u0000',
+      '管理员\u2065',
+      '管理员\u3164',
+      '管理员\u2800',
+      '管理员\u180E',
+      '管\u200B理员',
+      '管理员\u00A0',
+      '管 理 员',
+      'AD MIN',
+      '管理员\uFEFF',
+    ];
+    for (const [index, nickname] of sneaky.entries()) {
+      const response = await (await account(`sneaky${index}`)).call('PATCH', '/api/me', { nickname });
+      expect(response.status, `昵称 ${JSON.stringify(nickname)} 应被拒绝`).toBe(400);
+    }
+    // 正常昵称不能被误伤：带空格的普通英文名是合法的。
+    // 先推进时钟：同一 IP 连续注册会撞「每 IP 每小时」的注册限流（429），
+    // 那是另一条规则，不该混进这条用例里。
+    clock = new Date(clock.getTime() + 3_600_000);
+    expect((await (await account('normalone')).call('PATCH', '/api/me', { nickname: 'John Smith' })).status).toBe(200);
+  });
+
   it('恢复账号时若 handle 已被别人当昵称占用，直接拒绝并说明原因', async () => {
     // 注销释放了昵称；期间别人把它注册成昵称，恢复后的展示名也是这个字符串。
     // 直接写回索引会造出两个同名活跃账号，页面上分不清谁是谁。

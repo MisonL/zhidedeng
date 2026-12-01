@@ -15,8 +15,16 @@
  */
 export function normalizeNickname(nickname: string): string {
   return nickname
-    // 零宽、方向控制符、BOM 等：肉眼不可见，但参与字符串比较
-    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF\u00AD]/g, '')
+    // 零宽、方向控制符、BOM、软连字符、以及所有 Unicode 格式符（Cf）与控制符（Cc）。
+    // 只列零宽那一撮不够：`\u0000`、`\u2065` 这类同样肉眼不可见，实测都能绕过
+    // 保留身份判定注册成「管理员」。
+    .replace(/[\p{Cf}\p{Cc}]/gu, '')
+    // 空白字形：韩文填充符 U+3164/U+FFA0、谚文字母填充符 U+115F/U+1160、
+    // 盲文空白 U+2800。它们不是 Cf，但渲染出来是一段空格，拼在保留词后面
+    // 就能绕过整段相等判定。
+    // U+2065 在部分 Unicode 版本里还是「未分配」（Cn），正则的 \p{Cf} 抓不到它，
+    // 但它照样不可见，所以显式列出。
+    .replace(/[\u115F\u1160\u3164\uFFA0\u2800\u2065]/g, '')
     .normalize('NFKC')
     .trim()
     .toLowerCase();
@@ -25,11 +33,17 @@ export function normalizeNickname(nickname: string): string {
 /** 昵称是否用了保留身份。注册与改资料走同一套判定。 */
 export function isReservedNickname(nickname: string): boolean {
   const normalized = normalizeNickname(nickname);
+  // 保留词另做一次「去空格」比较：`管 理 员`、`ad min` 这类插空白的写法
+  // 在列表里看起来仍是同一个身份。只在保留词判定上这么做——如果拿它做重名
+  // 判定，「John Smith」和「JohnSmith」就会被当成同一个人。
+  // 顺带去掉组合附加符（Mn）：`管理员` + 一个组合重音符渲染出来仍是「管理员」，
+  // 这类字符不改字面却改变比较结果。只在保留词判定上剥，不影响正常重名判定。
+  const compact = normalized.replace(/\s+/g, '').replace(/\p{M}/gu, '');
   // 降级占位带 handle 后缀（`已注销用户·xxx`）以便区分不同的人，
   // 所以这里对这一个前缀额外做「开头匹配」。其余保留词仍只做整段相等：
   // 按包含判定会把「官方粉丝」「系统工程师」这类正常昵称一起挡掉。
-  if (normalized.startsWith('已注销用户')) return true;
-  return RESERVED_NICKNAMES.has(normalized);
+  if (normalized.startsWith('已注销用户') || compact.startsWith('已注销用户')) return true;
+  return RESERVED_NICKNAMES.has(normalized) || RESERVED_NICKNAMES.has(compact);
 }
 
 const RESERVED_NICKNAMES = new Set([

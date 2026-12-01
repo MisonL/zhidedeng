@@ -47,7 +47,12 @@ export function mountWeb<E extends Env>(
   const shell = () => shellCache ??= readFileSync(join(webRoot, 'index.html'), 'utf8');
   const originAt = (c: Context) => requestOrigin(
     c.req.url, publicOrigin,
-    { proto: c.req.header('x-forwarded-proto'), host: c.req.header('x-forwarded-host') },
+    // 仓库里的 nginx 模板只透传 Host 与 X-Forwarded-Proto（没有 X-Forwarded-Host），
+    // 所以 Host 必须作为兜底：反代会把 Host 改写成对外域名，这才是访问者看到的域名。
+    {
+      proto: c.req.header('x-forwarded-proto'),
+      host: c.req.header('x-forwarded-host') ?? c.req.header('host'),
+    },
     (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress,
     trustedProxies,
   );

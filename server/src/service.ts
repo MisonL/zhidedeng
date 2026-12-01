@@ -1925,7 +1925,10 @@ export class Service {
       .filter(([, stats]) => stats.shareCount > 0)
       .flatMap(([handle, stats]) => {
         const user = this.store.get('user', handle);
-        return user ? [{ rank: 0, user, shareCount: stats.shareCount, upCount: stats.upCount }] : [];
+        // 只回公开字段：整条 User 带着 tokens（余额），而这是匿名可读的公开榜单。
+        return user
+          ? [{ rank: 0, user: { handle: user.handle, nickname: user.nickname, avatar: user.avatar }, shareCount: stats.shareCount, upCount: stats.upCount }]
+          : [];
       })
       .sort((a, b) => b.upCount - a.upCount || b.shareCount - a.shareCount);
     return { tab: 'expert', ...paginate(items.slice(0, 12).map((item, index) => ({ ...item, rank: index + 1 })), query) };

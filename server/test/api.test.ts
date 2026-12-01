@@ -171,6 +171,20 @@ describe('seed and read endpoints', () => {
     expect(ranking.items.map(i => i.rank)).toEqual(ranking.items.map((_, i) => i + 1));
   });
 
+  it('达人榜只回公开身份字段，不泄露 Token 余额与登录名', async () => {
+    // /api/rankings 是匿名可读的公开接口；原来直接展开整条 User，把所有人的
+    // Token 余额一起挂了出来。
+    const ranking = await ok('getRankings', { tab: 'expert' });
+    if (ranking.tab !== 'expert') throw new Error('排行榜类型错误');
+    expect(ranking.items.length).toBeGreaterThan(0);
+    for (const item of ranking.items) {
+      expect(Object.keys(item.user).sort()).toEqual(['avatar', 'handle', 'nickname']);
+      expect(JSON.stringify(item.user)).not.toContain('tokens');
+      // 登录名可以出现在主页链接里，但不能带任何余额数字。
+      expect(item.user).not.toHaveProperty('tokens');
+    }
+  });
+
   it('站点榜与 /stations?sort=score 同序：两处给出不同顺序等于其中一个是错的', async () => {
     const ranking = await ok('getRankings', { tab: 'station', pageSize: 12 });
     const stations = await ok('getStations', { sort: 'score', pageSize: 12 });
@@ -303,6 +317,13 @@ describe('writes and boundary validation', () => {
     ['带锚点', 'https://promo.example.com/#pricing'],
     ['内网地址', 'http://192.168.1.10/'],
     ['本机地址', 'http://localhost:8080/'],
+    // WHATWG URL 会把下面几种写法规范化成 127.0.0.1：手写正则漏掉它们时，
+    // 网页通道放行、Agent 通道拒绝，同一条地址两个结论。
+    ['十进制 IP', 'http://2130706433/'],
+    ['十六进制 IP', 'http://0x7f000001/'],
+    ['少段 IP', 'http://127.1/'],
+    ['八进制段', 'http://0177.0.0.1/'],
+    ['运营商级 NAT', 'http://100.64.1.1/'],
   ])('推荐新站时地址%s当场 400，不落一条注定审不过的记录', async (_label, url) => {
     // 原来只挡「非空」：这些地址都能「提交成功」，用户等审核，最后在
     // 「我的投稿」里看到「审核时无法物化：url: Invalid input」，白占一次额度。
