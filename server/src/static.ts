@@ -5,6 +5,10 @@ import type { Hono } from 'hono';
 import type { Env } from 'hono/types';
 import type { Store } from './database.ts';
 import { injectMeta, pageMeta, robotsTxt, rssXml, sitemapXml } from './seo.ts';
+// 反代后面请求自身的 origin 是内网地址。用 X-Forwarded-* 修正时必须先确认
+// 直连方是可信代理，否则任何人都能伪造 host 把 canonical/sitemap 写成别的域。
+import { isTrustedProxy } from './app.ts';
+import type { Context } from 'hono';
 
 /**
  * 安全响应头。nginx 模板里给前端配了一整套，但容器直映射（docker-compose 里
@@ -31,7 +35,9 @@ const SHORT = 'public, max-age=3600';
  * 预览里都只能是同一句「什么值得蹬」，等于把 2 万个页面压成 1 个。所以这里按路径
  * 注入 title/description/canonical/OG。只有真实内容进索引，演示与未核实内容带 noindex。
  */
-export function mountWeb<E extends Env>(app: Hono<E>, webRoot: string, store: Store, publicOrigin?: string) {
+export function mountWeb<E extends Env>(
+  app: Hono<E>, webRoot: string, store: Store, publicOrigin?: string, trustedProxies = '',
+) {
   const file = serveStatic({ root: webRoot });
   const notFound = async () => {};
   // 读一次缓存起来：index.html 只有一个，且只在构建时变；每次请求都同步读盘
@@ -39,17 +45,23 @@ export function mountWeb<E extends Env>(app: Hono<E>, webRoot: string, store: St
   // 构建产物更新会重启/重建容器，缓存不需要失效机制。
   let shellCache: string | undefined;
   const shell = () => shellCache ??= readFileSync(join(webRoot, 'index.html'), 'utf8');
+  const originAt = (c: Context) => requestOrigin(
+    c.req.url, publicOrigin,
+    { proto: c.req.header('x-forwarded-proto'), host: c.req.header('x-forwarded-host') },
+    (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress,
+    trustedProxies,
+  );
 
   // 引擎入口。放在静态文件之前，否则 `/sitemap.xml` 会先被 serveStatic 找一遍再回退成 SPA。
   app.get('/sitemap.xml', c => {
-    const body = sitemapXml(store, originOf(c.req.url, publicOrigin));
+    const body = sitemapXml(store, originAt(c));
     return c.body(body, 200, { 'content-type': 'application/xml; charset=utf-8', 'cache-control': SHORT });
   });
   app.get('/rss.xml', c => {
-    const body = rssXml(store, originOf(c.req.url, publicOrigin));
+    const body = rssXml(store, originAt(c));
     return c.body(body, 200, { 'content-type': 'application/rss+xml; charset=utf-8', 'cache-control': SHORT });
   });
-  app.get('/robots.txt', c => c.body(robotsTxt(originOf(c.req.url, publicOrigin)), 200, {
+  app.get('/robots.txt', c => c.body(robotsTxt(originAt(c)), 200, {
     'content-type': 'text/plain; charset=utf-8', 'cache-control': SHORT,
   }));
 
@@ -79,7 +91,7 @@ export function mountWeb<E extends Env>(app: Hono<E>, webRoot: string, store: St
 
     // 回退到 SPA（或首页壳子），带上这条路径对应的 meta。
     const meta = pageMeta(store, path);
-    const html = injectMeta(shell(), meta, originOf(c.req.url, publicOrigin));
+    const html = injectMeta(shell(), meta, originAt(c));
     const headers: Record<string, string> = { 'content-type': 'text/html; charset=utf-8', 'cache-control': NO_CACHE };
     for (const [name, value] of SECURITY_HEADERS) headers[name] = value;
     // HEAD 不需要正文，但 Hono 的 body 类型不收 null：给空串。
@@ -97,4 +109,28 @@ export function mountWeb<E extends Env>(app: Hono<E>, webRoot: string, store: St
 function originOf(requestUrl: string, configured?: string): string {
   if (configured) return configured.replace(/\/$/, '');
   return new URL(requestUrl).origin;
+}
+
+/**
+ * 请求对外可见的 origin。
+ *
+ * 优先级：PUBLIC_ORIGIN → 可信代理转发的 X-Forwarded-Proto/Host → 请求自身 origin。
+ * 中间那一层是给「照 nginx 模板部署、但忘了配 PUBLIC_ORIGIN」的部署兜底的：
+ * 缺了它 sitemap 与 canonical 会写成 `http://内网地址`，搜索引擎拿到一堆死链。
+ * 只在直连方是可信代理时采信转发头，否则外部请求可以自带 header 冒充域名。
+ */
+function requestOrigin(
+  requestUrl: string, configured: string | undefined,
+  forwarded: { proto?: string; host?: string } | undefined, remote: string | undefined, trustedProxies: string,
+): string {
+  const direct = originOf(requestUrl, configured);
+  if (configured) return direct;
+  if (!forwarded || !isTrustedProxy(remote, trustedProxies)) return direct;
+  const proto = forwarded.proto?.split(',')[0]?.trim().toLowerCase();
+  const host = forwarded.host?.split(',')[0]?.trim();
+  if ((proto !== 'http' && proto !== 'https') || !host) return direct;
+  // host 必须是合法 host[:port]，不接受带路径/协议的值——那是拼进 canonical 的
+  // 字符串，放行就等于让代理头决定链接长什么样。
+  if (!/^[a-z0-9.-]+(:[0-9]{1,5})?$/i.test(host)) return direct;
+  return `${proto}://${host}`;
 }

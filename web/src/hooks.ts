@@ -25,6 +25,8 @@ export function useAsync<T>(fetcher: (signal: AbortSignal) => Promise<T>, deps: 
     const controller = new AbortController();
     const started = generation.current;
     setState({});
+    // reload() 也要推进代次：否则「A 请求还在飞 → 点重试 → B 请求」时，A 的结果
+    // 仍会落进状态，把 B 之后的新数据覆盖回旧值。
     const stale = () => controller.signal.aborted || started !== generation.current;
     fetcher(controller.signal).then(
       (data) => { if (!stale()) setState({ data }); },
@@ -36,7 +38,7 @@ export function useAsync<T>(fetcher: (signal: AbortSignal) => Promise<T>, deps: 
 
   return {
     ...state,
-    reload: () => setAttempt((value) => value + 1),
+    reload: () => { generation.current += 1; setAttempt((value) => value + 1); },
     setData: (data: T) => { generation.current += 1; setState({ data }); },
   };
 }
@@ -54,6 +56,12 @@ export function usePaged<T>(
   const [more, setMore] = useState<{ source?: unknown; items: T[]; page: number; exhausted: boolean }>({ items: [], page: 1, exhausted: false });
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreFailure, setMoreFailure] = useState<{ source?: unknown; error: Error }>();
+  // 追加请求也要能中止：卸载或换筛选后旧请求继续跑，会占住浏览器连接池
+  // （同域只有 6 条），慢网下用户「加载更多 → 切走」之后页面像是卡住。
+  const moreController = useRef<AbortController | undefined>(undefined);
+  // 注意要展开 deps：写成 [deps] 的话依赖是数组本身的引用，每次渲染都变，
+  // 清理函数会在每次渲染后立刻 abort 掉刚发出的追加请求（实测「加载更多」全废）。
+  useEffect(() => () => { moreController.current?.abort(); }, deps);
 
   // 换了筛选条件后，上一批的追加内容作废。
   const extra = more.source === first.data ? more : { items: [], page: 1, exhausted: false };
@@ -63,11 +71,15 @@ export function usePaged<T>(
 
   const loadMore = async () => {
     const origin = first.data;
+    // 一次只允许一个追加请求；重复点击（或滚到底部连续触发）会拿到同一个结果。
+    moreController.current?.abort();
+    const controller = new AbortController();
+    moreController.current = controller;
     setLoadingMore(true);
     setMoreFailure(undefined);
     try {
-      const next = await fetchPage(extra.page + 1);
-      if (source.current === origin) {
+      const next = await fetchPage(extra.page + 1, controller.signal);
+      if (source.current === origin && !controller.signal.aborted) {
         setMore({
           source: origin, items: [...extra.items, ...next.items], page: extra.page + 1,
           // 空页即到底；同时也把 total 的变化记下来，见 hasMore
@@ -75,9 +87,12 @@ export function usePaged<T>(
         });
       }
     } catch (error) {
-      if (source.current === origin) setMoreFailure({ source: origin, error: error as Error });
+      // 被主动中止（换筛选/卸载/重复点击）不算失败，不要把「已中止」画到界面上。
+      if (source.current === origin && !controller.signal.aborted) {
+        setMoreFailure({ source: origin, error: error as Error });
+      }
     } finally {
-      setLoadingMore(false);
+      if (moreController.current === controller) setLoadingMore(false);
     }
   };
 

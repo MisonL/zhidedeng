@@ -169,6 +169,6 @@ export function createApp(options: { dbPath?: string; now?: () => Date; syncToke
   // PUBLIC_ORIGIN 用于 SEO 的绝对 URL。容器/反代后面请求自身的 origin 是内网地址，
   // 没有它 sitemap 里全是 127.0.0.1 或容器名，搜索引擎拿到就是一堆死链。
   const publicOrigin = options.publicOrigin ?? (process.env.PUBLIC_ORIGIN || undefined);
-  if (options.webRoot) mountWeb(app, options.webRoot, store, publicOrigin);
+  if (options.webRoot) mountWeb(app, options.webRoot, store, publicOrigin, trustedProxies);
   return { app, db, store, siteMode };
 }

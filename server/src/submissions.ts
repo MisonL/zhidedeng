@@ -546,11 +546,13 @@ export function findStation(store: Store, submission: Pick<SubmissionRecord, 'ch
  * 而「改了别的字段（名称、报价、描述）」不影响 hostname→slug 的映射，可以复用。
  * 代价是每次查找多一次 O(m) 的指纹计算，m 是站点数（当前几十个）。
  */
-function stationHostIndex(store: Store): Pick<StationHostIndex, 'version' | 'byHost' | 'byGroupedHost' | 'byUrl' | 'allByUrl' | 'allByHost' | 'allByGroupedHost'> {
+function stationHostIndex(store: Store): StationHostIndex {
   const cached = stationIndexCache.get(store);
-  if (cached && cached.version === store.entityVersion) return cached;
-  // 先用一条**不做 JSON.parse** 的轻查询算指纹：绝大多数审核是在更新已有站点，
-  // 站点集合没变，指纹相同就直接沿用缓存，一条全表 JSON 解析都不该付。
+  // 版本号只能反映**这个 Store 实例**的写入。同一份 db 上另开一个 Store（管理脚本、
+  // 测试、将来的双写进程）改了站点时，这里的版本号不会变——只看版本号就会一直
+  // 读旧索引（实测：另开 Store 下架站点后，评价仍被挂到已下架的站）。
+  // 所以每次都用一条**不做 JSON.parse** 的轻查询算指纹，指纹相同才复用：
+  // 绝大多数审核是在更新已有站点，站点集合没变，一条全表 JSON 解析都不该付。
   // （早先版本在一次扫描里同时算指纹和建表，结果「更新」场景也要把整张站点表
   // 解析一遍，1000 个站时反而比之前慢 2.4 倍。）
   const fingerprintRows = store.db.prepare(
@@ -605,16 +607,21 @@ function stationHostIndex(store: Store): Pick<StationHostIndex, 'version' | 'byH
     if (!allByGroupedHost.has(grouped)) allByGroupedHost.set(grouped, station);
     if (urlKey !== null && !allByUrl.has(urlKey)) allByUrl.set(urlKey, station);
   }
+  const onlineCountByGroupedHost = new Map<string, number>();
   for (const station of store.all('station')) {
     const host = hostnameOf(station.url);
     if (host === null) continue;
     if (!byHost.has(host)) byHost.set(host, station);
     const grouped = feishuHostnameKey(host);
     if (!byGroupedHost.has(grouped)) byGroupedHost.set(grouped, station);
+    onlineCountByGroupedHost.set(grouped, (onlineCountByGroupedHost.get(grouped) ?? 0) + 1);
     const urlKey = stationUrlKey(station.url);
     if (urlKey !== null && !byUrl.has(urlKey)) byUrl.set(urlKey, station);
   }
-  const next = { version: store.entityVersion, fingerprint, byHost, byGroupedHost, byUrl, allByUrl, allByHost, allByGroupedHost };
+  const next = {
+    version: store.entityVersion, fingerprint, byHost, byGroupedHost, byUrl, allByUrl, allByHost, allByGroupedHost,
+    onlineCountByGroupedHost,
+  };
   stationIndexCache.set(store, next);
   // 一次审核内复用：批内新建的站点不会让这条审核反复重建索引。
   return next;
@@ -628,6 +635,8 @@ type StationHostIndex = {
   byUrl: Map<string, StationRecord>; allByUrl: Map<string, StationRecord>;
   /** 含已下架：认领 slug 时要连下架的站一起看（见 findStation）。 */
   allByHost: Map<string, StationRecord>; allByGroupedHost: Map<string, StationRecord>;
+  /** 在线站点按分组 hostname 的条数：判断「组里唯一」时不用再扫全表。 */
+  onlineCountByGroupedHost: Map<string, number>;
 };
 
 const stationIndexCache = new WeakMap<Store, StationHostIndex>();
@@ -710,11 +719,9 @@ function currentUpsertFor(store: Store, station: { url: string | null }, upserts
   //分组兜底只用于「飞书把 www与裸域当成同一个站、库内只有一条」的场景：
   //组里有两条在线站时退回分组等于又回到串站，宁可不给版本（下架会报 STALE_REMOVAL）。
   const key = feishuHostnameKey(hostnameOf(station.url) ?? '');
-  const onlineInGroup = store.all('station').filter(other => {
-    const host = hostnameOf(other.url);
-    return host !== null && feishuHostnameKey(host) === key;
-  });
-  if (onlineInGroup.length !==1) return undefined;
+  // 借用站点索引里的计数，别再扫全表：批量审核时这条路径是 O(站点数) × N 条。
+  const onlineInGroup = stationHostIndex(store).onlineCountByGroupedHost.get(key) ?? 0;
+  if (onlineInGroup !== 1) return undefined;
   return upserts.find(row => feishuHostnameKey(row.originKey) === key);
 }
 
@@ -949,14 +956,9 @@ function materialize(store: Store, submission: SubmissionRecord, reviewedAt: str
     // 只按分组键找会取 rowid 第一条，把 `www.x` 的文章挂到裸域 `x` 上。
     const exactHost = payload.hostname == null ? null : hostnameOf(`https://${payload.hostname}`);
     const groupedHost = exactHost === null ? null : feishuHostnameKey(exactHost);
-    const stations = store.all('station');
-    const exactHit = exactHost === null ? undefined
-      : stations.find(station => hostnameOf(station.url) === exactHost);
-    const groupedHit = exactHit ?? (groupedHost === null ? undefined
-      : stations.find(station => {
-        const other = hostnameOf(station.url);
-        return other !== null && feishuHostnameKey(other) === groupedHost;
-      }));
+    const index = stationHostIndex(store);
+    const exactHit = exactHost === null ? undefined : index.byHost.get(exactHost);
+    const groupedHit = exactHit ?? (groupedHost === null ? undefined : index.byGroupedHost.get(groupedHost));
     const stationSlug = groupedHit?.slug ?? null;
     // 飞书每次同步都会生成新批次，评价按原记录更新，不能每同步一次就多发一篇文章。
     //

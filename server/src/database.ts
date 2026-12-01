@@ -264,6 +264,14 @@ export const SCHEMA = `
   CREATE UNIQUE INDEX IF NOT EXISTS submissions_pending_edit
     ON submissions(targetPostId) WHERE status = 'pending' AND targetPostId IS NOT NULL;
   CREATE INDEX IF NOT EXISTS submissions_edit_target ON submissions(targetPostId, status, reviewedAt DESC);
+  -- 「可回退的站点」与站点回退查询只关心「有快照的那几条」，条件写在索引里就不必
+  -- 每次打开管理页都扫全表（同步每 30 分钟一批，这张表只增不减）。
+  -- 同步每轮都要读「飞书来过的站点投稿」算下架计划：没有这条索引时是全表扫描
+  -- 再逐行 JSON.parse。键顺序与查询的等值条件一致。
+  CREATE INDEX IF NOT EXISTS submissions_feishu_stations
+    ON submissions(kind, channel, action, status);
+  CREATE INDEX IF NOT EXISTS submissions_station_snapshot
+    ON submissions(targetStationSlug) WHERE status = 'approved' AND previousPayload IS NOT NULL;
   -- 管理端的运行时开关，管理员随时改，所以存库不存启动配置。
   -- Token 流水。**余额 = 最后一行的 balanceAfter**，user.tokens 退化成缓存。
   -- 只记流水不记余额的话，任何一次「读-改-写」并发都会丢一笔；

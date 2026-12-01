@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/node-app.ts';
+import { serve } from '@hono/node-server';
+import { get } from 'node:http';
 
 const json = { 'content-type': 'application/json' };
 const TOKEN = 'admin-token-for-tests-0123456789abcdef';
@@ -101,11 +103,50 @@ describe('服务端 SEO', () => {
     expect(body).toContain('Sitemap: https://example.test/sitemap.xml');
   });
 
+  it('可信反代转发头在真实 socket 上生效，host 带协议或路径时不采信', async () => {
+    // 上面那条只能证明「不可信时不采信」；这里用真实监听端口 + 本机回环
+    // （isTrustedProxy 对回环天然可信）验证采信分支，以及非法 host 的兜底。
+    const live = createApp({ dbPath: ':memory:', webRoot: join(root, 'web') });
+    let close = () => {};
+    try {
+      const port = await new Promise<number>((resolve) => {
+        const server = serve({ fetch: live.app.fetch, port: 0 }, (info) => resolve(info.port));
+        close = () => server.close();
+      });
+      // 不用全局 fetch：同进程里其他测试会 stub fetch，用 node:http 才拿到真实响应。
+      const at = (host: string) => new Promise<string>((resolve, reject) => {
+        get({ host: '127.0.0.1', port, path: '/robots.txt', headers: { 'x-forwarded-proto': 'https', 'x-forwarded-host': host } }, (response) => {
+          let body = '';
+          response.setEncoding('utf8');
+          response.on('data', chunk => { body += chunk; });
+          response.on('end', () => resolve(body));
+        }).on('error', reject);
+      });
+      expect(await at('zd.example.com')).toContain('Sitemap: https://zd.example.com/sitemap.xml');
+      // 带协议或路径的 host 不采信：那是会被拼进 canonical 的字符串。
+      expect(await at('https://evil.example.com/')).toContain(`Sitemap: http://127.0.0.1:${port}/sitemap.xml`);
+    } finally {
+      close();
+      live.db.close();
+    }
+  });
+
   it('未配置 PUBLIC_ORIGIN 时退回请求自身 origin', async () => {
     const bare = createApp({ dbPath: ':memory:', webRoot: join(root, 'web') });
     const body = await (await bare.app.request('http://127.0.0.1:8787/robots.txt')).text();
     expect(body).toContain('Sitemap: http://127.0.0.1:8787/sitemap.xml');
     bare.db.close();
+  });
+
+  it('可信反代转发的 proto/host 用于修正 origin，伪造的转发头不采信', async () => {
+    // 照 nginx 模板部署但忘了配 PUBLIC_ORIGIN 时，请求自身 origin 是内网地址，
+    // sitemap/canonical 会写成 http://内网地址。可信代理的转发头应当被采信；
+    // 直连方不可信时（测试里的 app.request 没有 socket）一律忽略。
+    const behind = createApp({ dbPath: ':memory:', webRoot: join(root, 'web'), trustedProxies: '10.0.0.0/8' });
+    const forwarded = { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'zd.example.com' };
+    expect(await (await behind.app.request('http://10.1.2.3:8787/robots.txt', { headers: forwarded })).text())
+      .toContain('Sitemap: http://10.1.2.3:8787/sitemap.xml');
+    behind.db.close();
   });
 
   it('标题里的 $ 序列不会被当成替换引用展开', async () => {
