@@ -1090,9 +1090,11 @@ export class Service {
     // 所以预取。但预取是扫**全站**的票/收藏/评论，成本跟要展示的报价条数无关——
     // 16 个站点挂这个模型时全量预取 6ms、400 个站点时 59ms，而点查只有十几条 SQL。
     // 实测报价条数达到阈值以上，预取才开始划算。
-    const ratedStations = this.marketOffers().reduce((count, offer) => count + Number(offer.modelSlug === slug), 0);
-    const interactions = ratedStations >= PREFETCH_MIN_ROWS ? this.interactionMap('station') : null;
-    const offers = sortOffersForDisplay(this.marketOffers().filter(o => o.modelSlug === slug))
+    // 只取一次并复用：marketOffers() 本身有缓存，但每次调用都要在全部报价上
+    // filter+计数（几百到几千行），一个详情页跑两遍纯属浪费。
+    const modelOffers = this.marketOffers().filter(offer => offer.modelSlug === slug);
+    const interactions = modelOffers.length >= PREFETCH_MIN_ROWS ? this.interactionMap('station') : null;
+    const offers = sortOffersForDisplay(modelOffers)
       // 站点已被下架时报价不该出现；用 filter 兜底而不是非空断言，
       // 一条孤儿报价不能把整个模型页变成 500。
       .flatMap(o => { const station = this.store.get('station', o.stationSlug); return station ? [{ ...o, station: this.station(station, interactions ?? undefined) }] : []; });
