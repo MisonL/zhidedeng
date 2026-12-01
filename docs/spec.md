@@ -181,7 +181,15 @@ channel 是队列的来源渠道，source 是物化内容的展示来源，二�
 
 路由依据：`server/src/app.ts` 的管理路由段；模型和导入语义见 `server/src/catalog.ts` 的 `importCatalog`、`updateModel`、`createVendor`、`deleteModel`。`/api/admin/import` 仍是正式保留的运维能力，没有被改成队列接口或限制为一次性迁移；它不推进 submissions 审核版本，不能作为队列 freshness 检查覆盖的写入路径。独立 agent/user 来源站点及其报价受同 slug 跳过保护，原本就是 submission 来源的站点仍属于替换集合。
 
-另有 `GET /api/health`，无鉴权、执行 SELECT 1 后返回 `{"status":"ok"}`，不进 API_ROUTES（`server/src/app.ts` 的 health 路由）。
+另有 `GET /api/health`，不进 API_ROUTES（`server/src/app.ts` 的 health 路由）。公开响应只有三个字段：
+
+- `status`：`ok` 或 `degraded`
+- `checks`：`{database, frontend?}`，值 `ok` / `missing`
+- `mode`：`demo` / `production`
+
+**会返回 503 `degraded` 的两种情形**：配了 `WEB_ROOT` 但 `index.html` 不在；或生产环境没配 `WEB_ROOT`（构建产物没打进镜像）。这是刻意的——200 会让发布流程以为部署成功，而用户打开是白页。容器 HEALTHCHECK 与 `deploy.sh` 的 `curl -fsS` 都因此会把「前端缺失」判成失败，排查先看 `checks.frontend`。
+
+带管理 Bearer（`SYNC_TOKEN`）时额外返回 `queue: {pending, feishuLimit}` 与 `lastFeishuSyncAt`；这两项属于运营内部数据，公开探活不暴露，也不影响 `status`。
 
 ## 飞书同步
 
@@ -231,7 +239,7 @@ channel 是队列的来源渠道，source 是物化内容的展示来源，二�
 - `POST /feedback`（stationSlug、verdict: works|slow|broken、content 1~140 字）、`GET /feedback?stationSlug=`（按时间倒序，SQL 层 `LIMIT/OFFSET` 分页）、`DELETE /feedback/:id` —— 站点页「一句话反馈」。是**用户自述**：响应里带 `verified: false`，页面写明「未经平台核实」，绝不混进 uptime/latency 那类实测字段。演示站不可留；配额：同人同站每天 1 条（409 ALREADY_FEEDBACK）、每账号每小时 5 条、每天 20 条，超限 429 RATE_LIMITED。配额检查与写入在同一个写事务里，且**按含墓碑的行数计**——作者自删留 `deletedAt` 不物理删，否则「提交→删除→再提交」可无限刷。只能删自己发的（他人/不存在一律 404，不区分以免暴露 id 是否存在），重复删幂等
 - `GET /comments?targetType=&targetId=`、`POST /comments`（content 1~2000 字、parentId?）、`DELETE /comments/:id` —— 作者删除自己的评论（他人 404）。没有子行时物理删除；有任何子行（**含被管理员隐藏的回复**，因为外键约束不看 hidden）时留墓碑：正文在库里保留、接口返回空串，列表显示「该评论已删除」，其下的回复不跟着消失。墓碑不计入评论数，也不能被回复
 - `POST /reports`（targetType: post|station|comment、targetId、reason 1~200 字、detail?）—— 举报进人工队列，**不自动下架、不承诺 SLA**。不能举报自己的内容、看不到的对象（隐藏/已删除/所属文章已撤下）与演示数据；同一人对同一对象未处理时重复举报 409 ALREADY_REPORTED；处置为 `dismissed` 后同一人再报 409 ALREADY_DISMISSED（内容不可编辑，重复举报不带来新信息；`resolved` 不封，问题可能再犯）；按人限流 20 条/小时，超限 429 RATE_LIMITED
-- `GET /rankings?tab=model|community|expert`（各返回 6~12 条）
+- `GET /rankings?tab=model|station|community|expert`（各返回 6~12 条）
 - `GET /banners`
 - `GET /search?q=`（models、stations、posts 三组，各最多 10 条）
 - `GET /hot-searches`

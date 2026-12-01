@@ -44,7 +44,7 @@ pnpm dev
 
 数据库默认在 `server/data/app.db`。启动时会幂等补齐投稿表的 `batchId` 和 `action` 列，并建立批次索引，保留已有投稿和业务数据。空库灌哪些数据由 `SITE_MODE` 决定（见下）。
 
-Agent 凭证表由启动建表流程自动创建，已有库不需要另行迁移。凭证以 `zd_` 加 32 字节随机数的 base64url 编码组成，数据库只保留 SHA-256 和前八字符展示前缀，完整明文无法取回。注册满 7 天、有至少一篇审核通过的非演示投稿，或填写有效邀请码即可签发。邀请码在库里管理：`POST /api/admin/invite-codes` 创建（可设次数上限、有效期、备注），明文只在创建响应里返回一次，库里只存 SHA-256 与前缀；`GET /api/admin/invite-codes` 列出用量，`POST /api/admin/invite-codes/:id/revoke` 吊销。同一账号对同一个码只核销一次，已核销过的账号即使码后来用完或吊销也仍可续签。环境变量 `INVITE_CODES`（逗号分隔）作为兼容保留，用于还没建码的老部署。每账号最多 5 个活跃凭证，吊销后可补发；`lastUsedAt` 在尚未使用时为 null，`useCount` 从 0 开始。签发和吊销通过现有服务日志记录不含秘密的结构化事件。`/api/account/agent-tokens` 管理接口使用登录会话，下面的 Agent 提交接口使用签发的凭证。命令行工具 `zdd` 把整套接口包装成给 Agent 用的八个命令（`login` / `whoami` / `catalog` / `station` / `match` / `validate` / `submit` / `status`），见「Agent 提交接口」一节。
+Agent 凭证表由启动建表流程自动创建，已有库不需要另行迁移。凭证以 `zd_` 加 32 字节随机数的 base64url 编码组成，数据库只保留 SHA-256 和前八字符展示前缀，完整明文无法取回。注册满 7 天、有至少一篇审核通过的非演示投稿，或填写有效邀请码即可签发。邀请码在库里管理：`POST /api/admin/invite-codes` 创建（可设次数上限、有效期、备注），明文只在创建响应里返回一次，库里只存 SHA-256 与前缀；`GET /api/admin/invite-codes` 列出用量，`POST /api/admin/invite-codes/:id/revoke` 吊销。同一账号对同一个码只核销一次，已核销过的账号即使码后来用完或吊销也仍可续签。环境变量 `INVITE_CODES`（逗号分隔）作为兼容保留，用于还没建码的老部署。每账号最多 5 个活跃凭证，吊销后可补发；`lastUsedAt` 在尚未使用时为 null，`useCount` 从 0 开始。签发和吊销通过现有服务日志记录不含秘密的结构化事件。`/api/account/agent-tokens` 管理接口使用登录会话，下面的 Agent 提交接口使用签发的凭证。命令行工具 `zdd` 默认连线上站点；接入自建/测试环境时必须显式设置 `ZDD_API_BASE`，否则会把凭证和投稿发到生产（公网地址强制 https，内网/本机允许 http）。它把整套接口包装成给 Agent 用的八个命令（`login` / `whoami` / `catalog` / `station` / `match` / `validate` / `submit` / `status`），见「Agent 提交接口」一节。
 
 ## 测试
 
@@ -166,7 +166,8 @@ sudo systemctl start zhidedeng-docker-backup.service #立刻验证一次
  ```
  卷名以 `docker volume ls` 的实际输出为准。若已用 root 跑过，补一句 `chown 1000:1000 /data/zhidedeng.db` 也行。
  **恢复后把临时副本删掉**：`sudo rm -f /var/backups/zhidedeng/restore.db`。备份里含密码哈希与会话摘要，`restore.db` 是整库副本，留在盘上等于多一份没人管的敏感数据（备份清理脚本只匹配 `app-*.db`，不会替你收走它）。
-4. `docker start zhidedeng`，`curl -s http://<服务器地址>:<映射端口>/api/health` 应返回 database ok，再抽查前台站点数。
+4. `docker start zhidedeng`，`curl -s http://<服务器地址>:<映射端口>/api/health` 应返回 `"status":"ok"` 且 `checks.database`/`checks.frontend` 都是 `ok`，再抽查前台站点数。
+ **返回 503 `degraded` 时先看 `checks.frontend`**：说明 `web/index.html` 没在镜像里（构建产物缺失），不是数据库问题；此时前台打开是白页，恢复前不要当作「已恢复」。
  **别用 `127.0.0.1:8787`**：容器部署是端口映射（compose 的宿主端口 8788，绑定地址由 `BIND_ADDR` 决定，默认 `127.0.0.1`；生产实测绑的是局域网地址 `172.16.81.4`），宿主 `127.0.0.1:8787` 并没有监听，照抄会误判成恢复失败。端口以 `docker inspect` 的 `PortBindings` 为准。
 5. 版本方向：旧备份加当前代码可以直接启动（启动迁移自动补列），这是**推荐方向**。
  反过来「新备份配旧代码」实测也能启动（迁移只加带默认值的列，旧二进制读得动），但旧代码不认新列，行为会退化，所以恢复时仍应使用与备份 schema 相同或更新的代码。

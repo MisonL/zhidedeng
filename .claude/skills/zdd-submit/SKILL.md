@@ -50,6 +50,14 @@ zdd login --key zd_xxx
 
 如果用户已经把凭证放在环境变量 `ZDD_TOKEN` 里，可以跳过这一步。
 
+**指向非生产环境必须显式设置 `ZDD_API_BASE`。** 默认地址是线上站点，不设就会把测试凭证和投稿发到生产：
+
+```sh
+ZDD_API_BASE=http://127.0.0.1:8787 zdd login --key zd_xxx
+```
+
+`ZDD_API_BASE` 必须是 http/https：公网地址强制 https（凭证不会走明文公网），内网或本机允许 http 并提示一次。`login` 时会把地址记进配置文件；之后每个命令也认这个环境变量，临时切换环境不用重新登录。
+
 ## 第 2 步：前置检查
 
 ```sh
