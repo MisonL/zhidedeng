@@ -15,7 +15,13 @@ export function listPosts(store: Store, status: PostStatus, page = 1, pageSize =
   // 单进程的事件循环会因此整段阻塞（连 /api/health 一起排队）。
   // 待审文章需要正文做预览，只有这一种状态回填 body。
   const withBody = status === 'pending';
-  const items = store.all('post').filter(post => post.status === status)
+  // 在 SQL 里先按状态过滤：`store.all('post')` 会把**整张表**反序列化，
+  // 已上线文章越攒越多，每次打开「已发布」页签都是一次全表 JSON.parse。
+  // 这里复用 entities_post_approved 同款表达式索引（status 在 JSON 里）。
+  const rows = store.db.prepare(
+    "SELECT data FROM entities WHERE kind = 'post' AND removedAt IS NULL AND json_extract(data,'$.status') = ? ORDER BY rowid",
+  ).all(status);
+  const items = rows.map(row => JSON.parse(row.data as string) as Post & { authorHandle: string; contentVersion?: number })
     .sort((a, b) => comparePublishedAt(a.publishedAt, b.publishedAt))
     .map(({ id, kind, title, summary, body, authorHandle, stationSlug, modelSlug, publishedAt, status: current, contentVersion }) => ({
       id, kind, title, summary, ...(withBody ? { body } : {}), authorHandle, stationSlug, modelSlug, publishedAt, status: current,
