@@ -8,6 +8,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { createServer } from 'node:net';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,11 +17,32 @@ import { fileURLToPath } from 'node:url';
 const scriptsDir = fileURLToPath(new URL('..', import.meta.url));
 const serverDir = fileURLToPath(new URL('../../server/', import.meta.url));
 const zdPath = join(scriptsDir, 'zdd.ts');
-const port = 18991;
-const base = `http://127.0.0.1:${port}`;
+/**
+ * 端口不能写死。
+ *
+ * 原来固定 18991：并行跑两次（本地 + CI、或两条命令同时起）时第二个 server
+ * 绑不上端口直接退出，健康检查打到的却是第一个还活着的进程，于是整组用例
+ * 既不像失败也不像通过——实测出现过「6 skipped」。改成启动时向系统要一个
+ * 空闲端口，用完即还。
+ */
+let port = 0;
+let base = '';
 
 let server: ChildProcess | undefined;
 let home: string;
+
+/** 让系统分配一个空闲端口：listen(0) 拿到的端口在 close 后立刻复用，窗口极小。 */
+async function freePort(): Promise<number> {
+  return await new Promise<number>((resolve, reject) => {
+    const probe = createServer();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address();
+      const value = typeof address === 'object' && address !== null ? address.port : 0;
+      probe.close(() => (value > 0 ? resolve(value) : reject(new Error('拿不到空闲端口'))));
+    });
+  });
+}
 
 /** 用真实 node 跑 CLI，返回退出码与 stdout/stderr。 */
 async function zdd(args: string[], env: Record<string, string> = {}) {
@@ -38,20 +60,30 @@ async function zdd(args: string[], env: Record<string, string> = {}) {
 
 beforeAll(async () => {
   home = await mkdtemp(join(tmpdir(), 'zdd-smoke-'));
+  port = await freePort();
+  base = `http://127.0.0.1:${port}`;
   server = spawn(process.execPath, ['--experimental-strip-types', 'src/index.ts'], {
     cwd: serverDir,
     env: { ...process.env, PORT: String(port), NODE_ENV: '' },
-    stdio: 'ignore',
+    // 留住最后一段 stderr：server 起不来时（迁移失败、端口被抢）报错要能说清原因，
+    // 只写 'server 没能在 20 秒内就绪' 等于让人去猜。
+    stdio: ['ignore', 'ignore', 'pipe'],
   });
-  // 等健康检查就绪，最多 20 秒。
+  let stderr = '';
+  server.stderr?.on('data', chunk => { stderr += chunk; });
+  let exited = false;
+  server.once('exit', () => { exited = true; });
+  // 等健康检查就绪，最多 20 秒；进程提前退出就立刻失败，不要空等。
   for (let attempt = 0; attempt < 40; attempt++) {
+    if (exited) break;
     try {
       const response = await fetch(`${base}/api/health`);
       if (response.ok) return;
     } catch { /* 还没起来 */ }
     await new Promise(resolve => setTimeout(resolve, 500));
   }
-  throw new Error('server 没能在 20 秒内就绪');
+  server.kill('SIGKILL');
+  throw new Error(`server 没能在 20 秒内就绪（端口 ${port}）${stderr ? `：${stderr.trim().slice(-500)}` : ''}`);
 }, 60_000);
 
 afterAll(async () => {
