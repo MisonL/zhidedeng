@@ -32,12 +32,24 @@ export function openDatabase(path: string, options: { readOnly?: boolean } = {})
     // SCHEMA 里有 `CREATE INDEX ... ON entities(kind, removedAt)`，顺序反了会在
     // 「no such column: removedAt」上直接启动失败，而且 db.exec(SCHEMA) 不是事务，
     // 会留下建了一半的表，重启也不会自愈。
-    const hasEntities = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'entities'").get() !== undefined;
-    if (hasEntities) {
-      const hasRemovedAt = db.prepare('PRAGMA table_info(entities)').all().some(row => row.name === 'removedAt');
-      if (!hasRemovedAt) db.exec('ALTER TABLE entities ADD COLUMN removedAt TEXT');
+    // 补列 + 建表放在同一个事务里：`db.exec(SCHEMA)` 是多条语句，逐条自动提交，
+    // 中途失败（例如旧库已有重复行撞上 UNIQUE 索引）会留下「列建了一半、索引
+    // 没建完」的库。虽然重启能幂等重跑，但若那条 DDL 每次都失败，进程就再也起
+    // 不来——而且没有任何事务回滚可依赖。BEGIN IMMEDIATE 让这一整段要么全成、
+    // 要么不留痕迹。
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const hasEntities = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'entities'").get() !== undefined;
+      if (hasEntities) {
+        const hasRemovedAt = db.prepare('PRAGMA table_info(entities)').all().some(row => row.name === 'removedAt');
+        if (!hasRemovedAt) db.exec('ALTER TABLE entities ADD COLUMN removedAt TEXT');
+      }
+      db.exec(SCHEMA);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
     }
-    db.exec(SCHEMA);
     if (!hasSubmissions) ensureSubmissionColumns(openStore(db));
     ensureAgentTokenColumns(openStore(db));
     // offers 表在 SCHEMA 里是 IF NOT EXISTS，老库不会因此长出 basis/quotedAt。

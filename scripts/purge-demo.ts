@@ -57,7 +57,11 @@ export function planPurge(store: ReturnType<typeof openStore>): PurgePlan {
   // 演示用户没有 source 字段（User 类型里没有这个概念），只能按 handle 认。
   // 注册流程生成的是真实 handle，不会撞上 demo- 前缀。
   const users = store.allWithRemoved('user').filter(user => user.handle.startsWith('demo-')).map(user => user.handle);
-  const banners = store.all('banner').map(banner => banner.id);
+  // 横幅没有 source 字段，只能整体处理。但「清演示数据」这条命令不该在生产库上
+  // 顺手删掉运维自己加的横幅——所以只在库里**确实存在演示数据**时才把横幅算进
+  // 计划。目前横幅只有 seed 会写，将来加了横幅管理，无这条判断就是删库风险。
+  const hasDemoContent = stations.length > 0 || posts.length > 0 || users.length > 0;
+  const banners = hasDemoContent ? store.all('banner').map(banner => banner.id) : [];
 
   const count = (sql: string, params: readonly string[]) => {
     if (params.length === 0) return 0;

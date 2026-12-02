@@ -24,6 +24,19 @@ describe('清除演示数据', () => {
     expect(plan.comments.length).toBe(plan.commentCount);
   });
 
+  it('生产库（没有任何演示数据）上不会顺手删掉运维自己加的横幅', () => {
+    // 横幅没有 source 字段，早先的实现是「无条件清空」。一旦运维在真实库里
+    // 加了横幅，一条 purge:demo 就会把它们全部删掉。
+    const store = openStore(openDatabase(':memory:'));
+    store.put('banner', 'ops-banner', {
+      id: 'ops-banner', title: '真实公告', description: '运维手加', href: '/docs', tone: 'info',
+    } as never);
+    const plan = planPurge(store);
+    expect(plan.banners).toEqual([]);
+    applyPurge(store, plan);
+    expect(store.get('banner', 'ops-banner')).toBeDefined();
+  });
+
   it('只删演示数据，真实投稿与真实账号一条不动', () => {
     const store = demoStore();
     // 造一条真实站、一篇真实文章、一个真实用户，模拟生产库里混着两种情况。

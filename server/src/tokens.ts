@@ -459,7 +459,16 @@ export function seedTokenLedger(store: Store, now: Date): { seeded: number; reco
       "SELECT data FROM entities WHERE kind = 'user' AND removedAt IS NULL",
     ).all() as Array<{ data: string }>;
     for (const row of users) {
-      const user = JSON.parse(row.data) as { handle?: string; tokens?: number };
+      // 坏 JSON 只跳过这一行并告警。整批抛错会让 createApp 直接失败、进程起不来：
+      // 一行历史脏数据不该把整个服务拖垮，它自己的余额在这次启动里保持原样，
+      // 下次启动会重试（迁移是幂等的）。
+      let user: { handle?: string; tokens?: number };
+      try {
+        user = JSON.parse(row.data) as { handle?: string; tokens?: number };
+      } catch {
+        console.warn(JSON.stringify({ event: 'token-ledger.seed-skipped', reason: 'bad-json' }));
+        continue;
+      }
       const handle = user.handle;
       const tokens = user.tokens ?? 0;
       if (!handle) continue;

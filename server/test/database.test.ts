@@ -130,6 +130,56 @@ describe('实体版本号与派生缓存', () => {
   });
 });
 
+describe('老库升级的迁移窗口', () => {
+  it('补列与建表在同一事务里：旧 entities 表升级后既有 removedAt 也有依赖它的索引', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'zhidedeng-legacy-'));
+    try {
+      const file = join(dir, 'legacy.db');
+      // 造一个「removedAt 之前」的库：entities 只有三列。
+      const old = new DatabaseSync(file);
+      old.exec('CREATE TABLE entities (kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (kind, id));');
+      old.close();
+
+      const db = openDatabase(file);
+      const columns = (db.prepare('PRAGMA table_info(entities)').all() as Array<{ name: string }>).map(row => row.name);
+      expect(columns).toContain('removedAt');
+      // 索引依赖新列，顺序反了会在启动时 no such column：这里同时锁住「建出来了」。
+      const indexes = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'entities'").all() as Array<{ name: string }>)
+        .map(row => row.name);
+      expect(indexes).toContain('entities_kind_removed');
+      db.close();
+
+      // 重开一次：迁移必须幂等，不能因为列已存在就失败。
+      const again = openDatabase(file);
+      expect(again.prepare('PRAGMA table_info(entities)').all().length).toBe(columns.length);
+      again.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('账本回填遇到坏 JSON 只跳过那一行，不会让整个进程起不来', async () => {
+    const store = openStore(openDatabase(':memory:'));
+    // 现代 schema 有 CHECK json_valid(data)，坏 JSON 只可能来自**没有这条约束的老库**。
+    // 这里把 entities 换成老库那种无约束的表，模拟真实的历史脏数据。
+    store.db.exec(`
+      PRAGMA foreign_keys = OFF;
+      DROP TABLE entities;
+      CREATE TABLE entities (kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, removedAt TEXT, PRIMARY KEY (kind, id));
+    `);
+    // 一条坏行 + 一条好行：坏行原本会让 JSON.parse 抛错、整批回滚、createApp 失败。
+    store.db.prepare("INSERT INTO entities (kind, id, data) VALUES ('user', 'broken', '{not json')").run();
+    store.put('user', 'good', {
+      handle: 'good', nickname: '好人', avatar: '', bio: '', tokens: 120, createdAt: '2026-01-01T00:00:00.000Z',
+    } as never);
+    const { seedTokenLedger } = await import('../src/tokens.ts');
+    expect(() => seedTokenLedger(store, new Date('2026-11-01T00:00:00.000Z'))).not.toThrow();
+    // 好行照常补账（120 的初始赠币），坏行原样留着等下次启动再试。
+    const ledger = store.db.prepare('SELECT count(*) AS c FROM token_ledger WHERE handle = ?').get('good') as { c: number };
+    expect(Number(ledger.c)).toBeGreaterThan(0);
+  });
+});
+
 describe('database initialization and persistence', () => {
   it('loads the API in native Node 22 strip-types mode', () => {
     const result = spawnSync(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', "const {createApp} = await import('./src/node-app.ts'); const {app,db} = createApp({dbPath: ':memory:'}); const response = await app.request('/api/vendors'); console.log((await response.json()).total); db.close();"], { cwd: resolve('.'), encoding: 'utf8' });
