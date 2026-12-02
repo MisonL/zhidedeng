@@ -41,6 +41,10 @@ export default function Submit() {
   // 倍率由审核时补，不该因此挡住「先让这个站被收录」。
   const [stationForm, setStationForm] = useState({ name: '', url: '', description: '', rate: '', basis: 'blended' });
   const [errors, setErrors] = useState<Partial<typeof REQUIRED>>({});
+  // 站点/模型是短表单，但校验失败原先也只写一条底部 serverError：字段不标红、
+  // 不聚焦，用户得滚回去逐个猜。这里按字段记，和文章那边同一套体验。
+  const [stationErrors, setStationErrors] = useState<{ name?: string; url?: string; rate?: string }>({});
+  const [modelErrors, setModelErrors] = useState<{ slug?: string; vendor?: string; name?: string }>({});
   const [serverError, setServerError] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
   const [preview, setPreview] = useState(false);
@@ -107,8 +111,19 @@ export default function Submit() {
         name: modelForm.name.trim(),
         description: modelForm.description.trim(),
       };
-      if (!fields.slug || !fields.vendor || !fields.name || !fields.description) {
-        setServerError('模型需要填写 slug、厂商、名称和说明');
+      const bad: typeof modelErrors = {};
+      if (!fields.slug) bad.slug = '请填写模型 slug';
+      else if (!/^[a-z0-9][a-z0-9-]*$/.test(fields.slug)) bad.slug = 'slug 只能用小写字母、数字和连字符';
+      if (!fields.vendor) bad.vendor = '请选择厂商';
+      if (!fields.name) bad.name = '请填写模型名称';
+      setModelErrors(bad);
+      if (Object.keys(bad).length) {
+        const first = (['slug', 'vendor', 'name'] as const).find(field => bad[field]);
+        if (first) document.getElementById(`model-${first}`)?.focus();
+        return;
+      }
+      if (!fields.description) {
+        setServerError('模型需要填写一句话说明');
         return;
       }
       setSubmitting(true);
@@ -131,8 +146,12 @@ export default function Submit() {
     if (isStation) {
       const name = stationForm.name.trim();
       const url = stationForm.url.trim();
-      if (!name || !url) {
-        setServerError('请填写站点名称和网址');
+      const bad: typeof stationErrors = {};
+      if (!name) bad.name = '请填写站点名称';
+      if (!url) bad.url = '请填写网址';
+      setStationErrors(bad);
+      if (bad.name || bad.url) {
+        document.getElementById(bad.name ? 'station-name' : 'station-url')?.focus();
         return;
       }
       // 报价格式是「模型slug=倍率」。解析要在发请求前做完并给出人话提示：
@@ -145,7 +164,8 @@ export default function Submit() {
         const modelSlug = (slugPart ?? '').trim();
         const rate = Number((ratePart ?? '').trim());
         if (!modelSlug || !Number.isFinite(rate) || rate <= 0) {
-          setServerError('报价请写成「模型slug=倍率」，例如 deepseek-chat=0.35');
+          setStationErrors({ rate: '报价请写成「模型slug=倍率」，例如 deepseek-chat=0.35' });
+          document.getElementById('station-rate')?.focus();
           return;
         }
         offerInput = { modelSlug, rate, basis: stationForm.basis as RateBasis };
@@ -249,20 +269,36 @@ export default function Submit() {
           <>
             <p className="hint">补录平台还没收录的模型。厂商必须已存在，slug 已存在时会被拒绝。审核通过后进入模型库。</p>
             <div className="field">
-              <label className="field-label" htmlFor="model-slug">模型 slug</label>
-              <input id="model-slug" maxLength={64} value={modelForm.slug} onChange={event => setModelForm({ ...modelForm, slug: event.target.value })} />
-              <p className="hint">小写字母、数字和连字符，例如 claude-sonnet-4-5</p>
+              <label className="field-label field-label-required" htmlFor="model-slug">模型 slug</label>
+              <input
+                id="model-slug" maxLength={64} value={modelForm.slug}
+                aria-invalid={Boolean(modelErrors.slug)} aria-describedby="model-slug-note"
+                onChange={event => { setModelForm({ ...modelForm, slug: event.target.value }); setModelErrors(current => ({ ...current, slug: undefined })); }}
+              />
+              {modelErrors.slug
+                ? <p className="form-error" id="model-slug-note" role="alert">{modelErrors.slug}</p>
+                : <p className="hint" id="model-slug-note">小写字母、数字和连字符，例如 claude-sonnet-4-5</p>}
             </div>
             <div className="field">
-              <label className="field-label" htmlFor="model-vendor">厂商</label>
-              <select id="model-vendor" value={modelForm.vendor} onChange={event => setModelForm({ ...modelForm, vendor: event.target.value })}>
+              <label className="field-label field-label-required" htmlFor="model-vendor">厂商</label>
+              <select
+                id="model-vendor" value={modelForm.vendor}
+                aria-invalid={Boolean(modelErrors.vendor)} aria-describedby={modelErrors.vendor ? 'model-vendor-error' : undefined}
+                onChange={event => { setModelForm({ ...modelForm, vendor: event.target.value }); setModelErrors(current => ({ ...current, vendor: undefined })); }}
+              >
                 <option value="">选择厂商</option>
                 {catalog?.vendors.map(vendor => <option key={vendor.slug} value={vendor.slug}>{vendor.name}</option>)}
               </select>
+              {modelErrors.vendor && <p className="form-error" id="model-vendor-error" role="alert">{modelErrors.vendor}</p>}
             </div>
             <div className="field">
-              <label className="field-label" htmlFor="model-name">模型名称</label>
-              <input id="model-name" maxLength={60} value={modelForm.name} onChange={event => setModelForm({ ...modelForm, name: event.target.value })} />
+              <label className="field-label field-label-required" htmlFor="model-name">模型名称</label>
+              <input
+                id="model-name" maxLength={60} value={modelForm.name}
+                aria-invalid={Boolean(modelErrors.name)} aria-describedby={modelErrors.name ? 'model-name-error' : undefined}
+                onChange={event => { setModelForm({ ...modelForm, name: event.target.value }); setModelErrors(current => ({ ...current, name: undefined })); }}
+              />
+              {modelErrors.name && <p className="form-error" id="model-name-error" role="alert">{modelErrors.name}</p>}
             </div>
             <div className="field">
               <label className="field-label" htmlFor="model-description">一句话说明</label>
@@ -274,13 +310,24 @@ export default function Submit() {
           <>
             <p className="hint">推荐平台还没收录的中转站。审核通过后会进入中转站库，其他人就能在对比页看到它。</p>
             <div className="field">
-              <label className="field-label" htmlFor="station-name">站点名称</label>
-              <input id="station-name" maxLength={60} value={stationForm.name} onChange={event => setStationForm({ ...stationForm, name: event.target.value })} />
+              <label className="field-label field-label-required" htmlFor="station-name">站点名称</label>
+              <input
+                id="station-name" maxLength={60} value={stationForm.name}
+                aria-invalid={Boolean(stationErrors.name)} aria-describedby={stationErrors.name ? 'station-name-error' : undefined}
+                onChange={event => { setStationForm({ ...stationForm, name: event.target.value }); setStationErrors(current => ({ ...current, name: undefined })); }}
+              />
+              {stationErrors.name && <p className="form-error" id="station-name-error" role="alert">{stationErrors.name}</p>}
             </div>
             <div className="field">
-              <label className="field-label" htmlFor="station-url">网址</label>
-              <input id="station-url" maxLength={300} inputMode="url" placeholder="https://" value={stationForm.url} onChange={event => setStationForm({ ...stationForm, url: event.target.value })} />
-              <p className="hint">同一个域名只收录一个站点，带不带端口或 www 都视为同一站。</p>
+              <label className="field-label field-label-required" htmlFor="station-url">网址</label>
+              <input
+                id="station-url" maxLength={300} inputMode="url" placeholder="https://" value={stationForm.url}
+                aria-invalid={Boolean(stationErrors.url)} aria-describedby="station-url-note"
+                onChange={event => { setStationForm({ ...stationForm, url: event.target.value }); setStationErrors(current => ({ ...current, url: undefined })); }}
+              />
+              {stationErrors.url
+                ? <p className="form-error" id="station-url-note" role="alert">{stationErrors.url}</p>
+                : <p className="hint" id="station-url-note">同一个域名只收录一个站点，带不带端口或 www 都视为同一站。</p>}
             </div>
             <div className="field">
               <label className="field-label" htmlFor="station-description">一句话说明（可选）</label>
@@ -288,8 +335,14 @@ export default function Submit() {
             </div>
             <div className="field">
               <label className="field-label" htmlFor="station-rate">报价倍率（可选）</label>
-              <input id="station-rate" placeholder="例如 gpt-4-1=0.5" value={stationForm.rate} onChange={event => setStationForm({ ...stationForm, rate: event.target.value })} />
-              <p className="hint">格式「模型slug=倍率」。不确定就留空，审核时再补。</p>
+              <input
+                id="station-rate" placeholder="例如 gpt-4-1=0.5" value={stationForm.rate}
+                aria-invalid={Boolean(stationErrors.rate)} aria-describedby="station-rate-note"
+                onChange={event => { setStationForm({ ...stationForm, rate: event.target.value }); setStationErrors(current => ({ ...current, rate: undefined })); }}
+              />
+              {stationErrors.rate
+                ? <p className="form-error" id="station-rate-note" role="alert">{stationErrors.rate}</p>
+                : <p className="hint" id="station-rate-note">格式「模型slug=倍率」。不确定就留空，审核时再补。</p>}
             </div>
             <div className="field">
               <label className="field-label" htmlFor="station-basis">计价口径</label>

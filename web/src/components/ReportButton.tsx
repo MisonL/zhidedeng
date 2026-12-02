@@ -32,8 +32,10 @@ export default function ReportButton({ targetType, targetId, reportStatus = null
 
   // 未登录不渲染入口：举报必须能追到人，匿名的「有人说」在处置时毫无用处。
   if (!me.data) return null;
-  if (done) return <span className="hint">{reportStatus === 'resolved' ? '已举报，已处置' : '已举报，等待处理'}</span>;
-  if (dismissed) return <span className="hint">{dismissed}</span>;
+  // role=status：提交成功后按钮被替换成一句提示，读屏用户需要被明确告知结果，
+  // 否则焦点掉回 body、屏幕上发生了什么完全没有播报。
+  if (done) return <span className="hint" role="status">{reportStatus === 'resolved' ? '已举报，已处置' : '已举报，等待处理'}</span>;
+  if (dismissed) return <span className="hint" role="status">{dismissed}</span>;
 
   if (!open) {
     // 上面已经因未登录返回 null，这里不需要再问一次登录态。

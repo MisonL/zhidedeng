@@ -382,7 +382,12 @@ describe('补录模型', () => {
     const fetchMock = stubApi({ 'GET /api/vendors': page(vendors) });
     renderApp('/submit?kind=model');
     fireEvent.click(screen.getByRole('button', { name: '提交审核' }));
-    expect(await screen.findByText('模型需要填写 slug、厂商、名称和说明')).toBeInTheDocument();
+    // 校验错误现在挂在具体字段上（slug/厂商/名称各不相同），不再是底部一句
+    // 泛泛的「模型需要填写…」——用户要能一眼看出是哪一栏错了。
+    expect(await screen.findByText('请填写模型 slug')).toBeInTheDocument();
+    expect(screen.getByText('请选择厂商')).toBeInTheDocument();
+    expect(screen.getByText('请填写模型名称')).toBeInTheDocument();
+    expect(screen.getByLabelText('模型 slug')).toHaveAttribute('aria-invalid', 'true');
     expect(callsTo(fetchMock, 'POST', '/api/models/suggest')).toHaveLength(0);
   });
 

@@ -90,7 +90,9 @@ describe('账户设置里的 Agent 凭证', () => {
   it('成功吊销后保留列表记录并显示已吊销，DELETE 仍带 JSON Content-Type', async () => {
     const fetchMock = stubApi({ ['GET ' + PATH]: [token], ['DELETE ' + PATH + '/' + token.id]: { id: token.id, revokedAt: token.createdAt } });
     await open();
+    // 吊销是不可逆的：先点开二次确认，再点「确认吊销」。
     fireEvent.click(await screen.findByRole('button', { name: '吊销 本地 Agent' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认吊销' }));
     expect(await screen.findByText('已吊销')).toBeInTheDocument();
     expect(screen.getByText('本地 Agent')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '吊销 本地 Agent' })).not.toBeInTheDocument();
@@ -102,6 +104,7 @@ describe('账户设置里的 Agent 凭证', () => {
     stubApi({ ['GET ' + PATH]: [token], ['DELETE ' + PATH + '/' + token.id]: () => apiError(503, 'BUSY', '吊销失败，请重试') });
     await open();
     fireEvent.click(await screen.findByRole('button', { name: '吊销 本地 Agent' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认吊销' }));
     expect(await screen.findByText('吊销失败，请重试')).toBeInTheDocument();
     expect(screen.getByText('活跃')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '吊销 本地 Agent' })).toBeEnabled();

@@ -4,6 +4,7 @@ import type { CreateAgentTokenResponse } from '@zhidedeng/shared';
 import { api } from '../api';
 import { displayTime } from '../format';
 import AsyncView, { Empty } from '../components/AsyncView';
+import ConfirmButton from '../components/ConfirmButton';
 import { useAsync } from '../hooks';
 
 // 时间口径统一走 format.ts：这里原来自带一份副本，两处口径迟早会分叉。
@@ -93,7 +94,19 @@ export default function AgentTokens() {
                     <td className="num">{token.useCount}</td>
                     {/* 过期与吊销分开说：该做的事一样（重新签发），但原因不同。 */}
                     <td>{token.status === 'active' ? '活跃' : token.status === 'expired' ? '已过期' : '已吊销'}</td>
-                    <td>{token.status === 'active' && <button type="button" className="btn btn-ghost" aria-label={'吊销 ' + token.label} disabled={busy} onClick={() => revoke(token.id)}>吊销</button>}</td>
+                    <td>{token.status === 'active' && (
+                      <ConfirmButton
+                        label="吊销"
+                        ariaLabel={'吊销 ' + token.label}
+                        // 吊销是不可逆的：对方正在跑的集成立刻 401，没有任何恢复入口。
+                        // 全站其它破坏性操作都走二次确认，这里是唯一漏掉的一处。
+                        description={`吊销「${token.label}」后，使用它的 Agent 会立刻 401，且无法恢复。`}
+                        confirmLabel="确认吊销"
+                        busy={busy}
+                        tone="red"
+                        onConfirm={() => revoke(token.id)}
+                      />
+                    )}</td>
                   </tr>
                 ))}
               </tbody>

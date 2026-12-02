@@ -46,7 +46,7 @@ function CommentForm({ label, submitLabel, onSubmit }: {
       />
       <div className="comment-form-foot">
         {error ? <span className="form-error">{error}</span> : <span className="num hint">{content.length}/{MAX_LENGTH}</span>}
-        <button type="submit" className="btn btn-red btn-small" disabled={submitting}>{submitLabel}</button>
+        <button type="submit" className="btn btn-red btn-small" disabled={submitting}>{submitting ? '发表中…' : submitLabel}</button>
       </div>
     </form>
   );

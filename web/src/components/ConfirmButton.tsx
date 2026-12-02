@@ -13,10 +13,12 @@ import { useEffect, useId, useRef, useState } from 'react';
  * 这样焦点不会掉到 body、`aria-expanded` 也始终指向一个真实存在的节点。
  */
 export default function ConfirmButton({
-  label, description, confirmLabel = '确认', busy = false, tone = 'ghost', onConfirm,
+  label, description, confirmLabel = '确认', busy = false, tone = 'ghost', ariaLabel, onConfirm,
 }: {
   /** 未展开时的按钮文字。 */
   label: string;
+  /** 可访问名。列表里每行都有一个「吊销」时，要用它区分是哪一行。 */
+  ariaLabel?: string;
   /** 展开后追问的那句话，要说清后果（尤其是不可撤销）。 */
   description: string;
   confirmLabel?: string;
@@ -44,6 +46,7 @@ export default function ConfirmButton({
       <button
         ref={triggerRef} type="button" className="text-btn"
         disabled={busy || open}
+        aria-label={ariaLabel}
         aria-expanded={open} aria-controls={id}
         onClick={() => setOpen(true)}
       >

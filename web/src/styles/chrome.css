@@ -110,7 +110,12 @@
   .hot-searches a { padding-block: 6px; }
 
   /* 导航收成一行：次要入口在页脚里还有。 */
-  .site-nav-inner { gap: 8px; height: 46px; }
+  /* 320px 宽时容器只有 300px，而「站点/模型/文章/排行」加「投稿分享/登录」按
+     现在的字号与间距约需 336px，整页会被撑出横向滚动。允许导航自己横滑：
+     宁可让最后一项滑进来，也不要让整个页面左右晃。 */
+  .site-nav-inner { gap: 8px; height: 46px; overflow-x: auto; scrollbar-width: none; }
+  .site-nav-inner::-webkit-scrollbar { display: none; }
+  .nav-group, .nav-right { flex: none; }
   .nav-group { gap: 18px; }
   .nav-right { gap: 12px; min-width: 0; }
   .nav-link { font-size: 15px; }

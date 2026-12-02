@@ -6,6 +6,7 @@ import { PROFILE_LIMITS } from '@zhidedeng/shared';
 import { ApiError, api } from '../api';
 import AsyncView, { Empty, LoadMore, Skeleton } from '../components/AsyncView';
 import ConfirmButton from '../components/ConfirmButton';
+import PasswordInput from '../components/PasswordInput';
 import PostCard from '../components/PostCard';
 import StationCard from '../components/StationCard';
 import { Avatar, AvatarPresetGlyph } from '../components/visuals';
@@ -478,7 +479,7 @@ function DangerZone() {
           <form onSubmit={submit} noValidate>
             <div className="field">
               <label className="field-label" htmlFor="delete-password">你的密码</label>
-              <input id="delete-password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} />
+              <PasswordInput id="delete-password" autoComplete="current-password" value={password} onChange={setPassword} />
             </div>
             <div className="field">
               <label className="field-label" htmlFor="delete-confirm">输入「注销」两个字确认</label>
@@ -526,15 +527,15 @@ function ChangePassword() {
       <h2 className="section-title">修改密码</h2>
       <div className="field">
         <label className="field-label" htmlFor="me-current-password">当前密码</label>
-        <input id="me-current-password" type="password" autoComplete="current-password" maxLength={128} value={form.current} onChange={(event) => change('current', event.target.value)} />
+        <PasswordInput id="me-current-password" autoComplete="current-password" maxLength={128} value={form.current} onChange={value => change('current', value)} />
       </div>
       <div className="field">
         <label className="field-label" htmlFor="me-new-password">新密码</label>
-        <input id="me-new-password" type="password" autoComplete="new-password" maxLength={128} value={form.next} onChange={(event) => change('next', event.target.value)} />
+        <PasswordInput id="me-new-password" autoComplete="new-password" maxLength={128} value={form.next} onChange={value => change('next', value)} />
       </div>
       <div className="field">
         <label className="field-label" htmlFor="me-confirm-password">确认新密码</label>
-        <input id="me-confirm-password" type="password" autoComplete="new-password" maxLength={128} value={form.confirm} onChange={(event) => change('confirm', event.target.value)} />
+        <PasswordInput id="me-confirm-password" autoComplete="new-password" maxLength={128} value={form.confirm} onChange={value => change('confirm', value)} />
       </div>
       {message && <p className={message.ok ? 'form-success' : 'form-error'} role={message.ok ? 'status' : 'alert'}>{message.text}</p>}
       <button type="submit" className="btn btn-ghost submit-btn" disabled={saving}>{saving ? '修改中…' : '修改密码'}</button>

@@ -29,11 +29,11 @@ export default function PostFields({ idPrefix, value, onChange, errors, catalog,
   return (
     <>
       <div className="field">
-        <label className="field-label" htmlFor={`${idPrefix}-title`}>标题</label>
+        <label className="field-label field-label-required" htmlFor={`${idPrefix}-title`}>标题</label>
         {/* 错误用 aria-describedby 挂到输入框上：只画一行红字，读屏用户
             既不知道哪里错了、也不知道该改哪个框。role=alert 让改错时立刻播报。 */}
         <input
-          id={`${idPrefix}-title`} maxLength={100} value={value.title}
+          id={`${idPrefix}-title`} maxLength={100} value={value.title} aria-required
           onChange={(event) => onChange('title', event.target.value)}
           aria-invalid={Boolean(errors.title)}
           aria-describedby={errors.title ? `${idPrefix}-title-error` : undefined}
@@ -41,9 +41,9 @@ export default function PostFields({ idPrefix, value, onChange, errors, catalog,
         {errors.title && <p className="form-error" id={`${idPrefix}-title-error`} role="alert">{errors.title}</p>}
       </div>
       <div className="field">
-        <label className="field-label" htmlFor={`${idPrefix}-summary`}>摘要</label>
+        <label className="field-label field-label-required" htmlFor={`${idPrefix}-summary`}>摘要</label>
         <textarea
-          id={`${idPrefix}-summary`} rows={2} maxLength={200} value={value.summary}
+          id={`${idPrefix}-summary`} rows={2} maxLength={200} value={value.summary} aria-required
           onChange={(event) => onChange('summary', event.target.value)}
           aria-invalid={Boolean(errors.summary)}
           aria-describedby={errors.summary ? `${idPrefix}-summary-error` : undefined}
@@ -72,14 +72,14 @@ export default function PostFields({ idPrefix, value, onChange, errors, catalog,
       </div>
       <div className="field">
         <div className="field-head">
-          <label className="field-label" htmlFor={`${idPrefix}-body`}>正文（支持 Markdown）</label>
+          <label className="field-label field-label-required" htmlFor={`${idPrefix}-body`}>正文（支持 Markdown）</label>
           <button type="button" className="text-btn" onClick={onTogglePreview}>{preview ? '继续编辑' : '预览'}</button>
         </div>
         {preview
           ? <div className="preview-box"><Markdown>{value.body || '还没有内容'}</Markdown></div>
           : (
             <textarea
-              id={`${idPrefix}-body`} rows={12} value={value.body}
+              id={`${idPrefix}-body`} rows={12} value={value.body} aria-required
               onChange={(event) => onChange('body', event.target.value)}
               aria-invalid={Boolean(errors.body)}
               aria-describedby={errors.body ? `${idPrefix}-body-error` : undefined}

@@ -49,7 +49,8 @@ export default function FlowerButton({ postId, hasFlowered = false, flowerCount 
     }
   }
 
-  if (sent) return <span className="hint">已送花 🌸{flowerCount > 0 ? `　共 ${flowerCount} 朵` : ''}</span>;
+  // 送花成功后按钮消失、换成一句结果，必须播报（同 ReportButton 的理由）。
+  if (sent) return <span className="hint" role="status">已送花 🌸{flowerCount > 0 ? `　共 ${flowerCount} 朵` : ''}</span>;
   return (
     <span className="flower-button">
       <button type="button" className="btn btn-small btn-ghost" disabled={busy || balance < COST} onClick={send}>

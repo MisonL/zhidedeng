@@ -4,6 +4,7 @@ import { Link, Navigate, useNavigate, useSearchParams } from 'react-router';
 import { api } from '../api';
 import { safeNext } from '../format';
 import { useMe } from '../state';
+import PasswordInput from '../components/PasswordInput';
 
 const USERNAME = /^[A-Za-z0-9_]{3,20}$/;
 const MIN_PASSWORD =10;
@@ -20,12 +21,17 @@ function Field({ id, label, error, hint, ...input }: {
   id: string; label: string; error?: string; hint?: string;
   value: string; onChange: (value: string) => void; type?: string; autoComplete: string; maxLength?: number;
 }) {
-  const { value, onChange, ...rest } = input;
+  const { value, onChange, type, ...rest } = input;
+  const hintId = `${id}-hint`;
   return (
     <div className="field">
       <label className="field-label" htmlFor={id}>{label}</label>
-      <input id={id} {...rest} value={value} onChange={(event) => onChange(event.target.value)} aria-invalid={Boolean(error)} />
-      {error ? <p className="form-error">{error}</p> : hint && <p className="hint">{hint}</p>}
+      {type === 'password'
+        // 密码框统一带「显示密码」：小屏上输 10 位密码、还要再输一遍确认，
+        // 输错后只能等提交报错，重新输入的代价很高。
+        ? <PasswordInput id={id} value={value} onChange={onChange} autoComplete={rest.autoComplete as 'current-password' | 'new-password'} maxLength={rest.maxLength} describedBy={error ? undefined : hint ? hintId : undefined} invalid={Boolean(error)} />
+        : <input id={id} {...rest} type={type} value={value} onChange={(event) => onChange(event.target.value)} aria-invalid={Boolean(error)} aria-describedby={hint ? hintId : undefined} />}
+      {error ? <p className="form-error" role="alert">{error}</p> : hint && <p className="hint" id={hintId}>{hint}</p>}
     </div>
   );
 }
