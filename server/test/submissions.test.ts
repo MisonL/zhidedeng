@@ -529,6 +529,10 @@ describe('发布时间排序', () => {
     expect(comparePublishedAt(later, later)).toBe(0);
     // 不可解析时退回字符串比较，保证顺序稳定而不是随机
     expect(comparePublishedAt('not-a-date', '2026-11-17T02:00:00Z')).not.toBe(0);
+    // 老实体行是裸 JSON，没有 schema 保证：缺 publishedAt 时不能让排序抛
+    // TypeError，否则一条脏数据就能让整个列表页 500。
+    expect(() => comparePublishedAt(undefined as unknown as string, '2026-11-17T02:00:00Z')).not.toThrow();
+    expect(() => comparePublishedAt(null as unknown as string, null as unknown as string)).not.toThrow();
   });
 
 });

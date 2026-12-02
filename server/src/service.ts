@@ -114,7 +114,10 @@ const MIN_OFFERS_FOR_RATE = 3;
 export function comparePublishedAt(a: string, b: string): number {
   const left = Date.parse(a);
   const right = Date.parse(b);
-  if (Number.isNaN(left) || Number.isNaN(right)) return a.localeCompare(b);
+  // 坏值退化成字典序，而不是让整页列表 500：老的实体行是 JSON、没有 schema 约束，
+  // 一条缺 publishedAt 或写坏的时间戳（手工改库、更早的版本）就会让
+  // `a.localeCompare` 在 undefined 上抛 TypeError，列表页整个打不开。
+  if (Number.isNaN(left) || Number.isNaN(right)) return String(a ?? '').localeCompare(String(b ?? ''));
   return left - right;
 }
 
