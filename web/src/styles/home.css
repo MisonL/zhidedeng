@@ -365,3 +365,17 @@ a.post-source:hover { color: var(--red); }
   .meta-btn { min-height: 34px; }
   .side-block { padding-inline: 12px; }
 }
+
+/*
+ * 320px（iPhone SE 一代 / 小屏安卓）：
+ * 「排行榜 + 四个 tab + 查看更多」按常规字号加起来 344px，容器只有 300px，
+ * 整页会被撑出 46px 横向滚动；把它们塞进一行再裁切又会让「社区」「查看更多」
+ * 断在半个字上。这里改成两行：第一行标题 + 查看更多，第二行整排 tab。
+ */
+@media (max-width: 380px) {
+  .module-head, .feed-head { flex-wrap: wrap; padding-block: 6px; gap: 0 8px; }
+  .module-title, .feed-title { order: 1; }
+  .module-head .tabs, .feed-head .segmented { order: 3; flex: 1 0 100%; min-height: 40px; }
+  .module-more { order: 2; }
+  .tab, .feed-head .segment { min-height: 40px; padding: 0 10px; font-size: 14px; }
+}

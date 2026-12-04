@@ -24,13 +24,25 @@ describe('safeNext', () => {
     expect(safeNext(next)).toBe('/');
   });
 
+  // 显式给 origin：断言不该依赖 jsdom 当时停在哪一页（about:blank 下
+  // location.origin 是字符串 "null"，会让整组用例莫名变红）。
+  const ORIGIN = 'https://zd.example.com';
   it.each([
     ['/docs', '/docs'],
     ['/posts/1?a=1#c', '/posts/1?a=1#c'],
-    [`${location.origin}/me?tab=posts`, '/me?tab=posts'],
+    [`${ORIGIN}/me?tab=posts`, '/me?tab=posts'],
     ['/login?next=%2Fme', '/login?next=%2Fme'],
+    // 协议相对写法会被解析成 https，与基准同源，放行。
+    ['//zd.example.com/me', '/me'],
+    // 别的域名即使是 https 也要回首页。
+    ['https://evil.example.com/me', '/'],
   ])('%s 只保留站内部分', (next, expected) => {
-    expect(safeNext(next)).toBe(expected);
+    expect(safeNext(next, ORIGIN)).toBe(expected);
+  });
+
+  it('origin 不可用时（about:blank / 沙箱 iframe）一律回首页', () => {
+    expect(safeNext('/docs', 'null')).toBe('/');
+    expect(safeNext('/docs', '')).toBe('/');
   });
 });
 

@@ -48,12 +48,22 @@ export function sourceLabel(source: ContentSource | 'user' | undefined): string 
   return null;
 }
 
-/** 回跳地址按浏览器的规则解析（它会吃掉制表符、把反斜杠当斜杠），同源才放行，防止登录页被用来跳转到外站。 */
-export function safeNext(next: string | null) {
+/**
+ * 回跳地址按浏览器的规则解析（它会吃掉制表符、把反斜杠当斜杠），同源才放行，
+ * 防止登录页被用来跳转到外站。
+ *
+ * `baseOrigin` 可显式传入，默认取当前页面的 origin。测试里显式传，免得断言
+ * 依赖 jsdom 当时停在哪一页（about:blank 下 origin 是字符串 "null"，
+ * `new URL(next, 'null')` 会抛错，所有站内回跳都会被降级成首页）。
+ */
+export function safeNext(next: string | null, baseOrigin: string = location.origin) {
   if (!next) return '/';
+  // about:blank / 沙箱 iframe 里 origin 是 "null"：没有可比对的同源基准，
+  // 一律回首页才是安全的一侧。
+  if (!baseOrigin || baseOrigin === 'null') return '/';
   try {
-    const url = new URL(next, location.origin);
-    return url.origin === location.origin ? url.pathname + url.search + url.hash : '/';
+    const url = new URL(next, baseOrigin);
+    return url.origin === baseOrigin ? url.pathname + url.search + url.hash : '/';
   } catch {
     return '/';
   }

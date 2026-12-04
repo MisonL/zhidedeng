@@ -94,6 +94,10 @@
 
 @media (max-width: 760px) {
   .site-header-inner { display: grid; gap: 8px; min-height: 0; padding-block: 10px 2px; }
+  /* 搜索框在 320px 下比容器宽 10px（按钮固定 72px + 输入最小内容宽），
+     整页跟着横向滚动。让搜索区自身裁切，不把溢出传给 body。 */
+  .site-search { overflow-x: auto; scrollbar-width: none; }
+  .site-search::-webkit-scrollbar { display: none; }
   .brand { width: auto; gap: 8px; }
   .brand-seal { width: 38px; height: 38px; }
   .brand-text { display: flex; align-items: baseline; gap: 10px; }
@@ -127,4 +131,15 @@
   .nav-me { line-height: 46px; }
   .share-popup { left: auto; right: -8px; transform: none; }
   .footer-notice { border-radius: 10px; }
+}
+
+/* 320px 下「首页/模型/社区/评测 + 投稿分享 + 登录|注册」按 15px 字号宽 342px，
+   容器只有 300px：导航自己要横滑，而「登录」正好被切在右边缘，看不到。
+   收窄字号与间距后 286px 能整排放下，不需要滑。 */
+@media (max-width: 380px) {
+  .nav-group { gap: 10px; }
+  .nav-right { gap: 8px; }
+  .nav-link, .nav-right .nav-link { font-size: 13px; }
+  .nav-auth { gap: 4px; }
+  .nav-menu-label { font-size: 13px; }
 }

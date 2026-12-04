@@ -30,6 +30,11 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    // 定死 jsdom 的地址：`--no-isolate` 下环境文件之间复用，某些文件跑完后
+    // 文档会停在 about:blank，此时 location.origin 是字符串 "null"，于是
+    // `new URL('/docs', 'null')` 抛错 → safeNext 把站内回跳全降级成 '/'。
+    // 这会让 account.test.tsx 只在特定文件顺序下红（实测偶发 4 条）。
+    environmentOptions: { jsdom: { url: 'http://localhost:3000/' } },
     // test.env 在测试环境建立之前执行，用来定死 NODE_ENV：
     // 否则在 NODE_ENV=production 的 shell 里跑，react-dom 会载入生产版，
     // 没有 act()，所有渲染用例一起挂。
