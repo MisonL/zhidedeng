@@ -25,6 +25,10 @@
   border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface); font-size: 13px;
   transition: color 180ms var(--ease), border-color 180ms var(--ease), background-color 180ms var(--ease);
 }
+.chip-placeholder {
+  /* 与真 chip 同高同间距，只占位不显示内容：目录到货时高度不变，避免列表被推开。 */
+  width: 88px; height: 32px; border: 1px solid var(--line); background: var(--surface-warm);
+}
 .chip:hover { border-color: var(--red); color: var(--red); }
 .chip:active { background: var(--red-wash); }
 .chip[aria-pressed='true'] { border-color: var(--red); background: var(--red-soft); color: var(--red-deep); font-weight: 600; }

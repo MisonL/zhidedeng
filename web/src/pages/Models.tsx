@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { api } from '../api';
-import AsyncView, { Empty, LoadMore } from '../components/AsyncView';
+import AsyncView, { Empty, LoadMore, Skeleton } from '../components/AsyncView';
 import PostCard from '../components/PostCard';
 import { VendorIcon } from '../components/visuals';
 import { formatLatency, formatQuotedAt, formatRate, formatRateBasis, formatStatus, formatUptime, sourceLabel } from '../format';
@@ -41,6 +41,12 @@ export function Models() {
       </header>
       <div className="chip-row" role="group" aria-label="按厂商筛选">
         <button type="button" className="chip" aria-pressed={!vendor} onClick={() => update({ vendor: '' })}>全部</button>
+        {/* 厂商目录是另一个请求：它到得比模型列表晚时，这排 chip 会突然从
+            0 长到 3 行（390px 宽实测 146px），把下面的列表整体推开——实测
+            CLS 0.82。先渲染同样数量的占位 chip 把高度占住。 */}
+        {catalog === undefined && Array.from({ length: 12 }, (_, index) => (
+          <span key={index} className="chip chip-placeholder" aria-hidden="true" />
+        ))}
         {catalog?.vendors.map((item) => (
           <button key={item.slug} type="button" className="chip" aria-pressed={item.slug === vendor} onClick={() => update({ vendor: item.slug })}>
             <VendorIcon iconKey={item.iconKey} size={16} />{item.name}
@@ -51,7 +57,11 @@ export function Models() {
         <input aria-label="筛选模型" placeholder="按名称筛选模型" value={draft} onChange={(event) => setDraft(event.target.value)} />
         <button type="submit" className="btn btn-ghost">筛选</button>
       </form>
-      <AsyncView state={paged} isEmpty={(items) => items.length === 0} empty={<Empty title="没有符合条件的模型" />}>
+      <AsyncView
+        state={paged} isEmpty={(items) => items.length === 0}
+        empty={<Empty title="没有符合条件的模型" />}
+        skeleton={<Skeleton height={520} />}
+      >
         {(items) => (
           <ul className="model-grid">
             {items.map((model) => {
@@ -87,7 +97,7 @@ export function ModelDetailPage() {
     <>
       <title>{`${state.data?.name ?? '模型详情'} · 什么值得蹬`}</title>
       <section className="module page">
-        <AsyncView state={state}>
+        <AsyncView state={state} skeleton={<Skeleton height={560} />}>
           {(model) => {
             const owner = vendorBySlug.get(model.vendor);
             return (

@@ -30,7 +30,8 @@ function Field({ id, label, error, hint, ...input }: {
         // 密码框统一带「显示密码」：小屏上输 10 位密码、还要再输一遍确认，
         // 输错后只能等提交报错，重新输入的代价很高。
         ? <PasswordInput id={id} value={value} onChange={onChange} autoComplete={rest.autoComplete as 'current-password' | 'new-password'} maxLength={rest.maxLength} describedBy={error ? undefined : hint ? hintId : undefined} invalid={Boolean(error)} />
-        : <input id={id} {...rest} type={type} value={value} onChange={(event) => onChange(event.target.value)} aria-invalid={Boolean(error)} aria-describedby={hint ? hintId : undefined} />}
+        // 有错误时不再指向 hint：hint 节点那一刻已经不渲染了，留着就是悬空的 IDREF。
+        : <input id={id} {...rest} type={type} value={value} onChange={(event) => onChange(event.target.value)} aria-invalid={Boolean(error)} aria-describedby={!error && hint ? hintId : undefined} />}
       {error ? <p className="form-error" role="alert">{error}</p> : hint && <p className="hint" id={hintId}>{hint}</p>}
     </div>
   );

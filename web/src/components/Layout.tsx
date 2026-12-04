@@ -146,6 +146,16 @@ function SiteNav() {
           <NavLink className={link(' nav-secondary')} to="/business">商务合作</NavLink>
           <ShareMenu />
           {me.data && <UserMenu nickname={me.data.nickname} avatar={me.data.avatar} />}
+          {/* 登录态请求回来之前先渲染一份等宽的占位：否则「登录|注册」突然出现，
+              导航右组宽度从 73px 跳到 161px，整排链接横移——每页都要吃一次
+              layout shift（实测详情页 CLS 0.8+ 里有它一份）。 */}
+          {me.data === undefined && (
+            <span className="nav-auth nav-auth-pending" aria-hidden="true">
+              <span className="nav-link">登录</span>
+              <span aria-hidden="true">|</span>
+              <span className="nav-link">注册</span>
+            </span>
+          )}
           {me.data === null && (
             <span className="nav-auth">
               <Link className="nav-link" to={loginPath(here)}>登录</Link>

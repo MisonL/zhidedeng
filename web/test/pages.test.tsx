@@ -161,6 +161,21 @@ describe('首页信息流', () => {
   });
 });
 
+describe('首页首屏布局', () => {
+  it('没有横幅时不 collapse：hero 常驻一块说明，避免用户卡从右栏被拉宽（CLS）', async () => {
+    // BannerSection 之前返回 null → 三栏网格只剩两栏，用户卡被自动放置到中栏、
+    // 从 272px 拉到约 700px，实测 CLS 0.31。空库也必须占住同一格。
+    stubApi({ 'GET /api/banners': page([]) });
+    renderApp('/');
+    expect(await screen.findByRole('link', { name: '推荐一个站' })).toHaveAttribute('href', '/submit?kind=station');
+    const grid = document.querySelector('.hero-grid');
+    const children = Array.from(grid?.children ?? []).length;
+    expect(children).toBe(3);
+    // BannerCarousel（轮播）不该出现——它只在有横幅时渲染。
+    expect(screen.queryByLabelText('首页推荐')).not.toBeInTheDocument();
+  });
+});
+
 describe('投稿', () => {
   it('按 URL 预选类型，提交后跳到我的分享', async () => {
     const created = makePost('new1', { kind: 'review', title: '我的新评测', body: '**详情**' });

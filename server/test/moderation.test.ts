@@ -437,12 +437,20 @@ describe('昵称 key 的规则升级', () => {
     first.db.prepare("INSERT INTO settings (key, value, updatedAt) VALUES ('nicknameKey:version', '1', ?) ON CONFLICT(key) DO UPDATE SET value='1'")
       .run(clock.toISOString());
     expect(first.db.prepare('SELECT nicknameKey FROM accounts WHERE handle = ?').get('migra1')).toEqual({ nicknameKey: 'میرزا' });
+    // 再造一个「没法重算」的账号：账号行在、entities 行不存在。版本号推进之后
+    // 只会扫 NULL 行，这种行若还留着旧的非 NULL key，就永远不会被重算，
+    // 查重口径会一直停在旧规则上。必须插在同一个老库实例里（且关库之前），
+    // 否则下一次 createApp 会先把版本号推到 2、把这次重建机会用掉。
+    first.db.prepare("INSERT INTO accounts (handle, usernameKey, passwordHash, createdAt, nicknameKey) VALUES (?, ?, ?, ?, ?)")
+      .run('migra2', 'migra2', 'x', clock.toISOString(), '旧key');
     first.db.close();
 
     const restarted = createApp({ dbPath: dbFile, now: () => clock, syncToken: TOKEN });
     // 重算后 key 必须是新规则（保留 ZWNJ），版本号也推进到 2。
     expect(restarted.db.prepare('SELECT nicknameKey FROM accounts WHERE handle = ?').get('migra1')).toEqual({ nicknameKey: withZwnj });
     expect(restarted.db.prepare("SELECT value FROM settings WHERE key = 'nicknameKey:version'").get()).toEqual({ value: '2' });
+    // 坏数据的 key 必须清成 NULL，而不是留着旧值。
+    expect(restarted.db.prepare('SELECT nicknameKey FROM accounts WHERE handle = ?').get('migra2')).toEqual({ nicknameKey: null });
     restarted.db.close();
   });
 });

@@ -68,6 +68,8 @@
 .share-popup a:hover { background: var(--red-soft); color: var(--red-deep); }
 .share-popup button { display: block; width: 100%; padding: 8px 12px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: center; transition: background-color 180ms var(--ease), color 180ms var(--ease); }
 .share-popup button:hover { background: var(--red-soft); color: var(--red-deep); }
+/* 占位与真链接同宽同高，只把可见性藏起来（visibility 仍占位，display:none 不占）。 */
+.nav-auth-pending { visibility: hidden; }
 .nav-me-menu { min-width: 0; max-width: 180px; }
 .nav-me-menu .nav-link { display: flex; align-items: center; min-width: 0; max-width: 100%; }
 .nav-me-menu .icon { flex: none; }

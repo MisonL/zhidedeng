@@ -271,7 +271,7 @@ export default function Submit() {
             <div className="field">
               <label className="field-label field-label-required" htmlFor="model-slug">模型 slug</label>
               <input
-                id="model-slug" maxLength={64} value={modelForm.slug}
+                id="model-slug" maxLength={64} value={modelForm.slug} aria-required
                 aria-invalid={Boolean(modelErrors.slug)} aria-describedby="model-slug-note"
                 onChange={event => { setModelForm({ ...modelForm, slug: event.target.value }); setModelErrors(current => ({ ...current, slug: undefined })); }}
               />
@@ -282,7 +282,7 @@ export default function Submit() {
             <div className="field">
               <label className="field-label field-label-required" htmlFor="model-vendor">厂商</label>
               <select
-                id="model-vendor" value={modelForm.vendor}
+                id="model-vendor" value={modelForm.vendor} aria-required
                 aria-invalid={Boolean(modelErrors.vendor)} aria-describedby={modelErrors.vendor ? 'model-vendor-error' : undefined}
                 onChange={event => { setModelForm({ ...modelForm, vendor: event.target.value }); setModelErrors(current => ({ ...current, vendor: undefined })); }}
               >
@@ -294,7 +294,7 @@ export default function Submit() {
             <div className="field">
               <label className="field-label field-label-required" htmlFor="model-name">模型名称</label>
               <input
-                id="model-name" maxLength={60} value={modelForm.name}
+                id="model-name" maxLength={60} value={modelForm.name} aria-required
                 aria-invalid={Boolean(modelErrors.name)} aria-describedby={modelErrors.name ? 'model-name-error' : undefined}
                 onChange={event => { setModelForm({ ...modelForm, name: event.target.value }); setModelErrors(current => ({ ...current, name: undefined })); }}
               />
@@ -312,7 +312,7 @@ export default function Submit() {
             <div className="field">
               <label className="field-label field-label-required" htmlFor="station-name">站点名称</label>
               <input
-                id="station-name" maxLength={60} value={stationForm.name}
+                id="station-name" maxLength={60} value={stationForm.name} aria-required
                 aria-invalid={Boolean(stationErrors.name)} aria-describedby={stationErrors.name ? 'station-name-error' : undefined}
                 onChange={event => { setStationForm({ ...stationForm, name: event.target.value }); setStationErrors(current => ({ ...current, name: undefined })); }}
               />
@@ -321,7 +321,7 @@ export default function Submit() {
             <div className="field">
               <label className="field-label field-label-required" htmlFor="station-url">网址</label>
               <input
-                id="station-url" maxLength={300} inputMode="url" placeholder="https://" value={stationForm.url}
+                id="station-url" maxLength={300} inputMode="url" placeholder="https://" value={stationForm.url} aria-required
                 aria-invalid={Boolean(stationErrors.url)} aria-describedby="station-url-note"
                 onChange={event => { setStationForm({ ...stationForm, url: event.target.value }); setStationErrors(current => ({ ...current, url: undefined })); }}
               />

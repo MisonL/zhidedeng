@@ -142,6 +142,7 @@ a.tag:hover { background: var(--red-soft); color: var(--red-deep); }
   animation: shimmer 1.4s linear infinite;
 }
 .skeleton-row { display: block; height: 16px; border-radius: 4px; }
+.skeleton-block { display: block; width: 100%; border-radius: 4px; }
 .skeleton-row:nth-child(3n) { width: 70%; }
 .skeleton-row:nth-child(3n + 1) { width: 88%; }
 @keyframes shimmer { to { background-position: -200% 0; } }

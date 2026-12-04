@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import type { StationSort } from '@zhidedeng/shared';
 import { api } from '../api';
-import AsyncView, { Empty, LoadMore } from '../components/AsyncView';
+import AsyncView, { Empty, LoadMore, Skeleton } from '../components/AsyncView';
 import Comments from '../components/Comments';
 import FavoriteButton from '../components/FavoriteButton';
 import Feedback from '../components/Feedback';
@@ -70,7 +70,13 @@ export function Stations() {
           <button type="submit" className="btn btn-ghost">筛选</button>
         </form>
       </div>
-      <AsyncView state={paged} isEmpty={(items) => items.length === 0} empty={<Empty title="没有符合条件的中转站" />}>
+      <AsyncView
+        state={paged} isEmpty={(items) => items.length === 0}
+        empty={<Empty title="没有符合条件的中转站" />}
+        // 骨架按「一屏」占位：列表到货时页脚还在首屏之外，不会因为内容变高被
+        // 推出视口（实测 3 行骨架时 CLS 0.8，主要来自页脚被推走）。
+        skeleton={<Skeleton height={520} />}
+      >
         {(items) => <div className="card-list">{items.map((station) => <StationCard key={station.slug} station={station} />)}</div>}
       </AsyncView>
       <LoadMore paged={paged} />
@@ -91,9 +97,17 @@ export function StationDetailPage() {
   return (
     <>
       <title>{`${state.data?.name ?? '中转站详情'} · 什么值得蹬`}</title>
-      {state.data && <p className="demo-notice" role="note">{notice}</p>}
+      {/* 说明条在数据到货后才出现，会把下面整块内容推下去 47px（实测 CLS 主要
+          来自这里）。始终渲染、占住同样的高度，只把可见性藏起来——用 visibility
+          而不是 display，既保留占位，也不会在加载期露出一条空白色带。 */}
+      <p
+        className="demo-notice" role="note" aria-hidden={!state.data}
+        style={state.data ? undefined : { visibility: 'hidden' }}
+      >
+        {notice}
+      </p>
       <section className="module page">
-        <AsyncView state={state}>
+        <AsyncView state={state} skeleton={<Skeleton height={560} />}>
           {(station) => (
             <>
               <header className="page-head station-head">

@@ -1,11 +1,16 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 
-export function Skeleton({ rows = 3 }: { rows?: number }) {
+export function Skeleton({ rows = 3, height }: { rows?: number; height?: number }) {
   return (
     <div className="skeleton" aria-busy="true">
       <span className="sr-only">加载中</span>
-      {Array.from({ length: rows }, (_, index) => <span key={index} className="skeleton-row" />)}
+      {/* height 用来把「加载完成后才会出现的内容」的高度提前占住：详情/列表页默认
+          只有 3 行 16px 的骨架，内容到货后整页从 184px 撑到 665px，页脚被推下去
+          352px——实测 CLS 0.82。调用方按最终高度传一个近似值即可。 */}
+      {height
+        ? <span className="skeleton-block" style={{ height }} />
+        : Array.from({ length: rows }, (_, index) => <span key={index} className="skeleton-row" />)}
     </div>
   );
 }

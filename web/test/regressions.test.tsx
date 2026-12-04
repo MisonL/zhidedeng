@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import PostCard from '../src/components/PostCard';
+import { Skeleton } from '../src/components/AsyncView';
 import UserCard from '../src/components/UserCard';
 import { formatDate } from '../src/format';
 import { makePost, me, page, station } from './fixtures';
@@ -8,6 +9,33 @@ import { apiError, callsTo, deferred, json, renderApp, renderWithProviders, stub
 import type { StubRequest } from './helpers';
 
 const stat = (label: string) => screen.getByText(label, { selector: 'dt' }).parentElement!;
+
+describe('首屏布局稳定性（CLS）', () => {
+  it('骨架能按指定高度占位：内容到货时页脚不会被推出视口', () => {
+    // 详情/列表页原来只有 3 行 16px 骨架（约 72px），内容到货后整页从 184px
+    // 撑到 665px，页脚被推走 400px 以上，实测 CLS 0.82。
+    const { container } = renderWithProviders(<Skeleton height={520} />);
+    const block = container.querySelector('.skeleton-block') as HTMLElement;
+    expect(block).toBeTruthy();
+    expect(block.style.height).toBe('520px');
+    // 传了 height 就不该再渲染三行细条（两者同时出现等于高度翻倍）。
+    expect(container.querySelectorAll('.skeleton-row')).toHaveLength(0);
+  });
+
+  it('登录态还没回来时，导航右组先占住「登录 | 注册」的宽度', async () => {
+    // 否则这组链接突然出现，右组宽度从 73px 跳到 161px，整排导航横移。
+    const pending = deferred<unknown>();
+    stubApi({ 'GET /api/me': () => pending.promise });
+    const { container } = renderApp('/');
+    const placeholder = container.querySelector('.nav-auth-pending');
+    expect(placeholder).toBeTruthy();
+    expect(placeholder).toHaveAttribute('aria-hidden', 'true');
+    // 占位里不该有可聚焦的链接（读屏和 Tab 都不该看到它）。
+    expect(placeholder!.querySelectorAll('a')).toHaveLength(0);
+    await act(async () => { pending.resolve(me); });
+    await waitFor(() => expect(container.querySelector('.nav-auth-pending')).toBeNull());
+  });
+});
 
 describe('投稿类型跟随 URL', () => {
   function fillAndPublish() {

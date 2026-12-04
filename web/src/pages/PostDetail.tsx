@@ -1,6 +1,6 @@
 import { Link, useParams } from 'react-router';
 import { api } from '../api';
-import AsyncView from '../components/AsyncView';
+import AsyncView, { Skeleton } from '../components/AsyncView';
 import Comments from '../components/Comments';
 import FavoriteButton from '../components/FavoriteButton';
 import FlowerButton from '../components/FlowerButton';
@@ -23,7 +23,14 @@ export default function PostDetail() {
   return (
     <>
       <title>{`${state.data?.title ?? '文章'} · 什么值得蹬`}</title>
-      {label && <p className="demo-notice" role="note">{label}，不构成消费建议</p>}
+      {/* 与站点详情同一处理：说明条在数据到货后才出现，会把正文推下去 47px。
+          始终占位、只藏可见性，加载期也不会露出空色带。 */}
+      <p
+        className="demo-notice" role="note" aria-hidden={!label}
+        style={label ? undefined : { visibility: 'hidden' }}
+      >
+        {label ? `${label}，不构成消费建议` : '用户投稿，未经平台核实，不构成消费建议'}
+      </p>
       {state.data?.status === 'pending' && <p className="demo-notice" role="note">审核中，目前只有你自己看得到</p>}
       {/* 还在审核的那一版不进正文：读者看到的一直是当前线上版本，
           作者需要知道「我提交的修改在排队」，否则会以为没提交成功。 */}
@@ -41,7 +48,9 @@ export default function PostDetail() {
         </p>
       )}
       <article className="module page article">
-        <AsyncView state={state}>
+        {/* 文章详情加载完成前只有 3 行骨架，正文到货后整页被撑高 400px 以上，
+            页脚跟着跳——实测 CLS 0.82。按正文最小高度占位。 */}
+        <AsyncView state={state} skeleton={<Skeleton height={560} />}>
           {(post) => {
             const station = post.stationSlug ? stationBySlug.get(post.stationSlug) : undefined;
             const model = post.modelSlug ? modelBySlug.get(post.modelSlug) : undefined;

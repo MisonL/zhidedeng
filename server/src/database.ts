@@ -567,26 +567,37 @@ export function ensureAccountColumns(store: Store) {
     const KEY_VERSION = '2';
     const versionRow = store.db.prepare("SELECT value FROM settings WHERE key = 'nicknameKey:version'").get() as { value: string } | undefined;
     const needsRebuild = versionRow?.value !== KEY_VERSION;
+    // 预处理语句提到循环外：全量重算时每行都 prepare 一次是白烧 CPU（实测 5k 行
+    // 单这一点就多花几秒），而它正卡在启动路径的写事务里。
+    const readUser = store.db.prepare("SELECT data FROM entities WHERE kind = 'user' AND id = ?");
+    const writeKey = store.db.prepare('UPDATE accounts SET nicknameKey = ? WHERE handle = ?');
+    const clearKey = store.db.prepare('UPDATE accounts SET nicknameKey = NULL WHERE handle = ?');
     const missing = (needsRebuild
       ? store.db.prepare('SELECT handle FROM accounts').all()
       : store.db.prepare('SELECT handle FROM accounts WHERE nicknameKey IS NULL').all()
     ) as Array<{ handle: string }>;
     for (const row of missing) {
-      const user = store.db.prepare("SELECT data FROM entities WHERE kind = 'user' AND id = ?")
-        .get(row.handle) as { data?: string } | undefined;
-      if (!user?.data) continue;
+      const user = readUser.get(row.handle) as { data?: string } | undefined;
+      if (!user?.data) {
+        // 账号行在、实体行不在：同样没法重算。清成 NULL 而不是留着旧 key，
+        // 理由与下面坏 JSON 那条相同——版本号一推进，旧 key 就再也不会被扫到。
+        clearKey.run(row.handle);
+        continue;
+      }
       let nickname = '';
       try {
         nickname = (JSON.parse(user.data) as { nickname?: string }).nickname ?? '';
       } catch {
-        // 一条坏行不该让整个进程起不来：跳过它，key 保持 NULL，下次启动会再试。
+        // 一条坏行不该让整个进程起不来。**必须把 key 清成 NULL**：版本号在同一个
+        // 事务里已经推进，下次启动只会扫 NULL 行——保留旧的非 NULL key 就永远
+        // 不会再被重算，那个账号的查重口径会一直停在旧规则上。
         console.warn(JSON.stringify({ event: 'nickname-backfill.skipped', handle: row.handle }));
+        clearKey.run(row.handle);
         continue;
       }
       // 用与注册/改资料同一个函数：内联复制一旦漂移（比如以后再加过滤字符），
       // 老账号与新账号的查重口径就会不一致。
-      store.db.prepare('UPDATE accounts SET nicknameKey = ? WHERE handle = ?')
-        .run(normalizeNickname(nickname), row.handle);
+      writeKey.run(normalizeNickname(nickname), row.handle);
     }
     if (needsRebuild) {
       store.db.prepare(
