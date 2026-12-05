@@ -23,20 +23,51 @@ if [ "${SKIP_TESTS:-}" != "1" ]; then
   pnpm -r typecheck
   pnpm -r test
 fi
+#构建机的 umask会被 rsync -a原样带到服务器：umask077时发布出来的目录是700，
+#zhidedeng用户读不到、服务起不来。这里显式归一。
+umask 022
 pnpm build
 
 # 只同步 release/ 的内容；数据库在 /var/lib/zhidedeng，不受 --delete 影响。
-rsync -az --delete release/ "$DEPLOY_HOST:$deploy_path/"
+#发布目录里除了 release/的内容，还常有运维自己放的东西：.env、docker-compose.yml、
+#node_modules、补丁脚本。--delete会把它们一并删掉，恢复还得重新配。这里显式排除。
+# 先把线上那一份留成 release.prev，再覆盖。
+# 原来直接 --delete 覆盖唯一一份产物：新版本启动即崩时，服务器上已经没有
+# 可回退的旧 server.mjs/web/，只能现场从 git 重建（而事故时本地分支未必对）。
+ssh "$DEPLOY_HOST" "set -e; cd $(printf '%q' "$deploy_path"); \
+  if [ -d release ]; then rm -rf release.prev; cp -a release release.prev; fi"
+rsync -az --delete \
+ --exclude=.env --exclude='.env.*' --exclude=docker-compose.yml \
+ --exclude=node_modules --exclude=.git --exclude='*.log' \
+ release/ \
+ "${DEPLOY_HOST}:${deploy_path}/"
 ssh "$DEPLOY_HOST" "sudo systemctl restart $(printf '%q' "$service")"
 
+healthy=0
 for _ in $(seq 1 30); do
   if ssh "$DEPLOY_HOST" "curl -fsS --max-time 2 http://127.0.0.1:$(printf '%q' "$port")/api/health" >/dev/null 2>&1; then
-    echo "部署完成，健康检查通过"
-    exit 0
+    healthy=1
+    break
   fi
   sleep 1
 done
 
-echo "健康检查失败，最近日志：" >&2
+if [ "$healthy" = "1" ]; then
+  echo "部署完成，健康检查通过（上一版留在 ${deploy_path}/release.prev，可手动回滚）"
+  exit 0
+fi
+
+echo "健康检查失败，正在自动回滚到上一版…" >&2
+# 只有真的存在上一版才回滚；首次部署没有 release.prev，回滚会删掉唯一产物。
+if ssh "$DEPLOY_HOST" "set -e; cd $(printf '%q' "$deploy_path"); \
+    if [ -d release.prev ]; then \
+      rm -rf release.failed; mv release release.failed; cp -a release.prev release; \
+      sudo systemctl restart $(printf '%q' "$service"); echo rolled-back; \
+    else echo no-previous; fi"; then
+  echo "已回滚到上一版（坏的那份留在 ${deploy_path}/release.failed 供排查）" >&2
+else
+  echo "回滚失败，需要人工介入" >&2
+fi
+echo "最近日志：" >&2
 ssh "$DEPLOY_HOST" "sudo journalctl -u $(printf '%q' "$service") -n 50 --no-pager" >&2 || true
 exit 1

@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import PostCard from '../src/components/PostCard';
+import { Skeleton } from '../src/components/AsyncView';
 import UserCard from '../src/components/UserCard';
 import { formatDate } from '../src/format';
 import { makePost, me, page, station } from './fixtures';
@@ -8,6 +9,59 @@ import { apiError, callsTo, deferred, json, renderApp, renderWithProviders, stub
 import type { StubRequest } from './helpers';
 
 const stat = (label: string) => screen.getByText(label, { selector: 'dt' }).parentElement!;
+
+describe('内容不存在时的出口', () => {
+  it('详情页 404 给「回列表」而不是「重试」：对象不存在，重试永远没有结果', async () => {
+    stubApi({
+      'GET /api/stations/nope': () => apiError(404, 'NOT_FOUND', '中转站不存在'),
+      'GET /api/posts': page([]),
+    });
+    renderApp('/stations/nope');
+    expect(await screen.findByText('中转站不存在')).toBeInTheDocument();
+    expect(screen.getByText(/地址可能拼错了/)).toBeInTheDocument();
+    // 关键：不能再出现「重试」——它暗示「再点一次可能就好了」。
+    expect(screen.queryByRole('button', { name: '重试' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '回中转站库' })).toHaveAttribute('href', '/stations');
+  });
+
+  it('网络类错误仍然给「重试」', async () => {
+    stubApi({
+      'GET /api/stations/flaky': () => apiError(503, 'BUSY', '数据库繁忙，请重试'),
+      'GET /api/posts': page([]),
+    });
+    renderApp('/stations/flaky');
+    expect(await screen.findByText('数据库繁忙，请重试')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '回中转站库' })).not.toBeInTheDocument();
+  });
+});
+
+describe('首屏布局稳定性（CLS）', () => {
+  it('骨架能按指定高度占位：内容到货时页脚不会被推出视口', () => {
+    // 详情/列表页原来只有 3 行 16px 骨架（约 72px），内容到货后整页从 184px
+    // 撑到 665px，页脚被推走 400px 以上，实测 CLS 0.82。
+    const { container } = renderWithProviders(<Skeleton height={520} />);
+    const block = container.querySelector('.skeleton-block') as HTMLElement;
+    expect(block).toBeTruthy();
+    expect(block.style.height).toBe('520px');
+    // 传了 height 就不该再渲染三行细条（两者同时出现等于高度翻倍）。
+    expect(container.querySelectorAll('.skeleton-row')).toHaveLength(0);
+  });
+
+  it('登录态还没回来时，导航右组先占住「登录 | 注册」的宽度', async () => {
+    // 否则这组链接突然出现，右组宽度从 73px 跳到 161px，整排导航横移。
+    const pending = deferred<unknown>();
+    stubApi({ 'GET /api/me': () => pending.promise });
+    const { container } = renderApp('/');
+    const placeholder = container.querySelector('.nav-auth-pending');
+    expect(placeholder).toBeTruthy();
+    expect(placeholder).toHaveAttribute('aria-hidden', 'true');
+    // 占位里不该有可聚焦的链接（读屏和 Tab 都不该看到它）。
+    expect(placeholder!.querySelectorAll('a')).toHaveLength(0);
+    await act(async () => { pending.resolve(me); });
+    await waitFor(() => expect(container.querySelector('.nav-auth-pending')).toBeNull());
+  });
+});
 
 describe('投稿类型跟随 URL', () => {
   function fillAndPublish() {
@@ -260,5 +314,28 @@ describe('中转站列表', () => {
     expect(await screen.findByRole('heading', { name: '云栈' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '综合' })).toHaveAttribute('aria-pressed', 'true');
     expect(callsTo(fetchMock, 'GET', '/api/stations').map(({ url }) => url.searchParams.get('sort'))).not.toContain('foo');
+  });
+});
+
+describe('分页「加载更多」必须收敛', () => {
+  it('服务端报的 total 大于实际可取条数时，空页之后不再显示「加载更多」', async () => {
+    // 回归：hasMore 原来只看 `data.length < total`。只要服务端报的 total 比实际
+    // 能取到的多（跳过不可读目标、翻页期间有新写入），length 永远追不上 total，
+    // 按钮一直可点、每点一次发一个空请求。实测第 2、3 页都是空，hasMore 仍为 true。
+    const items = [makePost('p1'), makePost('p2')];
+    const fetchMock = stubApi({
+      // total 谎报成 10，但第 2 页起都是空
+      'GET /api/posts': ({ url }: StubRequest) => json(page(url.searchParams.get('page') === '1' ? items : [], 10)),
+    });
+    renderApp('/');
+    const more = await screen.findByRole('button', { name: '加载更多' });
+    expect(more).toBeTruthy();
+
+    fireEvent.click(more);
+    // 第 2 页返回空 → 到底了，按钮应当消失。
+    // 用固定等待而不是 waitFor：这里断言的是「消失」，waitFor 在变异版本下
+    // 可能因为初始渲染时序提前通过，反而抓不住回归。
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 400)); });
+    expect(screen.queryByRole('button', { name: '加载更多' })).toBeNull();
   });
 });

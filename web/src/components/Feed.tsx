@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { Link } from 'react-router';
 import type { PostKind, PostSort } from '@zhidedeng/shared';
 import { api } from '../api';
 import { formatRate, formatUptime, KIND_LABEL } from '../format';
 import { useAsync, useCarousel, usePaged } from '../hooks';
 import { useCatalog } from '../state';
-import AsyncView, { LoadMore, Skeleton } from './AsyncView';
+import AsyncView, { Empty, LoadMore, Skeleton } from './AsyncView';
 import PostCard from './PostCard';
 import { PostCover } from './visuals';
 
@@ -20,13 +20,31 @@ interface FeedProps {
 }
 
 export default function Feed({ title, heading: Heading = 'h2', kind: fixedKind }: FeedProps) {
-  const [ownKind, setOwnKind] = useState<PostKind>('deal');
-  const [sort, setSort] = useState<PostSort>('latest');
-  const [vendor, setVendor] = useState('');
+  // 默认「全部」而不是「爆料」：新站往往先有评测/指南，默认停在爆料会让首屏
+  // 只剩一句「这里还没有内容」，新用户会以为站点是空的。
+  // 筛选条件写进 URL：原来只存在组件状态里，把「评测 + 某厂商 + 最新」的列表
+  // 发给别人，对方打开看到的是默认的全部/最新；后退键也会把筛选一起丢掉。
+  const [params, setParams] = useSearchParams();
+  const setFilter = (key: 'kind' | 'sort' | 'vendor', value: string) => {
+    setParams((current) => {
+      const next = new URLSearchParams(current);
+      if (value === '' || (key === 'sort' && value === 'latest')) next.delete(key);
+      else next.set(key, value);
+      // 用 push（默认）而不是 replace：replace 会把上一条历史记录顶掉，
+      // 后退直接离开页面——和「筛选可后退」的目标相反。
+      return next;
+    });
+  };
+  const rawKind = params.get('kind');
+  const ownKind: PostKind | '' = FEED_KINDS.includes(rawKind as PostKind) ? rawKind as PostKind : '';
+  const sortParam = params.get('sort');
+  const sort: PostSort = sortParam === 'hot' ? 'hot' : 'latest';
+  const vendor = params.get('vendor') ?? '';
   const { data: catalog } = useCatalog();
-  const kind = fixedKind ?? ownKind;
+  const kind: PostKind | '' = fixedKind ?? ownKind;
   const paged = usePaged(
-    (page, signal) => api.getPosts({ kind, sort, vendor, page, pageSize: 10 }, signal),
+    // kind 为空串表示「全部」：请求里不带这个参数，服务端就不按类型过滤。
+    (page, signal) => api.getPosts({ ...(kind ? { kind } : {}), sort, vendor, page, pageSize: 10 }, signal),
     [kind, sort, vendor],
   );
 
@@ -36,26 +54,47 @@ export default function Feed({ title, heading: Heading = 'h2', kind: fixedKind }
         <Heading className="feed-title">{title}</Heading>
         {!fixedKind && (
           <div className="segmented">
+            <button type="button" className="segment" aria-pressed={kind === ''} onClick={() => setFilter('kind', '')}>全部</button>
             {FEED_KINDS.map((value) => (
-              <button key={value} type="button" className="segment" aria-pressed={value === kind} onClick={() => setOwnKind(value)}>
+              <button key={value} type="button" className="segment" aria-pressed={value === kind} onClick={() => setFilter('kind', value)}>
                 {KIND_LABEL[value]}
               </button>
             ))}
           </div>
         )}
         <div className="feed-filters">
-          <select aria-label="按厂商筛选" value={vendor} onChange={(event) => setVendor(event.target.value)}>
+          <select aria-label="按厂商筛选" value={vendor} onChange={(event) => setFilter('vendor', event.target.value)}>
             <option value="">全部厂商</option>
             {catalog?.vendors.map((item) => <option key={item.slug} value={item.slug}>{item.name}</option>)}
           </select>
           {SORTS.map(({ value, label }) => (
-            <button key={value} type="button" className="text-toggle" aria-pressed={value === sort} onClick={() => setSort(value)}>
+            <button key={value} type="button" className="text-toggle" aria-pressed={value === sort} onClick={() => setFilter('sort', value)}>
               {label}
             </button>
           ))}
         </div>
       </header>
-      <AsyncView state={paged} isEmpty={(items) => items.length === 0} skeleton={<div className="feed-skeleton"><Skeleton rows={6} /></div>}>
+      <AsyncView
+        state={paged}
+        isEmpty={(items) => items.length === 0}
+        skeleton={<div className="feed-skeleton"><Skeleton rows={6} /></div>}
+        // 空列表要给一条出路：筛选条件现在在 URL 里，用户未必知道该改哪个参数。
+        empty={(
+          <>
+            <Empty
+              title={kind || vendor || sort !== 'latest' ? '没有符合当前筛选的文章' : '这里还没有内容'}
+              hint={kind || vendor || sort !== 'latest' ? '换一个条件，或者清除筛选看全部。' : undefined}
+            />
+            {(kind || vendor || sort !== 'latest') && (
+              <p className="state">
+                <button type="button" className="btn btn-small btn-ghost" onClick={() => setParams({}, { replace: true })}>
+                  清除筛选
+                </button>
+              </p>
+            )}
+          </>
+        )}
+      >
         {(items) => <div className="card-list">{items.map((post) => <PostCard key={post.id} post={post} />)}</div>}
       </AsyncView>
       <LoadMore paged={paged} />
@@ -103,7 +142,13 @@ export function FeedSidebar() {
           <h2 className="side-title">热门中转站</h2>
           <Link className="module-more" to="/stations">全部站点</Link>
         </header>
-        <AsyncView state={catalog}>
+        {/* children 不读 state.data（数据在上面先切过片），所以数组默认空态在这里不生效，
+            必须显式传 isEmpty：否则没有站点时这一块只剩标题和「全部站点」，看起来像坏了。 */}
+        <AsyncView
+          state={catalog}
+          isEmpty={() => stations.length === 0}
+          empty={<Empty title="还没有收录站点" action={{ to: '/submit', label: '推荐一个' }} />}
+        >
           {() => (
             <ol className="side-stations">
               {stations.map((station, position) => (

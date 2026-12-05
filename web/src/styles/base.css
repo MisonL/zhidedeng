@@ -1,13 +1,22 @@
 :root {
-  --red: #e62828;
+  /* 品牌红。原来的 #e62828 与纯白只有 4.46:1，正文/次要入口用它时差一点点
+     不到 WCAG AA 的 4.5:1（轴测 21 处节点命中）；压到 #e12626 是 4.66:1，
+     白字压在它上面同样达标，肉眼几乎看不出差别。 */
+  --red: #e12626;
   --red-deep: #c41d1d;
   --red-soft: #ffedeb;
   --red-wash: #fff6f4;
   --red-gradient: linear-gradient(to left, #e62828, #ff5a3c);
+  /* 带白字的按钮用这一支渐变：原来浅端 #ff5a3c 上压白字只有 3.10:1，主按钮
+     和搜索按钮的字都不到 AA 的 4.5。压到 #d2422a 后两端都 ≥4.61:1，观感几乎
+     不变；纯装饰的进度条仍用上面那支更亮的。 */
+  --red-gradient-text: linear-gradient(to left, #e12626, #d2422a);
   --ink: #1f1b19;
   --text: #333;
   --text-2: #666;
-  --text-3: #85807b;
+  /* 次要文字（hint、举报/删除/回复这类入口）也要能读清：原来的 #85807b 在白底
+     只有约 3.9:1，12px 字号下不达 WCAG AA 的 4.5:1。 */
+  --text-3: #6b655f;
   --line: #efebe5;
   --line-strong: #e0d9d0;
   --paper: #f5f3ee;
@@ -54,6 +63,13 @@ ul, ol { list-style: none; }
 fieldset { border: 0; min-width: 0; }
 img { display: block; max-width: 100%; }
 a { color: inherit; text-decoration: none; }
+/* 正文/提示里夹着的行内链接：不靠颜色单独表意（WCAG 1.4.1）。红字与周围
+   灰字的对比只有 1.28:1，既不够 3:1 也没有下划线，读屏和色觉障碍用户分不出
+   哪几个字是链接。按钮类（.btn）不在此列——它们有边框，本来就是独立控件。 */
+p a:not(.btn):not(.chip),
+li a:not(.btn):not(.chip),
+.state a:not(.btn),
+.hint a:not(.btn) { text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1px; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: default; }
@@ -91,15 +107,29 @@ code { font-family: var(--font-num); font-size: 0.92em; }
 }
 .btn:active:not(:disabled) { transform: translateY(1px); }
 .btn:disabled { opacity: 0.6; }
-.btn-red { color: #fff; background: var(--red-gradient); box-shadow: 0 6px 12px -8px rgb(230 40 40 / 60%); }
+.btn-red { color: #fff; background: var(--red-gradient-text); box-shadow: 0 6px 12px -8px rgb(230 40 40 / 60%); }
 .btn-red:hover:not(:disabled) { filter: brightness(1.07) saturate(1.05); }
 .btn-red .icon { transition: transform 180ms var(--ease); }
 .btn-red:hover .icon { transform: translateX(2px); }
 .btn-ghost { color: var(--text); background: var(--surface); border-color: var(--line-strong); }
 .btn-ghost:hover:not(:disabled) { color: var(--red); border-color: var(--red); background: var(--red-wash); }
 .btn-small { min-height: 28px; padding: 0 10px; border-radius: 4px; box-shadow: none; font-size: 13px; }
+/* 密码框与「显示/隐藏」按钮：输入框占满剩余宽度，按钮贴在右侧但不遮挡文字。 */
+.password-input { display: flex; align-items: stretch; gap: 0; }
+.password-input input { flex: 1; min-width: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.password-toggle {
+  flex: none; padding: 0 12px; border: 1px solid var(--line-strong); border-left: 0;
+  border-radius: 0 var(--radius-small) var(--radius-small) 0;
+  background: var(--surface-warm); color: var(--text-2); font-size: 13px;
+}
+.password-toggle:hover { color: var(--red); border-color: var(--line-strong); }
+.password-toggle[aria-pressed='true'] { color: var(--red-deep); background: var(--red-wash); }
 .text-btn { padding: 2px 0; border: 0; background: none; color: var(--text-3); font-size: 12px; transition: color 180ms var(--ease); }
 .text-btn:hover { color: var(--red); }
+/* 必填标记用伪元素而不是塞进 <label> 的文本里：label 的 textContent 一变，
+   `getByLabelText('标题')` 这类精确匹配全部失效，读屏的可访问名也会被污染。
+   语义交给输入框上的 aria-required，这里只负责让人看见。 */
+.field-label-required::after { content: ' *'; color: var(--red-deep); font-weight: 600; }
 
 /* 标签 */
 .tags { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -126,6 +156,7 @@ a.tag:hover { background: var(--red-soft); color: var(--red-deep); }
   animation: shimmer 1.4s linear infinite;
 }
 .skeleton-row { display: block; height: 16px; border-radius: 4px; }
+.skeleton-block { display: block; width: 100%; border-radius: 4px; }
 .skeleton-row:nth-child(3n) { width: 70%; }
 .skeleton-row:nth-child(3n + 1) { width: 88%; }
 @keyframes shimmer { to { background-position: -200% 0; } }
@@ -182,6 +213,25 @@ a.tag:hover { background: var(--red-soft); color: var(--red-deep); }
 .meta-btn .icon { transition: transform 120ms var(--ease); }
 .fav-btn[aria-pressed='true'] { color: #d98a0b; }
 .fav-btn[aria-pressed='true'] .icon { fill: currentcolor; animation: vote-pop 360ms var(--ease); }
+
+/*
+ * 触屏上的小按钮扩大点击区域。
+ *
+ * 桌面端 28px 的「投票/收藏/举报」在手机上挤在一起，手指按不准——点错一次
+ * 是投了反对票。只在粗指针设备上放大，桌面布局不动；用 padding 而不是
+ * min-height，避免把 12px 的图标按钮撑成一块灰块。
+ */
+@media (pointer: coarse) {
+  .meta-btn,
+  .btn-small,
+  .text-btn,
+  .text-toggle { min-height: 44px; padding-block: 8px; }
+  .meta-btn { min-width: 44px; justify-content: center; }
+  .tab, .feed-head .segment { min-height: 44px; }
+  /* `.tag` 也当按钮用：对比页的选站、一句话反馈的「能用/挂了」都是它。
+     原来只覆盖 meta-btn/btn-small/text-btn/text-toggle，手机上这两处几乎点不中。 */
+  button.tag, a.tag, .chip { min-height: 44px; padding-block: 6px; }
+}
 
 /* 尊重系统减少动效偏好 */
 @media (prefers-reduced-motion: reduce) {

@@ -43,6 +43,16 @@
   .banner-frame { border-top-right-radius: var(--radius-large); }
 }
 .banner-placeholder { height: 100%; }
+/* 空库时的首屏说明：尺寸与轮播一样，横幅从「加载中」切到「没有横幅」时布局不动。 */
+.hero-intro {
+  display: flex; flex-direction: column; justify-content: center; gap: 14px;
+  height: 100%; padding: 32px 40px;
+  background: linear-gradient(150deg, #fff8f5 0%, #fffdfb 55%, #f7f4ee 100%);
+}
+.hero-intro-title { color: var(--ink); font-family: var(--font-serif); font-size: 26px; line-height: 1.35; }
+.hero-intro-title em { color: var(--red-deep); font-style: normal; }
+.hero-intro-body { max-width: 34em; color: var(--text-2); font-size: 14px; line-height: 1.75; }
+.hero-intro-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .banner { position: relative; height: 100%; overflow: hidden; }
 .banner-slide { position: absolute; inset: 0; visibility: hidden; opacity: 0; transition: opacity 600ms var(--ease), visibility 600ms; }
 .banner-slide.is-active { z-index: 1; visibility: visible; opacity: 1; }
@@ -237,6 +247,9 @@ select:hover { border-color: #cfc7bc; }
 .post-card:hover .post-title a { color: var(--red); }
 .post-rate { color: var(--red); font-size: 17px; font-weight: 500; line-height: 1.4; }
 .post-summary { display: -webkit-box; margin-top: 2px; color: var(--text-2); font-size: 14px; line-height: 1.7; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+/* 驳回理由：只在作者自己的列表里出现。和摘要不同，它在移动端**不隐藏**——
+   摘要可以省，但「为什么没通过」是作者最需要看到的一句话。 */
+.post-review-reason { margin-top: 6px; padding: 6px 10px; border-left: 3px solid var(--warn, #c98a00); border-radius: 4px; background: color-mix(in srgb, var(--warn, #c98a00) 8%, transparent); color: var(--text-2); font-size: 13px; line-height: 1.6; }
 .post-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: auto; padding-top: 4px; }
 .post-side { display: inline-flex; align-items: center; gap: 12px; margin-left: auto; color: var(--text-3); font-size: 13px; white-space: nowrap; }
 .post-source { max-width: 12em; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; transition: color 180ms var(--ease); }
@@ -342,6 +355,7 @@ a.post-source:hover { color: var(--red); }
   .post-title { margin-bottom: 4px; font-size: 16px; }
   .post-rate { margin-bottom: 5px; font-size: 15px; }
   .post-summary { display: none; }
+  .post-review-reason { grid-column: 2; }
   .post-foot { grid-column: 1 / -1; gap: 6px 8px; margin-top: 8px; padding-top: 0; }
   .post-foot .vote-ratio, .post-foot .post-source { display: none; }
   .post-side { gap: 8px; }
@@ -350,4 +364,18 @@ a.post-source:hover { color: var(--red); }
   .vote-btn { padding: 0 8px; }
   .meta-btn { min-height: 34px; }
   .side-block { padding-inline: 12px; }
+}
+
+/*
+ * 320px（iPhone SE 一代 / 小屏安卓）：
+ * 「排行榜 + 四个 tab + 查看更多」按常规字号加起来 344px，容器只有 300px，
+ * 整页会被撑出 46px 横向滚动；把它们塞进一行再裁切又会让「社区」「查看更多」
+ * 断在半个字上。这里改成两行：第一行标题 + 查看更多，第二行整排 tab。
+ */
+@media (max-width: 380px) {
+  .module-head, .feed-head { flex-wrap: wrap; padding-block: 6px; gap: 0 8px; }
+  .module-title, .feed-title { order: 1; }
+  .module-head .tabs, .feed-head .segmented { order: 3; flex: 1 0 100%; min-height: 40px; }
+  .module-more { order: 2; }
+  .tab, .feed-head .segment { min-height: 40px; padding: 0 10px; font-size: 14px; }
 }

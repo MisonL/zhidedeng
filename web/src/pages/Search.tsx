@@ -17,11 +17,19 @@ function SearchResults({ q }: { q: string }) {
       isEmpty={({ models, stations, posts }) => models.length + stations.length + posts.length === 0}
       empty={<section className="module page"><Empty title={`没有找到与“${q}”相关的内容`} /></section>}
     >
-      {({ models, stations, posts }) => (
+      {({ models, stations, posts, totals: serverTotals }) => {
+        // 老服务端/缓存响应可能没有 totals：退回数组长度，至少不白屏。
+        const totals = serverTotals ?? { models: models.length, stations: stations.length, posts: posts.length };
+        return (
+        // totals 才是命中总数：数组被截到 10 条，拿长度当总数会让标题写着
+        // 「模型 10」而实际命中 40 个。超过 10 条的组带一个「查看全部」入口。
         <>
           {models.length > 0 && (
             <section className="module page" aria-labelledby="result-models">
-              <h2 className="section-title" id="result-models">模型 <span className="num hint">{models.length}</span></h2>
+              <h2 className="section-title" id="result-models">
+                模型 <span className="num hint">{totals.models}</span>
+                {totals.models > models.length && <Link className="section-more" to={`/models?q=${encodeURIComponent(q)}`}>查看全部</Link>}
+              </h2>
               <ul className="model-grid">
                 {models.map((model) => {
                   const owner = vendorBySlug.get(model.vendor);
@@ -42,18 +50,26 @@ function SearchResults({ q }: { q: string }) {
           )}
           {stations.length > 0 && (
             <section className="module page" aria-labelledby="result-stations">
-              <h2 className="section-title" id="result-stations">中转站 <span className="num hint">{stations.length}</span></h2>
+              <h2 className="section-title" id="result-stations">
+                中转站 <span className="num hint">{totals.stations}</span>
+                {totals.stations > stations.length && <Link className="section-more" to={`/stations?q=${encodeURIComponent(q)}`}>查看全部</Link>}
+              </h2>
               <div className="card-list">{stations.map((station) => <StationCard key={station.slug} station={station} />)}</div>
             </section>
           )}
           {posts.length > 0 && (
             <section className="module page" aria-labelledby="result-posts">
-              <h2 className="section-title" id="result-posts">文章 <span className="num hint">{posts.length}</span></h2>
+              <h2 className="section-title" id="result-posts">
+                文章 <span className="num hint">{totals.posts}</span>
+                {/* 文章没有独立的搜索列表页：只说明「还有更多」，不给死链。 */}
+                {totals.posts > posts.length && <span className="hint">（仅显示前 {posts.length} 篇）</span>}
+              </h2>
               <div className="card-list">{posts.map((post) => <PostCard key={post.id} post={post} />)}</div>
             </section>
           )}
         </>
-      )}
+        );
+      }}
     </AsyncView>
   );
 }

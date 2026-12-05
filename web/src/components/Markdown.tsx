@@ -9,7 +9,10 @@ export default function Markdown({ children }: { children: string }) {
         remarkPlugins={[remarkGfm]}
         components={{
           a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" />,
-          table: ({ node: _node, ...props }) => <div className="table-scroll"><table {...props} /></div>,
+          // tabIndex：横向溢出的表格/代码块在手机上要能滑，键盘用户也必须能聚焦
+          // 后用方向键滚动，否则这块内容对纯键盘操作完全不可达（axe 2.1.1）。
+          table: ({ node: _node, ...props }) => <div className="table-scroll" tabIndex={0} role="region" aria-label="表格（可横向滚动）"><table {...props} /></div>,
+          pre: ({ node: _node, ...props }) => <pre tabIndex={0} {...props} />,
         }}
       >
         {children}
