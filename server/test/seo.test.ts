@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -49,12 +49,29 @@ describe('服务端 SEO', () => {
     expect(html.match(/name="description"/g)).toHaveLength(1);
   });
 
-  it('认不出的路径回落到站点级 meta', async () => {
-    const html = await (await server.app.request('/no-such-page')).text();
-    expect(html).toContain('<title>什么值得蹬</title>');
-    expect(meta(html, 'og:type')).toBe('website');
-    expect(meta(html, 'robots')).toBeNull();
+  it('不存在的地址回 404 且不进索引，正文仍是 SPA 壳子（用户看到站内 404 页）', async () => {
+    // 软 404 是真实问题：单页应用对任何地址都回 200 + index.html，搜索引擎会把
+    // `/stations/打错的slug`、`/no-such-page` 当成「和首页一样」的可索引页面。
+    const response = await server.app.request('/no-such-page');
+    expect(response.status).toBe(404);
+    const html = await response.text();
+    expect(html).toContain('页面不存在');
+    expect(meta(html, 'robots')).toBe('noindex, follow');
+    // canonical 指回首页：指向一个不存在的地址只会制造更多无效 URL。
     expect(canonical(html)).toBe('https://example.test/');
+  });
+
+  it('详情路由的 slug 不存在时也是 404，存在时仍是 200', async () => {
+    const missing = await server.app.request('/stations/no-such-station');
+    expect(missing.status).toBe(404);
+    expect(meta(await missing.text(), 'robots')).toBe('noindex, follow');
+
+    const existing = await server.app.request('/stations/whale-demo');
+    expect(existing.status).toBe(200);
+    // 列表页与入口页永远是 200：它们是正常入口，不是 404。
+    for (const path of ['/', '/stations', '/models', '/rank', '/compare', '/docs', '/login']) {
+      expect((await server.app.request(path)).status, path).toBe(200);
+    }
   });
 
   it('站内用户写的已发布文章可索引；投稿与采集来的带 noindex', async () => {
@@ -226,12 +243,30 @@ describe('服务端 SEO', () => {
     server.store.markRemoved('post', id, new Date().toISOString());
   });
 
+  it('前端每一条路由都不会被误判成 404', async () => {
+    // 服务端不知道前端路由表，只能靠 seo.ts 里那份映射判断「这条地址该不该 404」。
+    // 两边一旦漂移，新增页面就会对搜索引擎返回 404（用户能打开、爬虫却收到
+    // 错误状态）。这里直接把 App.tsx 里的 path 抽出来逐个验证。
+    const routes = [...readFileSync(join(import.meta.dirname, '../../web/src/App.tsx'), 'utf8')
+      .matchAll(/path="([^"]+)"/g)].map(match => match[1]!).filter(path => path !== '*');
+    expect(routes.length).toBeGreaterThan(15);
+    for (const route of routes) {
+      // 通配段换成任意值即可：这里验的是「路由存在」，不是对象存在。
+      const path = '/' + route.replace(/:\w+/g, 'sample').replace(/\/$/, '');
+      const response = await server.app.request(path);
+      // 详情页的 sample 对象不存在 → 404 是正确的；但列表/入口页必须 200。
+      const isDetail = route.includes(':');
+      expect(response.status, `${route} -> ${path}`).toBe(isDetail ? 404 : 200);
+    }
+  });
+
   it('畸形百分号编码不返回 500', async () => {
     // decodeURIComponent('%E0%A4%A') 抛 URIError。那是 400 级的输入错误，
     // 不该变成 500——不能因为有人在地址栏乱敲就整站报错。
     for (const path of ['/posts/%E0%A4%A', '/stations/%FF%FE', '/models/%ZZ']) {
       const response = await server.app.request(path);
-      expect([200, 400]).toContain(response.status);
+      // 解不出来就等于「这条地址没有对应内容」：404 也算正确处理，只要不是 500。
+      expect([400, 404]).toContain(response.status);
     }
   });
 

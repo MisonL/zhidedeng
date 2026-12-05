@@ -101,7 +101,10 @@ export function mountWeb<E extends Env>(
     for (const [name, value] of SECURITY_HEADERS) headers[name] = value;
     // HEAD 不需要正文，但 Hono 的 body 类型不收 null：给空串。
     // content-length 由 c.body 按实际字符串重新算（不要手动设）。
-    return c.body(c.req.method === 'HEAD' ? '' : html, 200, headers);
+    // 状态码跟着 meta 走：不存在的地址要回 404，否则搜索引擎会把一堆打错的
+    // URL 当成「和首页一样的可索引页面」（软 404）。正文仍是 SPA 壳子，
+    // 用户看到的依旧是站内的「页面不存在」。
+    return c.body(c.req.method === 'HEAD' ? '' : html, meta.status ?? 200, headers);
   });
 }
 

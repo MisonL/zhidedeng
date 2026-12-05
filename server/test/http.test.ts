@@ -56,4 +56,4 @@ it('starts the native HTTP entry with PORT and DB_PATH overrides, serves writes,
   }
   expect(child.exitCode).toBe(0);
   // 同上：起真实 HTTP 子进程，负载高时需要更久。
-}, 120_000);
+}, 300_000);

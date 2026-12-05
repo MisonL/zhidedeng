@@ -25,6 +25,15 @@ export interface SeoMeta {
   type: 'website' | 'article';
   /** 不该被索引的页面（演示数据、未核实内容）带 noindex。 */
   noindex?: boolean;
+  /**
+   * HTTP 状态码。默认 200，只有「这条路径在前端也渲染成 404」时才给 404。
+   *
+   * 为什么要区分：单页应用对不存在的地址照样返回 index.html，状态码也是 200，
+   * 搜索引擎会把 `/stations/打错的slug` 当成一个「和首页内容相同」的可索引页面
+   * （软 404）。这里把状态码和 robots 一起改，页面仍然正常渲染（用户看到的是
+   * 站内 404 页），只是不再被当成有效内容收录。
+   */
+  status?: 404;
 }
 
 /**
@@ -45,6 +54,9 @@ const LISTING_PAGES = new Map<string, SeoMeta>([
   ['/register', { title: `注册 · ${SITE_NAME}`, description: DEFAULT_DESCRIPTION, path: '/register', type: 'website', noindex: true }],
   ['/submit', { title: `投稿 · ${SITE_NAME}`, description: DEFAULT_DESCRIPTION, path: '/submit', type: 'website', noindex: true }],
   ['/me', { title: `我的 · ${SITE_NAME}`, description: DEFAULT_DESCRIPTION, path: '/me', type: 'website', noindex: true }],
+  // 商务合作是静态页，但没有这一条就会被「认不出的路径」判成 404——
+  // 前端路由表新增页面时必须同步这里，seo.test.ts 里有覆盖测试兜底。
+  ['/business', { title: `商务合作 · ${SITE_NAME}`, description: '合作方式与联系方式；没有公开联系方式时说明暂未开通。', path: '/business', type: 'website' }],
 ]);
 
 const escapeHtml = (value: string) => value
@@ -81,6 +93,24 @@ function decodeSegment(segment: string): string | null {
  */
 const indexablePost = (post: PostRecord) => post.status === 'approved' && post.source === 'user';
 const indexableStation = (station: { source?: string }) => station.source !== 'demo';
+
+/**
+ * 前端存在、但没有对应的真实内容时的 meta：标题说是 404，状态码 404，不进索引。
+ *
+ * `path` 仍给根路径，canonical 指回首页——指向一个不存在的地址只会制造更多
+ * 无效 URL。
+ */
+const notFoundMeta = (): SeoMeta => ({
+  title: `页面不存在 · ${SITE_NAME}`,
+  description: '这条地址没有对应的内容，可以从中转站库或模型库重新找。',
+  path: '/',
+  type: 'website',
+  noindex: true,
+  status: 404,
+});
+
+/** 只有详情页才有「地址存在但对象不在」这种情况；列表页永远 200。 */
+const DETAIL_SECTIONS = new Set(['stations', 'models', 'posts', 'u']);
 
 export function pageMeta(store: Store, path: string): SeoMeta {
   const segments = path.split('?')[0].split('/').filter(Boolean);
@@ -137,12 +167,21 @@ export function pageMeta(store: Store, path: string): SeoMeta {
     }
   }
 
+  // 详情路由却查不到对象：必须在「列表页兜底」**之前**返回 404，
+  // 否则 `/stations/打错的slug` 会命中 `/stations` 的列表页 meta 变成 200。
+  if (DETAIL_SECTIONS.has(section) && slug) return notFoundMeta();
+
   // 列表页与登录后页面：canonical 必须自指。全指首页会让搜索引擎把 /stations、
   // /rank 这些页面当成首页的重复内容，等于白做；标题也各给各的，别都是站点名。
   const known = LISTING_PAGES.get(`/${section ?? ''}`);
   if (known) return known;
 
-  return { title: SITE_NAME, description: DEFAULT_DESCRIPTION, path: '/', type: 'website' };
+  // 走到这里说明没有匹配到真实内容：
+  // - 详情路由（/stations/x、/posts/x）但对象不存在；
+  // - 或者第一段根本不是站内路由。
+  // 两种情况前端都渲染「页面不存在」，状态码与 noindex 要跟着一致。
+  if (section === '') return { title: SITE_NAME, description: DEFAULT_DESCRIPTION, path: '/', type: 'website' };
+  return notFoundMeta();
 }
 
 /**
