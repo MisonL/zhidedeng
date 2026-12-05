@@ -205,7 +205,8 @@ textarea { display: block; resize: vertical; line-height: 1.6; }
 .method { display: inline-block; min-width: 50px; margin-right: 8px; padding: 0 5px; border-radius: 3px; color: #fff; font: 700 11px/18px var(--font-num); text-align: center; }
 .method-get { background: #2f7d6b; }
 .method-post, .method-delete { background: var(--red); }
-.method-put { background: #d9722b; }
+/* 原来的 #d9722b 上压白字只有 3.29:1（11px 小字，AA 要 4.5）；#ad5a1a 是 4.94:1。 */
+.method-put { background: #ad5a1a; }
 .method-patch { background: #7a4fc9; }
 .docs-params { color: var(--text-2); font-size: 12px; }
 

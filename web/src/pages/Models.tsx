@@ -124,7 +124,7 @@ export function ModelDetailPage() {
                   // 所以这里可能为空——说清楚「为什么空」，别让人以为没加载。
                   ? <Empty title="暂时没有可展示的报价" hint="演示站的虚构报价在有真实报价时不参与对比。" />
                   : (
-                    <div className="table-scroll">
+                    <div className="table-scroll" tabIndex={0} role="region" aria-label="报价明细（可横向滚动）">
                       <table className="data-table">
                         <thead><tr><th>中转站</th><th>倍率</th><th>计价口径</th><th>报价时间</th><th>可用率</th><th>首 token 延迟</th><th>状态</th><th><span className="sr-only">操作</span></th></tr></thead>
                         <tbody>

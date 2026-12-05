@@ -81,7 +81,7 @@ export default function AgentTokens() {
       {activeCount !== undefined && <p className="hint">{activeCount}/5 个活跃凭证</p>}
       <AsyncView state={tokens} isEmpty={items => items.length === 0} empty={<Empty title="暂无 Agent 凭证" />}>
         {items => (
-          <div className="table-scroll">
+          <div className="table-scroll" tabIndex={0} role="region" aria-label="凭证列表（可横向滚动）">
             <table className="data-table agent-token-table" aria-label="Agent 凭证列表">
               <thead><tr><th>名称</th><th>前缀</th><th>创建时间</th><th>过期时间</th><th>最后使用</th><th>使用次数</th><th>状态</th><th>操作</th></tr></thead>
               <tbody>

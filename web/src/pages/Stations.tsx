@@ -139,7 +139,7 @@ export function StationDetailPage() {
               {station.offers.length === 0 ? (
                 <p className="state">这个站还没有可展示的报价。可以让提交者补充，或在「一句话反馈」里告诉我们。</p>
               ) : (
-              <div className="table-scroll">
+              <div className="table-scroll" tabIndex={0} role="region" aria-label="报价明细（可横向滚动）">
                 <table className="data-table data-table-compact">
                   <thead><tr><th>模型</th><th>厂商</th><th>倍率</th><th>计价口径</th><th>报价时间</th></tr></thead>
                   <tbody>

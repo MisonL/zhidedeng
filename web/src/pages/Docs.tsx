@@ -117,11 +117,11 @@ export default function Docs() {
           本站公开接口，全部 JSON，前缀 <code>/api</code>。接口返回演示数据和未经平台核实的群友提交，用 <code>source</code> 字段区分。所有倍率都是相对官方价的系数，不含绝对价格；可用率为 0~100 的百分数，没有实测数据的指标为 null，赞同比例为 0~1，时间为 ISO 字符串。
         </p>
       </header>
-      <pre className="code-block"><code>{EXAMPLE}</code></pre>
+      <pre className="code-block" tabIndex={0}><code>{EXAMPLE}</code></pre>
       {GROUPS.map((group) => (
         <div key={group.title}>
           <h2 className="section-title">{group.title}</h2>
-          <div className="table-scroll">
+          <div className="table-scroll" tabIndex={0} role="region" aria-label="接口参数（可横向滚动）">
             <table className="data-table docs-table">
               <thead><tr><th>接口</th><th>说明</th><th>参数</th></tr></thead>
               <tbody>

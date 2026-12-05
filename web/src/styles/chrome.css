@@ -13,7 +13,7 @@
 .search-form input::placeholder { color: var(--text-3); }
 .search-form:focus-within { box-shadow: 0 0 0 3px rgb(230 40 40 / 14%); }
 .search-form button {
-  flex: none; width: 100px; border: 0; background: var(--red-gradient); color: #fff;
+  flex: none; width: 100px; border: 0; background: var(--red-gradient-text); color: #fff;
   font-size: 20px; font-weight: 500; letter-spacing: 0.2em; text-indent: 0.2em;
   transition: filter 180ms var(--ease);
 }

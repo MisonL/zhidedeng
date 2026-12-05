@@ -131,7 +131,7 @@ export default function Compare() {
               {picked.length === 1 && <p className="hint">再选一个就能并排比较了。</p>}
 
               {picked.length > 0 && (
-                <div className="table-scroll">
+                <div className="table-scroll" tabIndex={0} role="region" aria-label="对比表（可横向滚动）">
                   <table className="data-table compare-table">
                     <thead>
                       <tr>
