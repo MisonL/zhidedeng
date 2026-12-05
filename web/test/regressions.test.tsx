@@ -10,6 +10,32 @@ import type { StubRequest } from './helpers';
 
 const stat = (label: string) => screen.getByText(label, { selector: 'dt' }).parentElement!;
 
+describe('内容不存在时的出口', () => {
+  it('详情页 404 给「回列表」而不是「重试」：对象不存在，重试永远没有结果', async () => {
+    stubApi({
+      'GET /api/stations/nope': () => apiError(404, 'NOT_FOUND', '中转站不存在'),
+      'GET /api/posts': page([]),
+    });
+    renderApp('/stations/nope');
+    expect(await screen.findByText('中转站不存在')).toBeInTheDocument();
+    expect(screen.getByText(/地址可能拼错了/)).toBeInTheDocument();
+    // 关键：不能再出现「重试」——它暗示「再点一次可能就好了」。
+    expect(screen.queryByRole('button', { name: '重试' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '回中转站库' })).toHaveAttribute('href', '/stations');
+  });
+
+  it('网络类错误仍然给「重试」', async () => {
+    stubApi({
+      'GET /api/stations/flaky': () => apiError(503, 'BUSY', '数据库繁忙，请重试'),
+      'GET /api/posts': page([]),
+    });
+    renderApp('/stations/flaky');
+    expect(await screen.findByText('数据库繁忙，请重试')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '回中转站库' })).not.toBeInTheDocument();
+  });
+});
+
 describe('首屏布局稳定性（CLS）', () => {
   it('骨架能按指定高度占位：内容到货时页脚不会被推出视口', () => {
     // 详情/列表页原来只有 3 行 16px 骨架（约 72px），内容到货后整页从 184px

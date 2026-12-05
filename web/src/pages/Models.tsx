@@ -97,7 +97,7 @@ export function ModelDetailPage() {
     <>
       <title>{`${state.data?.name ?? '模型详情'} · 什么值得蹬`}</title>
       <section className="module page">
-        <AsyncView state={state} skeleton={<Skeleton height={560} />}>
+        <AsyncView state={state} skeleton={<Skeleton height={560} />} missing={{ to: '/models', label: '回模型库' }}>
           {(model) => {
             const owner = vendorBySlug.get(model.vendor);
             return (

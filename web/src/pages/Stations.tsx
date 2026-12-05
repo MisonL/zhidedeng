@@ -107,7 +107,7 @@ export function StationDetailPage() {
         {notice}
       </p>
       <section className="module page">
-        <AsyncView state={state} skeleton={<Skeleton height={560} />}>
+        <AsyncView state={state} skeleton={<Skeleton height={560} />} missing={{ to: '/stations', label: '回中转站库' }}>
           {(station) => (
             <>
               <header className="page-head station-head">

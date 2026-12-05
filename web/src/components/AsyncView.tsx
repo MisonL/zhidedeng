@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
+import { ApiError } from '../api';
 
 export function Skeleton({ rows = 3, height }: { rows?: number; height?: number }) {
   return (
@@ -32,6 +33,11 @@ export function Empty({ title = '这里还没有内容', hint, action }: {
 
 interface AsyncViewProps<T> {
   state: { data?: T; error?: Error; reload: () => void };
+  /**
+   * 内容不存在时的出口。传了就按「不存在」处理（文案 + 返回入口），
+   * 而不是通用错误块里的「重试」——对象不存在，重试永远不会有结果。
+   */
+  missing?: { to: string; label: string };
   isEmpty?: (data: T) => boolean;
   skeleton?: ReactNode;
   empty?: ReactNode;
@@ -39,7 +45,19 @@ interface AsyncViewProps<T> {
 }
 
 /** 统一的加载、空、错误三态。 */
-export default function AsyncView<T>({ state, isEmpty, skeleton, empty: emptyFallback, children }: AsyncViewProps<T>) {
+export default function AsyncView<T>({ state, isEmpty, skeleton, empty: emptyFallback, missing, children }: AsyncViewProps<T>) {
+  // 404 与「网络抖动」是两件事：前者再点一百次也还是不存在。详情页把这类错误
+  // 单独渲染成出口（回列表），只有真的可能自愈的错误才给「重试」。
+  const notFound = state.error instanceof ApiError && state.error.code === 'NOT_FOUND';
+  if (notFound && missing) {
+    return (
+      <div className="state">
+        <p>{state.error!.message}</p>
+        <p className="hint">地址可能拼错了，或者内容已经下架。</p>
+        <Link className="btn btn-ghost" to={missing.to}>{missing.label}</Link>
+      </div>
+    );
+  }
   if (state.error) {
     return (
       <div className="state state-error">

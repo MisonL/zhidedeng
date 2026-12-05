@@ -50,7 +50,7 @@ export default function PostDetail() {
       <article className="module page article">
         {/* 文章详情加载完成前只有 3 行骨架，正文到货后整页被撑高 400px 以上，
             页脚跟着跳——实测 CLS 0.82。按正文最小高度占位。 */}
-        <AsyncView state={state} skeleton={<Skeleton height={560} />}>
+        <AsyncView state={state} skeleton={<Skeleton height={560} />} missing={{ to: '/community', label: '去社区看看' }}>
           {(post) => {
             const station = post.stationSlug ? stationBySlug.get(post.stationSlug) : undefined;
             const model = post.modelSlug ? modelBySlug.get(post.modelSlug) : undefined;
