@@ -6,7 +6,7 @@
   --red-deep: #c41d1d;
   --red-soft: #ffedeb;
   --red-wash: #fff6f4;
-  --red-gradient: linear-gradient(to left, #e62828, #ff5a3c);
+  --red-gradient: linear-gradient(to left, #e12626, #ff5a3c);
   /* 带白字的按钮用这一支渐变：原来浅端 #ff5a3c 上压白字只有 3.10:1，主按钮
      和搜索按钮的字都不到 AA 的 4.5。压到 #d2422a 后两端都 ≥4.61:1，观感几乎
      不变；纯装饰的进度条仍用上面那支更亮的。 */
