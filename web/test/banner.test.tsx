@@ -62,7 +62,7 @@ describe('Banner 轮播', () => {
   });
 
   it('首屏只加载第一张插画，其余等空闲再补', () => {
-    // 三张插画共 278KB，首屏只显示第一张。这里显式把 requestIdleCallback 定为
+    // 三张插画共 279,270 字节，首屏只显示第一张。这里显式把 requestIdleCallback 定为
     // 不可用，钉死走 1500ms 兜底那条路——不依赖 jsdom 有没有实现它。
     vi.useFakeTimers();
     vi.stubGlobal('requestIdleCallback', undefined);
@@ -91,7 +91,9 @@ describe('Banner 轮播', () => {
     const { unmount } = renderWithProviders(<BannerCarousel banners={banners} />);
 
     expect(callback, '没有排 requestIdleCallback，兜底路径被当成了主路径').not.toBeNull();
-    expect(options?.timeout).toBe(3000);
+    // 钉的是「上限早于自动播放的 5000ms」这个不变量，不是 3000 这个数。
+    expect(options?.timeout ?? 0).toBeGreaterThan(0);
+    expect(options?.timeout ?? 0).toBeLessThan(5000);
     expect(document.querySelectorAll('img.banner-image')).toHaveLength(1);
 
     act(() => { callback?.(); });
@@ -123,8 +125,9 @@ describe('Banner 轮播', () => {
   });
 
   it('切到哪张就一定有那张的插画，不靠空闲回调兜时序', () => {
-    // 后台标签页会把 requestIdleCallback/setTimeout 冻结掉，而自动播放的
-    // setInterval 还在推进 index：只靠空闲就会切到一张没有插画的横幅。
+    // 一次普通点击既不触发 pointerdown 也不触发 focus，等于「index 变了但四个补齐
+    // 信号一个都没来」——和自动播放对 index 做的事一样。切过去的那张必须已经在
+    // DOM 里，否则隐藏标签页（空闲回调被冻结）就会停在一张没有插画的横幅上。
     vi.useFakeTimers();
     vi.stubGlobal('requestIdleCallback', undefined);
     stubApi();
@@ -155,5 +158,20 @@ describe('Banner 轮播', () => {
 
     fireEvent.pointerDown(screen.getByRole('button', { name: '下一张' }));
     expect(document.querySelectorAll('img.banner-image')).toHaveLength(3);
+  });
+
+  it('看过的插画切走也不卸载，别把在途请求丢掉', () => {
+    // 补齐信号还一个都没到（不到 1500ms、没 pointerdown）就连点两次：第 1 张既不
+    // active 也没进 loaded 时会被卸载，浏览器把在途请求丢掉，回头再切回去要从零
+    // 重下 92KB——和这批「省字节」的目的正好相反。
+    vi.useFakeTimers();
+    vi.stubGlobal('requestIdleCallback', undefined);
+    stubApi();
+    renderWithProviders(<BannerCarousel banners={banners} />);
+    fireEvent.click(screen.getByRole('button', { name: '下一张' }));
+    fireEvent.click(screen.getByRole('button', { name: '下一张' }));
+
+    const srcs = Array.from(document.querySelectorAll('img.banner-image')).map(el => el.getAttribute('src'));
+    expect(srcs).toEqual(['/banners/whale.webp', '/banners/pedal.webp', '/banners/compass.webp']);
   });
 });

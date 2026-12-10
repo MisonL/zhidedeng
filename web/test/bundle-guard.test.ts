@@ -145,6 +145,9 @@ describe('首屏不带中文 webfont', () => {
     // CSS，所以落盘是 5 个文件、1 个 data URI）。留两格余量给字体包升级；
     // 引回中文 webfont 是 208 条、25 个文件起步，任何一条绕法都顶不住这个数。
     expect(result.fontFaces, `@font-face 条数超出预期：${result.fontFaces}`).toBeLessThanOrEqual(8);
+    // 小于 4KB 的子集会被 Vite 内联成 data URI，不进字体文件数——这条把被内联的那个
+    // 也钉住，否则「字体变少」可能只是从落盘变成内联。
+    expect(result.inlinedFonts, `内联字体数：${result.inlinedFonts}`).toBe(1);
     expect(result.fonts, `产物里的字体文件数超出预期：${result.fonts}`).toBeLessThanOrEqual(8);
     // 实测 84,216 字节（latin 那个 40KB 才会真下载）。1.7MB 的旧方案差着一个量级。
     expect(result.fontBytes, `字体总量回潮：${result.fontBytes}`).toBeLessThan(200_000);

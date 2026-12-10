@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import type { Banner } from '@zhidedeng/shared';
 import { useCarousel } from '../hooks';
@@ -12,34 +12,36 @@ export default function BannerCarousel({ banners }: { banners: Banner[] }) {
 
   // 三张插画共 279,270 字节，首屏只显示第一张，所以只有「正在看的那张」和已经补
   // 过的张挂 src：首屏少两个请求、少 203KB（pedal 91,816 + compass 111,148）。
-  // 剩下的等两个信号补齐——首张图 onLoad（说明带宽真有空）或主线程空闲（带 3s
-  // 上限），谁先到算谁；点箭头/圆点、键盘聚焦也会立刻补。
-  // 「正在看的一定做 src」是下面 `(active || loaded.has(slide))` 直接保证的，不依赖
-  // 任何时序：隐藏标签页里 requestIdleCallback 与 setTimeout 会被冻结或强节流，而
-  // 自动播放的 setInterval 还在推进 index，只靠空闲就会切到一张没有插画的横幅。
-  const [loaded, setLoaded] = useState<ReadonlySet<number>>(() => new Set([0]));
+  // 补齐有四个信号：首张图 onLoad（说明带宽真有空）、主线程空闲（带 3s 上限）、
+  // 点箭头/圆点或键盘聚焦、不支持空闲回调时的定时器兜底（Safari 与 iOS 上的微信、
+  // 钉钉、飞书 WebView 至今没有 requestIdleCallback，这条是它们的主路径）。
+  // 两条渲染保证，都不依赖时序：
+  //   1) `active`——index 一变，那张的 img 在同一次 commit 就出现，所以隐藏标签页
+  //      里空闲回调被冻结（而自动播放的 setInterval 还在推进）也不会切到空横幅；
+  //   2) 下面那个 [index] 的 effect 把它记进 loaded——看过一半就离开的张不会被卸载，
+  //      在途请求不会被浏览器丢弃、回头再切回来不用从零重下。
+  // 代价：首张 is-active 与挂载同时发生，Ken Burns 的 1.04→1 缓推在这一张上看不到。
+  const [loaded, setLoaded] = useState<ReadonlySet<number>>(() => new Set<number>());
   const total = banners.length;
-  // 长度放进 ref：effect 只在挂载时排一次期，不会因为父组件每次渲染给一个新数组
-  // 就把 3s 计时器清零重排（那样预加载能被无限推后，正是要防的事）。
-  const totalRef = useRef(total);
-  totalRef.current = total;
   const loadAll = () => setLoaded(prev => {
-    const size = totalRef.current;
-    if (prev.size === size) return prev;
+    if (prev.size >= total) return prev;
     const next = new Set<number>(prev);
-    for (let slide = 0; slide < size; slide++) next.add(slide);
+    for (let slide = 0; slide < total; slide++) next.add(slide);
     return next;
   });
   useEffect(() => {
+    setLoaded(prev => (prev.has(index) ? prev : new Set(prev).add(index)));
+  }, [index]);
+  useEffect(() => {
     if (typeof window.requestIdleCallback !== 'function') {
-      // Safari/iOS WKWebView（含微信、钉钉、飞书的 iOS 内置浏览器）至今没有
-      // requestIdleCallback，这条是它们的主路径，不是边角。
       const timer = window.setTimeout(loadAll, 1500);
       return () => window.clearTimeout(timer);
     }
     const handle = window.requestIdleCallback(loadAll, { timeout: 3000 });
     return () => window.cancelIdleCallback?.(handle);
-  }, []);
+    // 只按张数排期：父组件每次渲染给一个新数组是常态，拿数组当依赖会让 3s 计时器
+    // 被清零重排，忙页面上预加载能被无限推后。
+  }, [total]);
 
   return (
     <section className="banner" aria-label="首页推荐" {...hoverProps} onPointerDown={loadAll} onFocusCapture={loadAll}>
