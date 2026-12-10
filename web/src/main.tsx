@@ -1,5 +1,3 @@
-import '@fontsource-variable/noto-sans-sc';
-import '@fontsource-variable/noto-serif-sc';
 import '@fontsource-variable/jetbrains-mono';
 import './styles/base.css';
 import './styles/chrome.css';

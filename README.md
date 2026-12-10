@@ -364,7 +364,7 @@ journalctl -u zhidedeng-sync.service -n 100        # 看最近一次跑了什么
 - 中文口令的强度判定按长度与「明显规律」判，不按字符种类——中文口令的字符种类天然很少。
 - **文章列表把 `status='approved'` 下推给了 SQLite**（配表达式索引 `entities_post_approved`），所以待审/被拒的文章不再付 JSON 解析成本。实测 5000 篇：`getPosts(latest)` 276→209ms、`hot` 603→315ms、社区榜 625→163ms。但剩下的 200ms 是「取出 4548 行 + 逐行解析」的固有成本，要再降需要把标题/摘要/时间做成生成列，那仍要面对「老库没有这一列」的迁移问题。`getMyPosts` 仍走 `store.all('post')` 后按作者过滤（已配 `entities_post_author` 索引给计数用）。
 - **收藏与文章列表的「我的」页面已改成先分页再组装**：`getMyFavorites` 1000 收藏从 1565ms/6108 SQL 降到 85ms；`getMe` 的 `favoriteCount` 用一次 JOIN 数「目标仍可见」的收藏，279→21ms。注意 `readablePost` 认可「只在 submissions 里的自己的待审稿」，计数与列表必须共用这套判定，改动任一处都要同步另一边。
-- **首屏字体体积偏大**：字体按 `unicode-range` 切成 203 个 woff2（dist 里共 11MB），实测首屏只拉 23 个、共 790KB（`font-display: swap`，不阻塞 FCP）。要再小得做构建期字体子集化。gzip 已覆盖静态资源**与 API**（`compress()` 必须注册在任何路由之前，注册晚了只压得到之后的路由——上一版就漏了整个 `/api/*`）。
+- **响应压缩**：gzip 已覆盖静态资源**与 API**（`compress()` 必须注册在任何路由之前，注册晚了只压得到之后的路由——上一版就漏了整个 `/api/*`）。
 - **站点报价是整包替换**：提交一个已存在站点的 `offers` 会替换它现有的全部报价，没写的等于删掉。这是刻意设计（飞书全量同步要能反映「下架了哪些模型」），所以 `zdd` 提供了 `zdd station <slug>` 让提交前先看现有报价；审核台也会显示「报价将被整包替换为 N 条」和最低倍率变化。但**没有逐条增量的 API**。
 - **报价的计价口径现在有字段了，但历史数据全是「综合」**：`offers.basis` 取值 `blended`（输入输出混算）/ `input` / `output` / `package`，`offers.quotedAt` 记来源给出的报价时间（可为 null，表示来源没说）。老库启动时自动 `ALTER` 补列，老行按 `blended` 读，不回填。仍未做的是**同一站点的分口径拆行**：一个站点在一个模型上只能有一条报价，所以「输入 0.3、输出 0.9」这种双价只能登记成两条不同模型的报价，不能是同一模型的两行。要支持得改主键为 `(stationSlug, modelSlug, basis)`，以及配套的整包替换语义。`lowestRate`（卡片上的「低至」）只统计 `blended`，没有任何综合口径报价时返回 null 显示「暂无」——不拿局部价冒充整站最低价。
 - **全站待审熔断（200 条）只数用户侧渠道**（`agent` / `web`），不数飞书批次。飞书是受信通道，一次全量同步天然几百条；早先熔断数全渠道，同步刚跑完所有用户就被 `QUEUE_FULL` 挡住，要人工审完几百条才恢复。现在同步的量由批次审核流程消化，不再连累用户。代价是飞书队列可以无限堆积，靠同步侧自行分批。
@@ -393,7 +393,9 @@ journalctl -u zhidedeng-sync.service -n 100        # 看最近一次跑了什么
 ## 第三方素材
 
 - 厂商图标来自 [@lobehub/icons-static-svg](https://www.npmjs.com/package/@lobehub/icons-static-svg)，MIT 许可。
-- 字体通过 Fontsource 自托管 Noto Sans SC、Noto Serif SC 和 JetBrains Mono，均为 SIL Open Font License。
+- 数字与代码通过 [Fontsource](https://www.npmjs.com/package/@fontsource-variable/jetbrains-mono) 自托管 JetBrains Mono，SIL Open Font License。它按 `unicode-range` 分了 6 个语种子集（6 条 `@font-face`，其中 cyrillic-ext 只有 2KB、被 Vite 内联进 CSS，产物里是 5 个 woff2），实际只有 latin 那一个约 40KB 会下载。
+- 中文**用系统字体栈，不下载中文 webfont**。旧版基线（已经从依赖里删掉）：Noto Sans/Serif SC 按 `unicode-range` 切成 202 个分片，dist 里 11MB；在**容器形态**（Node 直出 HTTP/1.1，同域只有 6 个并发连接）下，首页一次观察拉到 29–35 个分片、约 1.7MB。单个分片服务端只要 7–14ms，但浏览器里每个要等 970ms 以上——30 多个字体请求把 JS/CSS/图片全挤到队尾。换成 `system-ui` + 苹方/雅黑（衬线落到宋体/思源宋体）后这些请求归零，CSS 从 272,082 降到 65,266 字节（未压缩；gzip 后 94,914 → 16,520）。
+  两点要说清：一，这套排队解释只对容器形态成立，`deploy/nginx-site.conf.template` 的 `listen 443 ssl http2` 那条 systemd+nginx 路径本来就是 HTTP/2，字体在那边不排 6 并发的队，但 1.7MB 的字节成本一样在，所以两种形态都该去掉。二，字形不再跨平台一致：AOSP 的系统字就是 Noto Sans/Serif CJK，与原方案同源；macOS/iOS 落到苹方与宋体，Windows 落到雅黑与宋体；国产 ROM（MIUI/ColorOS/OriginOS/HarmonyOS）多是各家自研黑体，也未必带中文衬线。首屏那几处 700/900 字重在只有 Regular 的族上会走合成加粗，换字体后要在 Windows/Android 真机复核横幅与封面排版。要找回中文品牌字体，最省事的是构建期把品牌那十几个字形子集化（woff2 约几 KB、单个 `@font-face`），而不是把整套分片搬回来。
 - 首页 Banner（`web/public/banners/`）是 AI 生成的插画。
 
 ## 许可证

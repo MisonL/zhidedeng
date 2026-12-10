@@ -30,6 +30,18 @@ interface BundleResult {
   files: number;
   bytes: number;
   markers: number;
+  /** 产物 CSS 的字节数（未压缩）。 */
+  cssBytes?: number;
+  /** 产物 CSS 里 @font-face 的条数（内联成 data URI 的也算）。 */
+  fontFaces?: number;
+  /** 被 Vite 内联进 CSS 的字体数（小于 4KB 的子集会走这条）。 */
+  inlinedFonts?: number;
+  /** 按文件名命中的 Noto SC 分片数。 */
+  cjkFonts?: number;
+  /** 整个 dist 递归下来的字体文件数。 */
+  fonts?: number;
+  /** 那些字体文件的字节数之和。 */
+  fontBytes?: number;
   /** 构建后 index.html 的 description，用来验证它就是 SITE_NOTICE。 */
   description?: string | null;
   error?: string;
@@ -43,9 +55,19 @@ function build(inject?: string): BundleResult {
   return JSON.parse(stdout) as BundleResult;
 }
 
+/**
+ * 不带注入的那次构建对下面所有用例都是同一份产物，缓存一次。
+ * 一次 vite build 实测约 19 秒，5 个用例各跑一遍就是把 CI 拉长一分半。
+ */
+let plain: BundleResult | null = null;
+function buildPlain(): BundleResult {
+  plain ??= build();
+  return plain;
+}
+
 describe('前端产物不含 zod', () => {
   it('真实构建的产物里没有 zod', () => {
-    const result = build();
+    const result = buildPlain();
     expect(result.error).toBeUndefined();
     expect(result.ok).toBe(true);
     expect(result.files).toBeGreaterThan(0);
@@ -66,7 +88,7 @@ describe('前端产物不含 zod', () => {
     // 这句话原来在 index.html 和 format.ts 各写一遍，改一处漏一处，
     // 出现过「页脚说三种来源、meta 只说两种」。现在源码里只有一份，
     // 这里锁住「注入确实发生了」——占位符没被替换时产物里会留着 %SITE_NOTICE%。
-    const result = build();
+    const result = buildPlain();
     expect(result.description).toBeTruthy();
     expect(result.description).not.toContain('%SITE_NOTICE%');
     const source = readFileSync(join(webRoot, 'src/format.ts'), 'utf8');
@@ -101,5 +123,39 @@ describe('前端产物不含 zod', () => {
     );
     expect(result.error).toBeUndefined();
     expect(result.markers).toBe(0);
+  }, 300_000);
+});
+
+describe('首屏不带中文 webfont', () => {
+  // 旧版基线：Noto Sans/Serif SC 被 Fontsource 按 unicode-range 切成 202 个分片，
+  // 容器形态（Node 直出 HTTP/1.1、同域 6 并发）下首页一次要拉 29–35 个、约 1.7MB，
+  // 把 JS/CSS/图片挤到队尾——单个分片服务端 7–14ms，浏览器里要等 970ms 以上。
+  // 中文因此改用系统字体栈，只留 JetBrains Mono 给数字。
+  // 这组守卫防的是有人为了「品牌一致」把 import 加回来：加回来的是 1.7MB 和三十个
+  // 请求，不是几十 KB。三个断言分开写，红的时候能直接看出是哪一类回潮。
+  it('产物里没有 Noto SC 分片', () => {
+    const result = buildPlain();
+    expect(result.error).toBeUndefined();
+    expect(result.cjkFonts, '产物里出现了 Noto SC 分片，中文 webfont 回潮了').toBe(0);
+  }, 300_000);
+
+  it('@font-face 只剩 JetBrains Mono 那几条，字体总量没涨回来', () => {
+    const result = buildPlain();
+    // 实测 6 条（6 个语种子集，其中 cyrillic-ext 只有 2,028 字节，被 Vite 内联进
+    // CSS，所以落盘是 5 个文件、1 个 data URI）。留两格余量给字体包升级；
+    // 引回中文 webfont 是 208 条、25 个文件起步，任何一条绕法都顶不住这个数。
+    expect(result.fontFaces, `@font-face 条数超出预期：${result.fontFaces}`).toBeLessThanOrEqual(8);
+    expect(result.fonts, `产物里的字体文件数超出预期：${result.fonts}`).toBeLessThanOrEqual(8);
+    // 实测 84,216 字节（latin 那个 40KB 才会真下载）。1.7MB 的旧方案差着一个量级。
+    expect(result.fontBytes, `字体总量回潮：${result.fontBytes}`).toBeLessThan(200_000);
+  }, 300_000);
+
+  it('CSS 停在几十 KB', () => {
+    const result = buildPlain();
+    // 实测 65,266 字节；引回中文 webfont 后是 272,082（多出的 207KB 就是那 202 个
+    // @font-face）。120K 这条线既容得下正常的样式增长，又放不过字体回潮。
+    // 注意这里量的是**未压缩**的 CSS 文本，gzip 后只有 16.5KB。
+    expect(result.cssBytes, `CSS 体积回潮：${result.cssBytes}`).toBeGreaterThan(0);
+    expect(result.cssBytes, `CSS 体积回潮：${result.cssBytes}`).toBeLessThan(120_000);
   }, 300_000);
 });

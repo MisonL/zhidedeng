@@ -7,7 +7,7 @@
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, basename } from 'node:path';
 
 const webRoot = process.argv[2];
 const inject = process.argv[3] ? Buffer.from(process.argv[3], 'base64').toString('utf8') : null;
@@ -32,6 +32,18 @@ try {
 
   const assets = join(work, 'dist/assets');
   const js = readdirSync(assets).filter((f) => f.endsWith('.js'));
+  const css = readdirSync(assets).filter((f) => f.endsWith('.css'));
+  // 字体要按整个 dist 递归数，只看 assets 会漏掉放进 public/ 的副本（那类文件被
+  // 原样复制到 dist 根，不带哈希，正是最容易悄悄回潮的一条路）。
+  const fontFiles = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (/\.(woff2?|ttf|otf)$/.test(entry.name)) fontFiles.push(full);
+    }
+  };
+  walk(join(work, 'dist'));
   let bytes = 0;
   let markers = 0;
   for (const file of js) {
@@ -41,11 +53,30 @@ try {
     // 用 zod 内部独有的标识，避免匹配到正常代码里的常见词
     markers += (text.match(/ZodError|_zod|invalid_type|unrecognized_keys|invalid_union/g) ?? []).length;
   }
+  // 首屏体积的两条硬线：CSS（曾经 272,082 字节，比现在多的那 207KB 就是 202 个
+  // 中文分片的 @font-face）和字体本身。中文 webfont 一旦被重新引回来，@font-face
+  // 的条数与字体字节数都会跳，下面的守卫就红——比只数 assets 目录里的文件名更稳，
+  // 因为改名、放 public、被 Vite 内联成 data URI 这三种绕法都会落到这两个数上。
+  let cssBytes = 0;
+  let fontFaces = 0;
+  let inlinedFonts = 0;
+  for (const file of css) {
+    const full = join(assets, file);
+    cssBytes += statSync(full).size;
+    const text = readFileSync(full, 'utf8');
+    fontFaces += (text.match(/@font-face/g) ?? []).length;
+    inlinedFonts += (text.match(/url\(data:font\//g) ?? []).length;
+  }
+  const fontBytes = fontFiles.reduce((sum, full) => sum + statSync(full).size, 0);
+  const cjkFonts = fontFiles.filter((full) => /^noto-(sans|serif)-sc/.test(basename(full))).length;
   // 顺手把 index.html 里注入后的 description 带出来：它是 SITE_NOTICE 常量的
   // 唯一副本，靠「页脚和 meta 说同一件事」这件事本身是有测试兜底的。
   const html = readFileSync(join(work, 'dist/index.html'), 'utf8');
   const description = /<meta name="description" content="([^"]*)"/.exec(html)?.[1] ?? null;
-  process.stdout.write(JSON.stringify({ ok: true, files: js.length, bytes, markers, description }));
+  process.stdout.write(JSON.stringify({
+    ok: true, files: js.length, bytes, markers, cssBytes, fontFaces, inlinedFonts,
+    cjkFonts, fonts: fontFiles.length, fontBytes, description,
+  }));
 } catch (error) {
   process.stdout.write(JSON.stringify({ ok: false, error: String(error).slice(0, 500) }));
 } finally {

@@ -32,9 +32,20 @@
   --shadow: 0 1px 2px rgb(74 52 30 / 5%), 0 8px 24px -14px rgb(74 52 30 / 12%);
   --shadow-raised: 0 2px 4px rgb(74 52 30 / 6%), 0 18px 36px -14px rgb(74 52 30 / 22%);
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
-  /* 衬线只留给品牌：站名、印章感的首字和封面里的装饰字。界面标题一律用黑体。 */
-  --font-serif: 'Noto Serif SC Variable', 'Noto Serif SC', 'Songti SC', serif;
-  --font-sans: 'Noto Sans SC Variable', 'Noto Sans SC', 'PingFang SC', sans-serif;
+  /* 中文走系统字体栈，不再拉 webfont。旧版基线：Noto Sans/Serif SC 被 Fontsource
+     按 unicode-range 切成 202 个分片（dist 里 11MB），容器形态（Node 直出 HTTP/1.1、
+     同域只有 6 个并发连接）下首页一次要拉 29–35 个分片、约 1.7MB，把 JS/CSS/图片
+     全挤到队尾——单个分片服务端只要 7–14ms，浏览器里却要等 970ms 以上。去掉后这些
+     请求归零，CSS 从 272,082 降到 65,221 字节（少的 207KB 就是那 202 个 @font-face，
+     未压缩；gzip 后是 94,914→16,520）。
+     代价是字形不再跨平台一致：AOSP 的系统字就是 Noto Sans/Serif CJK，与原方案同源；
+     macOS/iOS 落到苹方与宋体，Windows 落到雅黑与宋体（宋体即衬线，站名的印章味还在），
+     国产 ROM（MIUI/ColorOS/OriginOS/HarmonyOS）多是各家自研黑体、且不一定有中文衬线。
+     首屏那几处 font-weight 700/900 在只有 Regular 的族上会走合成加粗，属于这次改动
+     换来的已知取舍，换字体后要在 Windows/Android 真机复核横幅与封面的排版。
+     衬线只留给品牌：站名、印章感的首字和封面里的装饰字。界面标题一律用黑体。 */
+  --font-serif: 'Songti SC', 'Noto Serif CJK SC', 'Source Han Serif SC', 'Noto Serif SC', SimSun, STSong, serif;
+  --font-sans: system-ui, -apple-system, 'PingFang SC', 'Heiti SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Source Han Sans SC', 'Noto Sans SC', sans-serif;
   --font-num: 'JetBrains Mono Variable', 'SF Mono', ui-monospace, monospace;
   --z-flyout: 20;
   --z-nav: 30;
