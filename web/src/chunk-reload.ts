@@ -7,10 +7,25 @@
  * 「这个页面出错了」。拆包之前这些页面都在首屏包里，同样场景不会挂。
  *
  * Vite 在动态 import 预载失败时会派发 `vite:preloadError`。这里拦下来整页刷一次，
- * 让用户拿到新入口。用 sessionStorage 打标防死循环：断网时刷新也一样失败，不能让页面
- * 无限自刷——标记只在这一轮生效，页面正常起来（load 事件）就清掉，下次发版还能救。
+ * 让用户拿到新入口。两个防呆：
+ *
+ * 1. **10 秒冷却**：不用 load 事件清标记。深链到一个本身就坏掉的分片时，load 可能
+ * 早于分片失败发生；按 load 清标会变成「坏分片 → 刷新 → 又坏 → 再刷」的死循环。
+  * 冷却期内不再刷，让 ErrorBoundary 给用户看错误页。
+ * 2. **预取豁免**：`prefetch.ts` 在悬停时提前取重分片，那是后台行为，用户还没导航。
+  * 它失败时不能刷新——用户可能正在填表，没点任何东西就丢掉输入。
  */
 const FLAG = 'zdd:chunk-reload';
+const COOLDOWN_MS = 10_000;
+
+/** 预取期间为 true，chunk-reload 的事件处理器会跳过这段时间的失败。 */
+let prefetching = false;
+
+/** 预取专用的包装：期间发生的 preloadError 不算「用户正在导航时分片没了」。 */
+export function withoutReload<T>(load: () => Promise<T>): Promise<T> {
+  prefetching = true;
+  return load().finally(() => { prefetching = false; });
+}
 
 /** 返回卸载函数，方便测试。重复安装是幂等的（同一个 window 上只挂一次）。 */
 export function installChunkReload(
@@ -21,15 +36,15 @@ export function installChunkReload(
     // 刻意**不** preventDefault：Vite 在 defaultPrevented 时不再把异常抛出去，
     // 那个动态 import 会 resolve 成 undefined——React.lazy 拿到一个非组件，报错
     // 位置离真因更远。刷新照发，异常照常冒到 ErrorBoundary 兜底。
-    if (win.sessionStorage.getItem(FLAG) === '1') return;
-    win.sessionStorage.setItem(FLAG, '1');
+    if (prefetching) return;
+    const last = Number(win.sessionStorage.getItem(FLAG) ?? 0);
+    const now = Date.now();
+    // 10s 冷却：坏掉的分片（不是发版窗口的短暂 404）连着失败时，只刷一次，
+    // 之后停在 ErrorBoundary，不要无限自刷。
+    if (now - last < COOLDOWN_MS) return;
+    win.sessionStorage.setItem(FLAG, String(now));
     reload();
   };
-  const onLoad = () => win.sessionStorage.removeItem(FLAG);
   win.addEventListener('vite:preloadError', onError);
-  win.addEventListener('load', onLoad);
-  return () => {
-    win.removeEventListener('vite:preloadError', onError);
-    win.removeEventListener('load', onLoad);
-  };
+  return () => win.removeEventListener('vite:preloadError', onError);
 }

@@ -11,6 +11,7 @@
  *
  * 失败不抛出：预取只是提前量，真点下去 React.lazy 会再取一次。
  */
+import { withoutReload } from './chunk-reload';
 import { routeLoaders } from './routes';
 
 interface SaveDataNavigator extends Navigator { connection?: { saveData?: boolean } }
@@ -32,7 +33,9 @@ export function prefetchRoute(pathname: string): boolean {
     if (!pattern.test(pathname)) continue;
     if (started.has(index)) return false;
     started.add(index);
-    void load().catch(() => {});
+    // 用 withoutReload 包住：悬停只是后台预取，它失败时不能触发整页刷新
+    // （用户还没导航，可能正在填表），也不能把异常冒到 ErrorBoundary。
+    void withoutReload(load).catch(() => {});
     return true;
   }
   return false;

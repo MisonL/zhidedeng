@@ -11,12 +11,13 @@ import { afterEach, beforeEach, vi } from 'vitest';
 // 真实冷加载（真网络、真实分片请求）由 bundle-guard 的体积线和线上实测覆盖。
 await Promise.all(Object.values(routeLoaders).map((load) => load().catch(() => {})));
 
-// 等元素给 3s。预热之后单个断言还是可能被挤：CI 的 `vitest run` 默认并行跑 31 个
-// 文件、每个文件一个 jsdom，revision/review-fixes 这类「懒路由 + 一次取数」的用例
-// 在 1s 线上下飘（本地连跑两次一次 7 红一次 3 红，全是同一种超时）。
-// 3s 仍然远小于用例预算（vite.config.ts 的 testTimeout 20s），真坏掉的断言照样红，
-// 只是不再把「机器忙」判成「代码错」。
-configure({ asyncUtilTimeout: 3_000 });
+// 等元素给 6s。预热之后单个断言还是会被挤：CI 的 `vitest run` 默认并行跑 31 个
+// 文件、每个文件一个 jsdom，compare/review-fixes 这类「懒路由 + 一次取数」的用例
+// 在 3s 线上下飘（连跑两次一次全绿、一次 2 红，措辞不同但都是同一个等待）。
+// 6s 远小于用例预算（vite.config.ts 的 testTimeout 20s），真坏掉的断言照样红，
+// 只是不再把「机器忙」判成「代码错」。注意两边不能相等：相等时一次 waitFor
+// 就能吃掉整条用例的预算，报的是「Test timed out」而不是「没找到元素」。
+configure({ asyncUtilTimeout: 6_000 });
 beforeEach(() => {
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: false,
