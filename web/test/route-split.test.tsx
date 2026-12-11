@@ -1,7 +1,7 @@
 import { lazy } from 'react';
 import { Route, Routes } from 'react-router';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import Layout from '../src/components/Layout';
 import Business from '../src/pages/Business';
 import { makePost } from './fixtures';
@@ -83,6 +83,29 @@ describe('路由分包', () => {
   // 每条路由断言 document.title（各页面用 React 19 的 <title> 提升到 head）。
   // 只断言「main 里有东西」是不够的：lazy 映射写错（A 页映射成 B 页、命名导出写错
   // 兜底到别的组件）照样渲染出内容，但标题会不对。
+  // 分片彻底加载失败（发版窗口之外，例如坏分片/断网）：错误兜底只在 <main> 里，
+  // 顶栏导航不能一起被换掉，否则用户连走开的路径都没有。
+  it('分片 import 失败时进错误页，但顶栏导航还在', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const Broken = lazy(() => Promise.reject(new Error('chunk 404')));
+    stubApi();
+    renderWithProviders(
+      <Routes>
+        <Route element={<Layout />}>
+          <Route path="broken" element={<Broken />} />
+        </Route>
+      </Routes>,
+      '/broken',
+    );
+    try {
+      expect(await screen.findByText('这个页面出错了')).toBeInTheDocument();
+      expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument();
+      expect(screen.getByRole('banner')).toBeInTheDocument();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   const routes: ReadonlyArray<readonly [string, string, ('out' | undefined)?]> = [
     ['/', '什么值得蹬'],
     ['/models', '模型库'],

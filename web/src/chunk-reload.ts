@@ -17,6 +17,8 @@
  */
 const FLAG = 'zdd:chunk-reload';
 const COOLDOWN_MS = 10_000;
+/** 一个页面会话里最多自动刷几次。失败的是坏分片而不是发版窗口时，别无限救。 */
+const MAX_RELOADS = 2;
 
 /** 预取期间为 true，chunk-reload 的事件处理器会跳过这段时间的失败。 */
 let prefetching = false;
@@ -39,10 +41,13 @@ export function installChunkReload(
     if (prefetching) return;
     const last = Number(win.sessionStorage.getItem(FLAG) ?? 0);
     const now = Date.now();
-    // 10s 冷却：坏掉的分片（不是发版窗口的短暂 404）连着失败时，只刷一次，
-    // 之后停在 ErrorBoundary，不要无限自刷。
+    // 两道闸：10s 冷却挡住「连着失败」，会话次数上限挡住「每隔 10s 失败一次」。
+    // 超了就停在 ErrorBoundary——再刷也救不了，只会反复打断用户。
     if (now - last < COOLDOWN_MS) return;
+    const used = Number(win.sessionStorage.getItem(`${FLAG}:count`) ?? 0);
+    if (used >= MAX_RELOADS) return;
     win.sessionStorage.setItem(FLAG, String(now));
+    win.sessionStorage.setItem(`${FLAG}:count`, String(used + 1));
     reload();
   };
   win.addEventListener('vite:preloadError', onError);
