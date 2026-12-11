@@ -75,7 +75,8 @@ describe('投稿类型跟随 URL', () => {
     const created = makePost('new1');
     const fetchMock = stubApi({ 'POST /api/posts': created, 'GET /api/posts/new1': created });
     renderApp('/submit?kind=deal');
-    fireEvent.change(screen.getByLabelText('标题'), { target: { value: '写了一半' } });
+    // 投稿页现在是按需加载的分片：第一次渲染先是骨架，表单要等分片到达。
+    fireEvent.change(await screen.findByLabelText('标题'), { target: { value: '写了一半' } });
 
     fireEvent.click(screen.getByRole('link', { name: '写评测' }));
     expect(await screen.findByRole('radio', { name: '写评测' })).toBeChecked();
@@ -89,7 +90,7 @@ describe('投稿类型跟随 URL', () => {
     const created = makePost('new1');
     const fetchMock = stubApi({ 'POST /api/posts': created, 'GET /api/posts/new1': created });
     renderApp('/submit?kind=foo');
-    expect(screen.getByRole('radio', { name: '发爆料' })).toBeChecked();
+    expect(await screen.findByRole('radio', { name: '发爆料' })).toBeChecked();
 
     fireEvent.click(screen.getByRole('radio', { name: '写指南' }));
     expect(await screen.findByRole('radio', { name: '写指南' })).toBeChecked();

@@ -182,7 +182,7 @@ describe('投稿', () => {
     const fetchMock = stubApi({ 'POST /api/posts': created, 'GET /api/me/posts': page([created]) });
     renderApp('/submit?kind=review');
 
-    expect(screen.getByRole('radio', { name: '写评测' })).toBeChecked();
+    expect(await screen.findByRole('radio', { name: '写评测' })).toBeChecked();
     fireEvent.change(screen.getByLabelText('标题'), { target: { value: '我的新评测' } });
     fireEvent.change(screen.getByLabelText('摘要'), { target: { value: '一句话' } });
     fireEvent.change(screen.getByLabelText(/^正文/), { target: { value: '**详情**' } });

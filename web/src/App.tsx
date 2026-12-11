@@ -1,23 +1,40 @@
+import { lazy } from 'react';
 import { Route, Routes } from 'react-router';
 import ErrorBoundary from './components/ErrorBoundary';
 import Layout from './components/Layout';
-import Admin from './pages/Admin';
-import { Login, Register } from './pages/Auth';
-import FeedPage from './pages/Feeds';
-import Business from './pages/Business';
-import Docs from './pages/Docs';
-import Home from './pages/Home';
-import Me from './pages/Me';
-import { ModelDetailPage, Models } from './pages/Models';
-import NotFound from './pages/NotFound';
-import PostDetail from './pages/PostDetail';
-import PostEdit from './pages/PostEdit';
-import Rank from './pages/Rank';
-import Search from './pages/Search';
 import Author from './pages/Author';
-import Compare from './pages/Compare';
-import { StationDetailPage, Stations } from './pages/Stations';
-import Submit from './pages/Submit';
+import Home from './pages/Home';
+import { routeLoaders } from './routes';
+
+/*
+ * 路由分包：首屏包只留首页、作者页和 Layout，其余页面按需取分片。
+ *
+ * 首屏是最贵的一屏，而审核台（35KB）、个人中心（21KB）、Markdown 渲染器
+ * （162KB）这些只有进了某个页面才用得上。全量打进主包时首屏要下 615KB（本地 gzip
+ * 估算 185KB）；拆开后入口 250KB，加上它声明的 7 个 modulepreload 一共 334KB
+ * （估算 107.9KB）。数字口径和守卫见 test/bundle-guard.test.ts。
+ *
+ * Author 保持静态引入：它的 `authorPath` 被 AuthorName 等组件静态引用，本来就在
+ * 主包里。试过 lazy，构建直接告 INEFFECTIVE_DYNAMIC_IMPORT（那个模块拆不出独立分片）。
+ */
+const FeedPage = lazy(routeLoaders.feeds);
+const Business = lazy(routeLoaders.business);
+const Docs = lazy(routeLoaders.docs);
+const Me = lazy(routeLoaders.me);
+const Models = lazy(() => routeLoaders.models().then(m => ({ default: m.Models })));
+const ModelDetailPage = lazy(() => routeLoaders.models().then(m => ({ default: m.ModelDetailPage })));
+const NotFound = lazy(routeLoaders.notFound);
+const PostDetail = lazy(routeLoaders.postDetail);
+const PostEdit = lazy(routeLoaders.postEdit);
+const Rank = lazy(routeLoaders.rank);
+const Search = lazy(routeLoaders.search);
+const Compare = lazy(routeLoaders.compare);
+const Stations = lazy(() => routeLoaders.stations().then(m => ({ default: m.Stations })));
+const StationDetailPage = lazy(() => routeLoaders.stations().then(m => ({ default: m.StationDetailPage })));
+const Submit = lazy(routeLoaders.submit);
+const Login = lazy(() => routeLoaders.auth().then(m => ({ default: m.Login })));
+const Register = lazy(() => routeLoaders.auth().then(m => ({ default: m.Register })));
+const Admin = lazy(routeLoaders.admin);
 
 export default function App() {
   return (

@@ -1,7 +1,22 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
+import { routeLoaders } from '../src/routes';
 import { afterEach, beforeEach, vi } from 'vitest';
 
+// 路由分包（批次 39）之后，页面内容第一次渲染是异步到的（分片 import 解析完才换成
+// 真内容）。这里在每个文件开头把分片模块预热一遍：CI 跑的是默认隔离，每个文件都有
+// 自己的模块表，第一次访问某个路由要现等 Vite 转译——冷机器上能超过 `findBy` 的
+// 默认 1s，变成「偶发红」。**不**用全局放宽 asyncUtilTimeout 来盖这件事：那会把
+// 300 多条 findBy/waitFor 的兜底一起放大，还会掩盖真正的时序问题。
+// 真实冷加载（真网络、真实分片请求）由 bundle-guard 的体积线和线上实测覆盖。
+await Promise.all(Object.values(routeLoaders).map((load) => load().catch(() => {})));
+
+// 等元素给 3s。预热之后单个断言还是可能被挤：CI 的 `vitest run` 默认并行跑 31 个
+// 文件、每个文件一个 jsdom，revision/review-fixes 这类「懒路由 + 一次取数」的用例
+// 在 1s 线上下飘（本地连跑两次一次 7 红一次 3 红，全是同一种超时）。
+// 3s 仍然远小于用例预算（vite.config.ts 的 testTimeout 20s），真坏掉的断言照样红，
+// 只是不再把「机器忙」判成「代码错」。
+configure({ asyncUtilTimeout: 3_000 });
 beforeEach(() => {
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: false,

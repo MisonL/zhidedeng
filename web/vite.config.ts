@@ -39,6 +39,11 @@ export default defineConfig({
     // 否则在 NODE_ENV=production 的 shell 里跑，react-dom 会载入生产版，
     // 没有 act()，所有渲染用例一起挂。
     env: { NODE_ENV: 'test' },
+    // 用例级兜底。RTL 的 asyncUtilTimeout 只兜「等元素」，它和 vitest 默认的
+    // testTimeout（5s）一样长时，等不到元素的用例会先被 vitest 杀掉，报的是
+    // 「Test timed out in 5000ms」——看不出是哪一步在等。路由分包之后首次渲染
+    // 要等 Vite 按需转译分片，冷机器/CI 上会更慢，所以这里给足 20s。
+    testTimeout: 20_000,
     setupFiles: './test/setup.ts',
     restoreMocks: true,
   },

@@ -44,10 +44,10 @@ async function confirmApproveAll() {
 }
 
 describe('审核台', () => {
-  it('没有密钥时只显示入口，不请求任何管理接口', () => {
+  it('没有密钥时只显示入口，不请求任何管理接口', async () => {
     const fetchMock = stubApi({});
     renderApp('/admin');
-    expect(screen.getByLabelText('管理密钥')).toBeInTheDocument();
+    expect(await screen.findByLabelText('管理密钥')).toBeInTheDocument();
     // 密钥是管理接口的唯一凭据，没填就不该发出请求。
     expect(fetchMock.mock.calls.some(([input]) => String(input).startsWith('/api/admin'))).toBe(false);
   });

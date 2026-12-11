@@ -171,6 +171,10 @@ a.tag:hover { background: var(--red-soft); color: var(--red-deep); }
 .skeleton-row:nth-child(3n) { width: 70%; }
 .skeleton-row:nth-child(3n + 1) { width: 88%; }
 @keyframes shimmer { to { background-position: -200% 0; } }
+/* 路由分片占位：撑个高度让分片到达时别整页跳（40vh 是估的，不是量出来的
+ * 防 CLS 值——只有深链/刷新这一种情况会看到它）。prefers-reduced-motion 由下面
+ * 那条全局 * 规则统一关动画，这里不再重复。 */
+.route-loading { min-height: 40vh; align-content: start; padding-top: 24px; }
 .load-more { display: grid; justify-items: center; gap: 8px; padding: 16px; border-top: 1px solid var(--line); }
 .load-more .btn { min-width: 160px; }
 .form-error { color: var(--red-deep); font-size: 13px; }

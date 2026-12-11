@@ -44,6 +44,29 @@ interface BundleResult {
   fontBytes?: number;
   /** 构建后 index.html 的 description，用来验证它就是 SITE_NOTICE。 */
   description?: string | null;
+  /** 入口分片的文件名。 */
+  entry?: string | null;
+  /** 首屏里入口 script 的个数（正常是 1，解析漏了就是 0）。 */
+  entryFiles?: number;
+  /** 首屏里 modulepreload 的个数（正常是 7，解析漏了就是 0）。 */
+  preloadFiles?: number;
+  /** 首屏要下的 JS 分片数：入口 script + 它声明的 modulepreload。 */
+  firstScreenFiles?: number;
+  /** 首屏 JS 的未压缩字节数之和。 */
+  firstScreenBytes?: number;
+  /** 首屏 JS 逐个 gzip 后相加（本地估算值，不含响应头，不等于线上实测）。 */
+  firstScreenGzip?: number;
+  /** 首屏里除入口外最大的那个分片。 */
+  firstScreenLargest?: number;
+  /** 首屏 CSS（head 里那条渲染阻塞的样式表）的字节数。 */
+  firstScreenCssBytes?: number;
+  firstScreenCssGzip?: number;
+  /** 首屏分片文件名，失败时用来定位。 */
+  firstScreenNames?: string[];
+  /** 首屏 JS 文本里 markdown 相关字面量的命中数（应该恒为 0）。 */
+  firstScreenMarkdown?: number;
+  /** 首屏 JS 文本里「管理密钥」的命中数（审核台专属文案，应该恒为 0）。 */
+  firstScreenAdmin?: number;
   error?: string;
 }
 
@@ -76,12 +99,57 @@ describe('前端产物不含 zod', () => {
     // 审核台新增处置动作与「/docs 补全接口清单」）再涨约 4K，实测 595,364。
     // 批次 8（被拒稿重投入口 + 审核台自动通过常驻横幅）再涨约 1K，实测 600,286。
     // 之后几批（提交表单字段级报错、密码显示开关、凭证吊销二次确认）再涨约 12K，
-    // 实测 611,784；所以这里上调到 620K。仍远小于带 zod 的产物（且 markers 命中），
-    // 只在「合理新增了功能」时上调，并写明理由。
+    // 实测 611,784。
     //
-    // 真正的判据是上面两条（构建通过 + 没有 zod 标识），这条只是粗线。
-    expect(result.bytes).toBeLessThan(620_000);
+    // 批次 39 把路由拆成分片后，这个数**不再是首屏体积**：拆包会让共用模块在多个
+    // 分片里各留一份，总量从 614,799 变成 626,771（+12K），而首屏从 615K 掉到 334K。
+    // 所以这里只当「别失控」的粗线，首屏另立一条（见下一组用例）。
+    // 780K：一个正常的新页面连带共用模块约 25–35K，660K 只够一次迭代，红线会先于
+    // 首屏线变红，逼着要么继续拆（多 RTT）要么抬数字（守卫失效）——都不是想要的结果。
+    expect(result.bytes).toBeLessThan(780_000);
     expect(result.markers, '产物里出现了 zod 的内部标识').toBe(0);
+  }, 300_000);
+
+  it('首屏 JS 只有路由拆出来的那一份，重的东西都在分片里', () => {
+    // 批次 39 之前路由全是静态 import，首页要下 614,799 字节（本地 gzip 估算约 185K）：
+    // 审核台、个人中心、Markdown 渲染器（react-markdown + remark-gfm，162KB）
+    // 全都在首屏包里，谁也没在首页用到它们。「加载慢」的大头就是这一个包。
+    //
+    // 现在首屏 = 入口 script + 它声明的 modulepreload，实测 333,926 字节 /
+    // 107,904 gzip（8 个文件：入口 + 7 个预载），加上 head 里那条渲染阻塞的 CSS
+    // （65,334 / 16,441）一共约 124K gzip。测量命令：node web/test/bundle-check.mjs web
+    //
+    // 阈值定在 380K / 125K：这条守卫真正要抓的是「Markdown 或审核台被拽回主包」这种
+    // 160K 级的回潮，不是 20K 级的正常增长——余量留 12%（首屏）和 16%（gzip），
+    // 加一个首页区块不会红，把 162K 的渲染器塞回来必红（实测 615,192 越线）。
+    const result = buildPlain();
+    expect(result.error).toBeUndefined();
+    // 下界与上界一起上：只写上界时，index.html 解析漏掉一部分（Vite 改了属性顺序、
+    // 关了 modulePreload）会让体积「变小」从而白绿。实测入口 249,765 + 预载 83,xxx。
+    expect(result.entryFiles, '没从 index.html 找到入口 script').toBe(1);
+    expect(result.preloadFiles, '没从 index.html 找到 modulepreload').toBeGreaterThan(0);
+    expect(result.firstScreenBytes, `首屏 JS 回潮：${result.firstScreenBytes}`).toBeGreaterThan(300_000);
+    expect(result.firstScreenBytes, `首屏 JS 回潮：${result.firstScreenBytes}`).toBeLessThan(380_000);
+    expect(result.firstScreenGzip, `首屏 JS（gzip）回潮：${result.firstScreenGzip}`).toBeLessThan(125_000);
+    // CSS 在 head 里是渲染阻塞的，跟 JS 一起构成首屏真正的下载量。
+    expect(result.firstScreenCssBytes, `首屏 CSS 体积：${result.firstScreenCssBytes}`).toBeGreaterThan(0);
+    expect(
+      (result.firstScreenGzip ?? 0) + (result.firstScreenCssGzip ?? 0),
+      `首屏传输（JS + CSS，gzip 估算）回潮：${(result.firstScreenGzip ?? 0) + (result.firstScreenCssGzip ?? 0)}`,
+    ).toBeLessThan(140_000);
+    // 入口之外的首屏分片不该有大块头（当前最大是 react-router 的 37,655）：
+    // 这条抓「某个新依赖被打进预载」，体积总量可能只涨一点，但都是阻塞首屏的代码。
+    expect(result.firstScreenLargest, `首屏出现大分片：${result.firstScreenLargest}`).toBeLessThan(50_000);
+    // 至少入口 + 1 个预载：只匹配到入口就说明 HTML 解析漏了，那样体积会被少算。
+    expect(result.firstScreenFiles, `首屏分片数：${result.firstScreenFiles}`).toBeGreaterThanOrEqual(2);
+    // 单包时 == 1。这条抓「整体撤掉 lazy」，和上面两条互为兜底。
+    expect(result.files, `产物分片数：${result.files}`).toBeGreaterThanOrEqual(5);
+    expect(result.firstScreenFiles, `首屏分片数：${result.firstScreenFiles}`).toBeLessThan(result.files);
+    // 体积线管不了「这块代码是被谁带进来的」：把 Markdown 依赖塞回某个首屏组件，
+    // 只要总量没破线就能混过去。这两条按产物里的字面量数，直接钉住「不该在首屏」。
+    // markdown 命中的是 micromark/mdast 的内部字面量，审核台命中的是「管理密钥」。
+    expect(result.firstScreenMarkdown, '首屏分片里出现了 markdown 渲染器的代码').toBe(0);
+    expect(result.firstScreenAdmin, '首屏分片里出现了审核台的代码').toBe(0);
   }, 300_000);
 
   it('构建产物里的 description 就是 SITE_NOTICE，不是另一份手抄的文案', () => {
