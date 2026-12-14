@@ -132,9 +132,9 @@ describe('前端产物不含 zod', () => {
     expect(result.firstScreenBytes, `首屏 JS 回潮：${result.firstScreenBytes}`).toBeLessThan(380_000);
     expect(result.firstScreenGzip, `首屏 JS（gzip）回潮：${result.firstScreenGzip}`).toBeLessThan(125_000);
     // CSS 在 head 里是渲染阻塞的，跟 JS 一起构成首屏真正的下载量。
-    // 实测 60,982 / gzip 13,397。首屏 CSS 变小是 40 批的收益之一，这里给下界
-    // 防止样式表被意外拆丢（拆丢的话体积骤降、页面裸奔）。
-    expect(result.firstScreenCssBytes, `首屏 CSS 体积：${result.firstScreenCssBytes}`).toBeGreaterThan(50_000);
+    // 实测 60,982 / gzip 13,397。上界防回潮；下界只要「存在且非空」——
+    // 按路由拆 CSS 之后主 CSS 还会变小，那是对的方向，不该被红线挡住。
+    expect(result.firstScreenCssBytes, `首屏 CSS 体积：${result.firstScreenCssBytes}`).toBeGreaterThan(0);
     expect(result.firstScreenCssGzip, `首屏 CSS（gzip）回潮：${result.firstScreenCssGzip}`).toBeLessThan(20_000);
     expect(
       (result.firstScreenGzip ?? 0) + (result.firstScreenCssGzip ?? 0),
@@ -229,9 +229,11 @@ describe('首屏不带中文 webfont', () => {
     const result = buildPlain();
     // 实测 60,982 字节（第 40 批把 JetBrains Mono 的 @font-face 从 fontsource 的
     // index.css 换成自管子集后降了 4K；再早从 272,082 降下来是去中文 webfont）。
-    // 120K 这条线既容得下正常的样式增长，又放不过字体回潮。
-    // 注意这里量的是**未压缩**的 CSS 文本，gzip 后 13.4KB。
-    expect(result.cssBytes, `CSS 体积回潮：${result.cssBytes}`).toBeGreaterThan(50_000);
+    // 120K 这条线既容得下正常的样式增长，又放不过字体回潮——@font-face 一多，
+    // cssBytes 与 fontFaces 会一起红，两边互相印证。
+    // 注意这里量的是**未压缩**的 CSS 文本，gzip 后 13.4KB。没有下界：将来按路由
+    // 拆 CSS（懒页面样式各自成片）会让这个数变小，那是收益不是回潮。
+    expect(result.cssBytes, `CSS 体积回潮：${result.cssBytes}`).toBeGreaterThan(0);
     expect(result.cssBytes, `CSS 体积回潮：${result.cssBytes}`).toBeLessThan(120_000);
   }, 300_000);
 });
