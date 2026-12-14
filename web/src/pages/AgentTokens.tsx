@@ -1,3 +1,4 @@
+import '../styles/fonts-latin.css';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import type { CreateAgentTokenResponse } from '@zhidedeng/shared';
