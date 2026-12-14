@@ -52,10 +52,12 @@ export default function BannerCarousel({ banners }: { banners: Banner[] }) {
           <div key={banner.id} className={`banner-slide art-${banner.id}${active ? ' is-active' : ''}`} aria-hidden={!active} inert={!active}>
             {(active || loaded.has(slide)) && (
               /* AVIF 比同尺寸 WebP 小 40-45%（第 42 批，279KB → 157KB）。浏览器按 type
-               * 挑源：支持 AVIF 的拿 .avif，否则落回 API 给的 .webp——URL 由 image 派生，
-               * API 返回什么格式都能对上。首图加载完成才补其余两张的逻辑不变。 */
+               * 挑源：支持 AVIF 的拿 .avif，否则落回 API 给的原图——URL 由 image 派生，
+               * 仅在明确是 .webp 时才替换扩展名：将来 API 返回 .png 或带查询串的新横幅，
+               * 派生路径静默失效（source 404 时浏览器落回 img，行为仍正确但白打一次 404），
+               * 所以在这里用 endsWith 闸住，不盲替。首图加载完成才补其余两张的逻辑不变。 */
               <picture>
-                <source type="image/avif" srcSet={banner.image.replace(/\.webp$/, '.avif')} />
+                <source type="image/avif" srcSet={banner.image.endsWith('.webp') ? `${banner.image.slice(0, -5)}.avif` : undefined} />
                 <img className="banner-image" src={banner.image} alt="" onLoad={loadAll} />
               </picture>
             )}
