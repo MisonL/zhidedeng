@@ -46,7 +46,7 @@
      衬线只留给品牌：站名、印章感的首字和封面里的装饰字。界面标题一律用黑体。 */
   --font-serif: 'Songti SC', 'Noto Serif CJK SC', 'Source Han Serif SC', 'Noto Serif SC', SimSun, STSong, serif;
   --font-sans: system-ui, -apple-system, 'PingFang SC', 'Heiti SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Source Han Sans SC', 'Noto Sans SC', sans-serif;
-  --font-num: 'JetBrains Mono Variable', 'SF Mono', ui-monospace, monospace;
+  --font-num: 'JetBrains Mono Subset', 'SF Mono', ui-monospace, monospace;
   --z-flyout: 20;
   --z-nav: 30;
   --z-toast: 50;

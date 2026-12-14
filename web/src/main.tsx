@@ -1,4 +1,4 @@
-import '@fontsource-variable/jetbrains-mono';
+import './styles/fonts.css';
 import './styles/base.css';
 import './styles/chrome.css';
 import './styles/home.css';

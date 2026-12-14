@@ -132,7 +132,10 @@ describe('前端产物不含 zod', () => {
     expect(result.firstScreenBytes, `首屏 JS 回潮：${result.firstScreenBytes}`).toBeLessThan(380_000);
     expect(result.firstScreenGzip, `首屏 JS（gzip）回潮：${result.firstScreenGzip}`).toBeLessThan(125_000);
     // CSS 在 head 里是渲染阻塞的，跟 JS 一起构成首屏真正的下载量。
-    expect(result.firstScreenCssBytes, `首屏 CSS 体积：${result.firstScreenCssBytes}`).toBeGreaterThan(0);
+    // 实测 60,982 / gzip 13,397。首屏 CSS 变小是 40 批的收益之一，这里给下界
+    // 防止样式表被意外拆丢（拆丢的话体积骤降、页面裸奔）。
+    expect(result.firstScreenCssBytes, `首屏 CSS 体积：${result.firstScreenCssBytes}`).toBeGreaterThan(50_000);
+    expect(result.firstScreenCssGzip, `首屏 CSS（gzip）回潮：${result.firstScreenCssGzip}`).toBeLessThan(20_000);
     expect(
       (result.firstScreenGzip ?? 0) + (result.firstScreenCssGzip ?? 0),
       `首屏传输（JS + CSS，gzip 估算）回潮：${(result.firstScreenGzip ?? 0) + (result.firstScreenCssGzip ?? 0)}`,
@@ -209,24 +212,26 @@ describe('首屏不带中文 webfont', () => {
 
   it('@font-face 只剩 JetBrains Mono 那几条，字体总量没涨回来', () => {
     const result = buildPlain();
-    // 实测 6 条（6 个语种子集，其中 cyrillic-ext 只有 2,028 字节，被 Vite 内联进
-    // CSS，所以落盘是 5 个文件、1 个 data URI）。留两格余量给字体包升级；
+    // 第 40 批起是两份：首屏子集（public/fonts，11.5KB，数字与倍率字符）+
+    // 完整 latin（40.4KB，跟着 Markdown 分片的 CSS，进文章页才下载）。
     // 引回中文 webfont 是 208 条、25 个文件起步，任何一条绕法都顶不住这个数。
     expect(result.fontFaces, `@font-face 条数超出预期：${result.fontFaces}`).toBeLessThanOrEqual(8);
-    // 小于 4KB 的子集会被 Vite 内联成 data URI，不进字体文件数——这条把被内联的那个
-    // 也钉住，否则「字体变少」可能只是从落盘变成内联。
-    expect(result.inlinedFonts, `内联字体数：${result.inlinedFonts}`).toBe(1);
+    // 两份都是落盘文件；子集要是被 Vite 内联成 data URI，就说明有人把它挪进 CSS 了，
+    // public/fonts 的缓存策略（3600s）会退化成跟着 CSS 走。
+    expect(result.inlinedFonts, `内联字体数：${result.inlinedFonts}`).toBe(0);
     expect(result.fonts, `产物里的字体文件数超出预期：${result.fonts}`).toBeLessThanOrEqual(8);
-    // 实测 84,216 字节（latin 那个 40KB 才会真下载）。1.7MB 的旧方案差着一个量级。
-    expect(result.fontBytes, `字体总量回潮：${result.fontBytes}`).toBeLessThan(200_000);
+    // 实测 51,908（子集 11.5K + latin 40.4K）。上限 65K：把完整版搬回首屏（+40K）
+    // 或者引回任何一个语种子集都会越线；正常加字体（再子集一个几 KB 的）不会。
+    expect(result.fontBytes, `字体总量回潮：${result.fontBytes}`).toBeLessThan(65_000);
   }, 300_000);
 
   it('CSS 停在几十 KB', () => {
     const result = buildPlain();
-    // 实测 65,266 字节；引回中文 webfont 后是 272,082（多出的 207KB 就是那 202 个
-    // @font-face）。120K 这条线既容得下正常的样式增长，又放不过字体回潮。
-    // 注意这里量的是**未压缩**的 CSS 文本，gzip 后只有 16.5KB。
-    expect(result.cssBytes, `CSS 体积回潮：${result.cssBytes}`).toBeGreaterThan(0);
+    // 实测 60,982 字节（第 40 批把 JetBrains Mono 的 @font-face 从 fontsource 的
+    // index.css 换成自管子集后降了 4K；再早从 272,082 降下来是去中文 webfont）。
+    // 120K 这条线既容得下正常的样式增长，又放不过字体回潮。
+    // 注意这里量的是**未压缩**的 CSS 文本，gzip 后 13.4KB。
+    expect(result.cssBytes, `CSS 体积回潮：${result.cssBytes}`).toBeGreaterThan(50_000);
     expect(result.cssBytes, `CSS 体积回潮：${result.cssBytes}`).toBeLessThan(120_000);
   }, 300_000);
 });

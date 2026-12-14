@@ -1,0 +1,32 @@
+/*
+ * JetBrains Mono 的首屏子集（11.5KB，可变轴 100-800 完整保留）。
+ *
+ * 原来引 @fontsource-variable/jetbrains-mono 的 index.css，产物里 5 个语种子集、
+ * latin 一个 40KB——首屏真正用它的只有数字和倍率（.num 的日期计数多半被
+ * base.css 的「辅助数字跟随正文黑体」规则拿走了），40KB 里 90% 是首屏用不到的字母。
+ *
+ * 子集字符集：0-9 - % . x m s : / · + ~ ( ) [ ] # _ 空格 e t o n k。
+ * 依据（首屏逐个查的渲染点）：
+ *   .num / cover-value：数字、-（日期）、%（可用率）、x（倍率）、.（小数）、
+ *                       「暂无」的中文回退系统栈
+ *   cover-meter：`首 token 420 ms` → t o k e n m s 数字空格（中文回退）
+ *   cover-strip：0.6x
+ * 预载方法标签 GET/POST、Agent Token 输入框、code 代码块都在懒页面/懒组件里，
+ * 用到字母时回退到后面那份系统等宽栈（SF Mono/Consolas）——11px 的小色块和代码块
+ * 的字形差异可以接受，换来的是首屏字体从 40KB 降到 11.5KB。
+ *
+ * 完整 latin 版留给文章页代码块：Markdown 组件懒加载时引 fonts-latin.css。
+ *
+ * 重新生成子集（改字符集后要跑，fonttools 装在 /tmp/fontenv 或任意 venv）：
+ *   pyftsubset node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2 \
+ *     --output-file=public/fonts/jetbrains-mono-num.woff2 --flavor=woff2 \
+ *     --text="0123456789-%.xms:/·+~()[]#_ etonkTOP" --layout-features='*'
+ * 生成后核对：fvar 轴（wght 100-800）还在、charset 覆盖上面列的所有渲染点。
+ */
+@font-face {
+  font-family: 'JetBrains Mono Subset';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url('/fonts/jetbrains-mono-num.woff2') format('woff2-variations');
+}

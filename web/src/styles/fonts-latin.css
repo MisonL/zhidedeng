@@ -1,0 +1,13 @@
+/*
+ * JetBrains Mono 完整 latin 版（40KB），只给文章页的代码块。
+ * 由 Markdown 组件（懒加载分片）import：进文章页才下载，不进首屏。
+ * 家族名与 fontsource 的一致，这样如果两份都在（理论上不会：subset 是首屏、
+ * 这份是懒页），浏览器按 unicode-range 匹配即可。
+ */
+@font-face {
+  font-family: 'JetBrains Mono Full';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url('../../node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2') format('woff2-variations');
+}
