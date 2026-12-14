@@ -1,0 +1,23 @@
+/* NotFound 页专属样式，由 src/pages/NotFound.tsx import。归属规则见 scripts/split-pages-css.py；改选择器归属后重跑。 */
+
+
+
+
+
+/* 404：印章当中间的 0，像一枚刚盖下去的章 */
+.notfound { display: grid; justify-items: center; padding-block: 56px 40px; text-align: center; }
+
+
+
+
+.notfound-art { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: 112px; font-weight: 800; line-height: 1; }
+
+
+
+
+.notfound-art img { width: 104px; height: 104px; transform: rotate(-8deg); animation: stamp 420ms var(--ease) 120ms backwards; }
+
+
+
+
+.notfound .page-title { margin-top: 20px; }

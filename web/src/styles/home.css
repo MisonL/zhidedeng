@@ -129,8 +129,10 @@
 }
 .user-avatar {
   flex: none; width: 72px; height: 72px; border-radius: 50%;
-  /* 首屏头像取自 Banner 插画里的小鲸鱼。 */
-  background: #cfdcf8 url('/banners/whale.webp') 45% 87% / 480px auto no-repeat;
+  /* 首屏头像取自 Banner 插画里的小鲸鱼。第 41 批起用预裁剪的 144x144（2x DPR）
+   * 专用小图（2.7KB），不再让 72px 的圆把整张 76KB 横幅插画按 1400px 解码——
+   * 生成方式见 public/banners/ 里同目录的来源说明。 */
+  background: #cfdcf8 url('/banners/whale-avatar.webp') center / 100% auto no-repeat;
   box-shadow: 0 0 0 2px #fff, 0 0 0 3px #d6e0f6;
 }
 .user-name { margin-top: 8px; color: var(--ink); font-size: 16px; font-weight: 700; line-height: 1.4; }
@@ -321,7 +323,7 @@ a.post-source:hover { color: var(--red); }
   /* 用户卡压成一条：头像、昵称、签到同一行，「我已经分享」留给个人页。 */
   .hero-grid > .user-card { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 0 10px; padding: 12px; border-top: 0; }
   .user-card > .skeleton, .user-card > .state { grid-column: 1 / -1; }
-  .user-avatar { grid-area: 1 / 1 / 3 / 2; width: 44px; height: 44px; background-size: 293px auto; }
+  .user-avatar { grid-area: 1 / 1 / 3 / 2; width: 44px; height: 44px; }
   .user-name { grid-area: 1 / 2; align-self: end; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .user-greeting { grid-area: 2 / 2; align-self: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* 已签到后按钮折成两行（已签到 / 连续 N 天），把宽度让给昵称。 */

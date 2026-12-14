@@ -1,3 +1,4 @@
+import '../styles/pages/Models.css';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';

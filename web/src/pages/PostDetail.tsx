@@ -1,3 +1,4 @@
+import '../styles/pages/PostDetail.css';
 import { Link, useParams } from 'react-router';
 import { api } from '../api';
 import AsyncView, { Skeleton } from '../components/AsyncView';

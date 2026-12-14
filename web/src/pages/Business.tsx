@@ -1,3 +1,4 @@
+import '../styles/pages/Business.css';
 import { api } from '../api';
 import { useAsync } from '../hooks';
 

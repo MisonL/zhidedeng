@@ -1,3 +1,4 @@
+import '../styles/pages/Search.css';
 import { Link, useSearchParams } from 'react-router';
 import { api } from '../api';
 import AsyncView, { Empty } from '../components/AsyncView';

@@ -1,0 +1,16 @@
+/* AgentTokens 页专属样式，由 src/pages/AgentTokens.tsx import。归属规则见 scripts/split-pages-css.py；改选择器归属后重跑。 */
+
+
+
+
+.agent-token-issued { max-width: 480px; margin-block: 16px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-small); background: var(--surface-warm); }
+
+
+
+
+.agent-token-issued input { font-family: var(--font-num); }
+
+
+
+
+.agent-token-table { min-width: 720px; }

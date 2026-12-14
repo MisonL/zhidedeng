@@ -1,0 +1,44 @@
+/* Models 页专属样式，由 src/pages/Models.tsx import。归属规则见 scripts/split-pages-css.py；改选择器归属后重跑。 */
+
+
+
+
+
+/* 筛选 */
+.chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+
+
+
+
+.chip-placeholder {
+  /* 与真 chip 同高同间距，只占位不显示内容：目录到货时高度不变，避免列表被推开。 */
+  width: 88px; height: 32px; border: 1px solid var(--line); background: var(--surface-warm);
+}
+
+
+
+
+.model-card .tags { margin-top: auto; }
+
+
+
+
+.detail-head { display: flex; align-items: flex-start; gap: 14px; }
+
+
+
+
+.detail-head .tags { margin-top: 8px; }
+
+
+
+
+.is-best { background: var(--red-wash); }
+
+
+
+
+.is-best .rate-cell::after {
+  content: '最低'; margin-left: 8px; padding: 0 5px; border-radius: 2px; background: var(--red); color: #fff;
+  font: 500 11px/16px var(--font-sans); letter-spacing: 0; vertical-align: 2px;
+}

@@ -1,3 +1,4 @@
+import '../styles/pages/Author.css';
 import { Link, useParams } from 'react-router';
 import { api } from '../api';
 import AsyncView, { Empty, LoadMore } from '../components/AsyncView';

@@ -1,3 +1,4 @@
+import '../styles/pages/Auth.css';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router';

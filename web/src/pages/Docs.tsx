@@ -1,3 +1,4 @@
+import '../styles/pages/Docs.css';
 import '../styles/fonts-latin.css';
 import { API_ROUTES } from '@zhidedeng/shared';
 import type { ApiRouteName } from '@zhidedeng/shared';

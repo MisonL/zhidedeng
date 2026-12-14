@@ -1,0 +1,87 @@
+/* Me 页专属样式，由 src/pages/Me.tsx import。归属规则见 scripts/split-pages-css.py；改选择器归属后重跑。 */
+
+
+
+
+.page-sub a, .me-tip a { color: var(--red); }
+
+
+
+
+
+/* 预设头像选择器与展示 */
+.avatar-picker { display: flex; flex-wrap: wrap; gap: 8px; }
+
+
+
+
+.avatar-option { display: inline-flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: none; cursor: pointer; font-size: 12px; color: var(--text-2); }
+
+
+
+
+.avatar-option.selected { border-color: var(--ink); color: var(--ink); background: var(--surface-warm); box-shadow: 0 0 0 1px var(--ink) inset; }
+
+
+
+
+
+/* 我的 */
+.me-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+
+
+
+
+.me-head-main { flex: 1 1 220px; min-width: 0; }
+
+
+
+
+.me-stats { display: flex; }
+
+
+
+
+.me-stats > div { padding-inline: 20px; text-align: center; }
+
+
+
+
+.me-stats > div + div { border-left: 1px solid var(--line); }
+
+
+
+
+.me-stats dt { color: var(--text-3); font-size: 12px; }
+
+
+
+
+.me-stats dd { color: var(--ink); font-size: 20px; font-weight: 700; }
+
+
+
+
+.tabs-page { margin: 0 -12px 4px; border-bottom: 1px solid var(--line); }
+
+
+
+
+.me-tip { margin-top: 12px; }
+
+
+
+
+
+/* 危险区域：视觉上要与上面的设置区分开，否则「注销」会混在保存按钮旁边被误点。 */
+.danger-zone { margin-top: 40px; padding: 18px 20px; border: 1px solid var(--line); border-radius: 10px; background: #fff9f9; }
+
+
+
+
+.danger-zone h2 { margin: 0 0 8px; font-size: 15px; }
+
+
+
+
+.danger-zone .hint { margin: 0 0 14px; line-height: 1.7; }
