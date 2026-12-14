@@ -5,6 +5,7 @@
 .page-title { color: var(--ink); font-size: 24px; font-weight: 700; line-height: 1.35; }
 
 .page-sub { color: var(--text-2); }
+.page-sub a { color: var(--red); }
 
 .section-title { margin: 24px 0 10px; color: var(--ink); font-size: 17px; font-weight: 700; line-height: 1.4; }
 
@@ -203,19 +204,13 @@ textarea { display: block; resize: vertical; line-height: 1.6; }
   .page { padding: 14px 12px; }
   .page-title { font-size: 21px; }
   .article { padding: 18px 14px; }
-  .article-title { font-size: 22px; }
-  .markdown { font-size: 15px; }
-  .notfound-art { font-size: 84px; }
-  .notfound-art img { width: 78px; height: 78px; }
-  .station-art { width: 72px; height: 72px; }
-  .station-head { gap: 12px; }
   .field-row { grid-template-columns: minmax(0, 1fr); gap: 0; }
-  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .filter-bar .inline-search, .inline-search { margin-left: 0; max-width: none; width: 100%; }
   .comments { padding-inline: 12px; }
   .comments .module-head { margin-inline: -12px; padding-inline: 12px; }
-  .tabs-page { margin-inline: -8px; }
-  .me-stats { width: 100%; }
-  .me-stats > div { flex: 1; padding-inline: 4px; }
   input:not([type='radio'], [type='search']), textarea, select { font-size: 16px; }
+
 }
+.model-card .tags { margin-top: auto; }
+.detail-head .tags { margin-top: 8px; }
+.filter-bar .inline-search { margin: 0 0 0 auto; }
+  .filter-bar .inline-search, .inline-search { margin-left: 0; max-width: none; width: 100%; }

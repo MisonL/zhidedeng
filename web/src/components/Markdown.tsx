@@ -1,4 +1,5 @@
 import '../styles/fonts-latin.css';
+import '../styles/pages/Markdown.css';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 

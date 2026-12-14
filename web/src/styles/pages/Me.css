@@ -3,7 +3,7 @@
 
 
 
-.page-sub a, .me-tip a { color: var(--red); }
+.me-tip a { color: var(--red); }
 
 
 
@@ -85,3 +85,9 @@
 
 
 .danger-zone .hint { margin: 0 0 14px; line-height: 1.7; }
+/* 移动端断点（与主 CSS 的 760px 断点一致）；基础规则之后追加，保证覆盖顺序。 */
+@media (max-width: 760px) {
+  .tabs-page { margin-inline: -8px; }
+  .me-stats { width: 100%; }
+  .me-stats > div { flex: 1; padding-inline: 4px; }
+}
