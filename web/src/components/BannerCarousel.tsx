@@ -22,6 +22,10 @@ export default function BannerCarousel({ banners }: { banners: Banner[] }) {
   //      在途请求不会被浏览器丢弃、回头再切回来不用从零重下。
   // 代价：首张 is-active 与挂载同时发生，Ken Burns 的 1.04→1 缓推在这一张上看不到。
   const [loaded, setLoaded] = useState<ReadonlySet<number>>(() => new Set<number>());
+  // AVIF 加载失败（有 .webp 却没生成同名 .avif——新横幅忘了编码就上线会这样）。
+  // <picture> 的 source 404 时浏览器**不会**落回 img（实测），横幅空白且 onLoad 不触发；
+  // 按横幅记录失败，降级成纯 img。恢复不需要：重新构建后新页面自然没有这个状态。
+  const [avifBroken, setAvifBroken] = useState<ReadonlySet<string>>(() => new Set<string>());
   const total = banners.length;
   const loadAll = () => setLoaded(prev => {
     if (prev.size >= total) return prev;
@@ -52,13 +56,25 @@ export default function BannerCarousel({ banners }: { banners: Banner[] }) {
           <div key={banner.id} className={`banner-slide art-${banner.id}${active ? ' is-active' : ''}`} aria-hidden={!active} inert={!active}>
             {(active || loaded.has(slide)) && (
               /* AVIF 比同尺寸 WebP 小 40-45%（第 42 批，279KB → 157KB）。浏览器按 type
-               * 挑源：支持 AVIF 的拿 .avif，否则落回 API 给的原图——URL 由 image 派生，
-               * 仅在明确是 .webp 时才替换扩展名：将来 API 返回 .png 或带查询串的新横幅，
-               * 派生路径静默失效（source 404 时浏览器落回 img，行为仍正确但白打一次 404），
-               * 所以在这里用 endsWith 闸住，不盲替。首图加载完成才补其余两张的逻辑不变。 */
+               * 挑源：支持 AVIF 的拿 .avif，否则落回 API 给的原图。派生只在明确是
+               * .webp 时做（.png/带查询串不盲替），且该横幅的 .avif 404 过一次就永久
+               * 降级为纯 img——source 404 浏览器不会自动回退（实测），横幅会空白，
+               * onLoad 也不触发，必须 onError 兜底。首图加载完成才补其余两张的逻辑不变。 */
               <picture>
-                <source type="image/avif" srcSet={banner.image.endsWith('.webp') ? `${banner.image.slice(0, -5)}.avif` : undefined} />
-                <img className="banner-image" src={banner.image} alt="" onLoad={loadAll} />
+                <source
+                  type="image/avif"
+                  srcSet={banner.image.endsWith('.webp') && !avifBroken.has(banner.id) ? `${banner.image.slice(0, -5)}.avif` : undefined}
+                />
+                <img
+                  className="banner-image" src={banner.image} alt="" onLoad={loadAll}
+                  onError={(event) => {
+                    const chosen = new URL(event.currentTarget.currentSrc ?? '', location.href).pathname;
+                    if (chosen.endsWith('.avif')) {
+                      setAvifBroken((prev) => new Set(prev).add(banner.id));
+                      setLoaded((prev) => { const next = new Set(prev); next.delete(slide); return next; });
+                    }
+                  }}
+                />
               </picture>
             )}
             <div className="banner-copy">
