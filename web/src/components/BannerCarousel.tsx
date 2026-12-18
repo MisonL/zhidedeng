@@ -31,7 +31,7 @@ export default function BannerCarousel({ banners }: { banners: Banner[] }) {
   const loadAll = () => setLoaded(prev => {
     // 覆盖判据而不是基数判据：`prev.size >= total` 在列表运行期变短后可能靠
     // 旧集合的大基数误短路（size 够但缺当前 total 内的某个索引），漏预取那张。
-    if (prev.size >= total && [...Array(total).keys()].every((slide) => prev.has(slide))) return prev;
+    if ([...Array(total).keys()].every((slide) => prev.has(slide))) return prev;
     const next = new Set<number>(prev);
     for (let slide = 0; slide < total; slide++) next.add(slide);
     return next;

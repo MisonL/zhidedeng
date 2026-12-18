@@ -2,8 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useState } from 'react';
 import { MemoryRouter } from 'react-router';
-import { render } from '@testing-library/react';
-import { act, fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import BannerCarousel from '../src/components/BannerCarousel';
 import { banners } from './fixtures';
@@ -209,9 +208,12 @@ describe('横幅 Ken Burns 缓推', () => {
   // 动画播放，只能钉样式写法）。
   const css = readFileSync(join(process.cwd(), 'src/styles/home.css'), 'utf8');
 
-  it('激活张用 animation 缓推，而不是 transition', () => {
+  it('激活张用 animation 缓推，退场由基础 transition 兜底', () => {
+    // 激活：animation 接管 transform（首张也能缓推，不依赖「上一值」）。
     expect(css).toMatch(/\.banner-slide\.is-active \.banner-image \{[^}]*animation: kenburns/);
     expect(css).toMatch(/@keyframes kenburns \{ from \{ transform: scale\(1\.04\); \} to \{ transform: scale\(1\); \} \}/);
-    expect(css).not.toMatch(/\.banner-image \{[^}]*transition: transform/);
+    // 退场：撤掉 is-active 后 animation 消失，靠 .banner-image 基础的 transform
+    // transition 平滑回到 scale(1)，不会从途中值瞬间跳回（第 43 批复审补）。
+    expect(css).toMatch(/\.banner-image \{[\s\S]*?transform: scale\(1\); transition: transform/);
   });
 });
