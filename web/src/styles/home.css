@@ -58,9 +58,16 @@
 .banner-slide.is-active { z-index: 1; visibility: visible; opacity: 1; }
 .banner-image {
   position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: right center;
-  transform: scale(1.04); transition: transform 5600ms linear;
 }
-.banner-slide.is-active .banner-image { transform: scale(1); }
+/* Ken Burns 缓推用 animation 而不是 transition（第 43 批）：transition 的起点是
+ * 元素的「上一个样式值」，首张的 is-active 与挂载同时发生，没有上一值可过渡，
+ * 5600ms 的缓推在第一张上整个看不到。animation 只要 is-active 挂上就从
+ * scale(1.04) 跑到 scale(1)，首张与后续张行为一致（切回已看过的张会重播一次，
+ * 与「每次成为当前张都缓推」的设计意图相符）。
+ * prefers-reduced-motion 的全局规则（base.css）会把 animation-duration 压到
+ * 0.01ms，减少动效用户自动静止，无需单独处理。 */
+.banner-slide.is-active .banner-image { animation: kenburns 5600ms linear forwards; }
+@keyframes kenburns { from { transform: scale(1.04); } to { transform: scale(1); } }
 .banner-copy { position: relative; display: flex; flex-direction: column; align-items: flex-start; height: 100%; padding: 26px 0 40px 36px; width: 280px; background: linear-gradient(90deg, var(--veil) 30%, transparent); }
 .banner-vendor { display: inline-flex; align-items: center; gap: 6px; font-size: 22px; font-weight: 800; letter-spacing: -0.01em; }
 .banner-title { margin-top: 30px; font: 900 44px/1.22 var(--font-sans); letter-spacing: -0.01em; text-wrap: balance; }

@@ -1,8 +1,13 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { useState } from 'react';
+import { MemoryRouter } from 'react-router';
+import { render } from '@testing-library/react';
 import { act, fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import BannerCarousel from '../src/components/BannerCarousel';
 import { banners } from './fixtures';
+import { Providers } from '../src/state';
 import { renderWithProviders, stubApi } from './helpers';
 
 const heading = (name: string) => screen.queryByRole('heading', { name });
@@ -52,6 +57,27 @@ describe('Banner 轮播', () => {
     renderWithProviders(<BannerCarousel banners={banners} />);
     act(() => { vi.advanceTimersByTime(20000); });
     expect(heading('鲸鱼新版评测')).toBeInTheDocument();
+  });
+
+  it('列表变短后基数够但缺索引时也要补齐（覆盖判据而非基数）', () => {
+    // 构造 loaded={0,2}（size 2）但 total 变成 2 且需要索引 1 的状态：
+    // 旧判据 prev.size >= total 会误短路，漏预取那张。第 43 批改覆盖判据后必补。
+    vi.useFakeTimers();
+    vi.stubGlobal('requestIdleCallback', undefined);
+    stubApi();
+    const ui = (list: typeof banners) => (
+      <MemoryRouter initialEntries={['/']}><Providers><BannerCarousel banners={list} /></Providers></MemoryRouter>
+    );
+    const view = render(ui(banners));
+    // 直达第 3 张：index 的 effect 只把 2 记进 loaded，跳过 1。
+    fireEvent.click(screen.getByRole('button', { name: '第 3 张' }));
+    // 列表缩成 2 张（b1、b2）：total=2，loaded={0,2} 基数够但缺 1。
+    view.rerender(ui(banners.slice(0, 2)));
+    const srcs = () => Array.from(document.querySelectorAll('img.banner-image')).map(el => el.getAttribute('src'));
+    expect(srcs()).toEqual(['/banners/whale.webp']);
+
+    fireEvent.pointerDown(screen.getByRole('region', { name: '首页推荐' }));
+    expect(srcs()).toEqual(['/banners/whale.webp', '/banners/pedal.webp']);
   });
 
   it('文字由 HTML 叠加，图片靠右裁切并链接到目标', () => {
@@ -173,5 +199,19 @@ describe('Banner 轮播', () => {
 
     const srcs = Array.from(document.querySelectorAll('img.banner-image')).map(el => el.getAttribute('src'));
     expect(srcs).toEqual(['/banners/whale.webp', '/banners/pedal.webp', '/banners/compass.webp']);
+  });
+});
+
+describe('横幅 Ken Burns 缓推', () => {
+  // 首张的 is-active 与挂载同时发生，transition 没有「上一值」可过渡——缓推必须用
+  // CSS animation 才在首张上成立（第 43 批）。这条断言的是 home.css 的结构：
+  // 有人把 animation 改回 transform transition，首张缓推就又没了（jsdom 测不了
+  // 动画播放，只能钉样式写法）。
+  const css = readFileSync(join(process.cwd(), 'src/styles/home.css'), 'utf8');
+
+  it('激活张用 animation 缓推，而不是 transition', () => {
+    expect(css).toMatch(/\.banner-slide\.is-active \.banner-image \{[^}]*animation: kenburns/);
+    expect(css).toMatch(/@keyframes kenburns \{ from \{ transform: scale\(1\.04\); \} to \{ transform: scale\(1\); \} \}/);
+    expect(css).not.toMatch(/\.banner-image \{[^}]*transition: transform/);
   });
 });

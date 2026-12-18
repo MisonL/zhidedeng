@@ -20,7 +20,8 @@ export default function BannerCarousel({ banners }: { banners: Banner[] }) {
   //      里空闲回调被冻结（而自动播放的 setInterval 还在推进）也不会切到空横幅；
   //   2) 下面那个 [index] 的 effect 把它记进 loaded——看过一半就离开的张不会被卸载，
   //      在途请求不会被浏览器丢弃、回头再切回来不用从零重下。
-  // 代价：首张 is-active 与挂载同时发生，Ken Burns 的 1.04→1 缓推在这一张上看不到。
+  // 首张的 Ken Burns：is-active 与挂载同时发生，transition 没有「上一值」可过渡，
+  // 所以缓推用 CSS animation 实现（见 home.css），首张与后续张行为一致。
   const [loaded, setLoaded] = useState<ReadonlySet<number>>(() => new Set<number>());
   // AVIF 加载失败（有 .webp 却没生成同名 .avif——新横幅忘了编码就上线会这样）。
   // <picture> 的 source 404 时浏览器**不会**落回 img（实测），横幅空白且 onLoad 不触发；
@@ -28,7 +29,9 @@ export default function BannerCarousel({ banners }: { banners: Banner[] }) {
   const [avifBroken, setAvifBroken] = useState<ReadonlySet<string>>(() => new Set<string>());
   const total = banners.length;
   const loadAll = () => setLoaded(prev => {
-    if (prev.size >= total) return prev;
+    // 覆盖判据而不是基数判据：`prev.size >= total` 在列表运行期变短后可能靠
+    // 旧集合的大基数误短路（size 够但缺当前 total 内的某个索引），漏预取那张。
+    if (prev.size >= total && [...Array(total).keys()].every((slide) => prev.has(slide))) return prev;
     const next = new Set<number>(prev);
     for (let slide = 0; slide < total; slide++) next.add(slide);
     return next;
