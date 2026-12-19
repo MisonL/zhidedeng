@@ -1,4 +1,7 @@
-import { existsSync } from 'node:fs';
+import { parseArgs } from './maintenance-args.ts';
+import { existsSync, realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
 import { openDatabase, openStore } from '../server/src/node-app.ts';
 
 /**
@@ -227,11 +230,15 @@ export function applyPurge(store: ReturnType<typeof openStore>, plan: PurgePlan)
 
 /** 命令行入口：默认 dry-run，--apply 才写库。 */
 export async function main(argv: readonly string[]): Promise<number> {
-  const apply = argv.includes('--apply');
-  const dbPath = argv.find(arg => arg.startsWith('--db='))?.slice(5) ?? process.env.DB_PATH;
+  const { apply, dbPath: rawPath } = parseArgs(argv);
+  const dbPath = rawPath ? resolve(rawPath) : '';
   if (!dbPath) throw new Error('需要 --db=<路径> 或环境变量 DB_PATH');
   // 与 backfill 一致：库不存在就报错，绝不让 openDatabase 顺手造一个空库出来。
   if (!existsSync(dbPath)) throw new Error(`数据库不存在：${dbPath}`);
+  // 破坏性脚本必须先说清楚要动哪个库：--db 写错路径时，静默在另一个库上执行
+  // 是最坏的结果——它在别的库上成功执行了，而人以为清的是这个库。
+  console.log(`目标数据库：${dbPath}`);
+  console.log(`模式：${apply ? 'apply（会写库）' : 'dry-run（只读，不写库）'}`);
   const db = apply ? openDatabase(dbPath) : openDatabase(dbPath, { readOnly: true });
   try {
     const store = openStore(db);
@@ -263,6 +270,9 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// 两边都 realpath 再比：import.meta.url 会 realpath 并做 percent-encoding，
+// 而字符串拼出来的 file:// 只做字面比较——路径里有空格或中文时两者不相等，
+// 脚本随即静默空转并退出 0（cron 那边看到的是「成功」，库却没清）。
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   process.exitCode = await main(process.argv.slice(2));
 }

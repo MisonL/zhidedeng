@@ -468,8 +468,13 @@ export async function submitBatch(
  * 提交里没写的报价会被删掉。所以「在已有站点上补几条报价」之前必须先看一眼
  * 它现在有哪些，否则一次增量提交会把别人的报价全删了。
  */
+/**
+ * 站点投稿的**可直接提交**内容。
+ *
+ * 刻意不含 slug：站点身份由 url 决定，而投稿 schema 是 strict 的，多一个 slug
+ * 就被拒（unrecognized_keys → 退出码 3）。要回投就直接原样提交这份 JSON。
+ */
 export interface StationDetailView {
-  slug: string;
   name: string;
   description: string;
   url: string | null;
@@ -502,8 +507,12 @@ export async function stationDetail(
   }
   const station = payload as Record<string, unknown>;
   const offers = Array.isArray(station.offers) ? station.offers : [];
+  // 不带 slug：这个命令的用途是「读出来 → 改一条 → 整包提交」，而站点投稿的
+  // schema 是 strict 的，多一个 slug 就被拒（unrecognized_keys，退出码 3）。
+  // 让输出**可以直接回投**，而不是要求调用方记得手工删字段——SKILL.md 里
+  // 原本写着「并去掉 slug 字段」，靠 Agent 记得做这件事迟早会翻车。
+  // 站点身份由 url 决定，slug 只是读到的那条记录的标识，命令行参数里本来就有。
   return {
-    slug: typeof station.slug === 'string' ? station.slug : slug,
     name: typeof station.name === 'string' ? station.name : '',
     description: typeof station.description === 'string' ? station.description : '',
     url: typeof station.url === 'string' ? station.url : null,
@@ -713,7 +722,10 @@ export async function run(argv: string[]): Promise<number> {
       case 'station': {
         const slug = positional[0]?.trim();
         if (!slug) throw new ZdError(EXIT.usage, '用法：zdd station <站点 slug>');
-        emit(await stationDetail(slug));
+        const detail = await stationDetail(slug);
+        emit(detail);
+        // slug 不进 JSON（否则原样回投会被 strict schema 拒），单独提示到 stderr。
+        process.stderr.write(`# 站点 ${slug}：以上字段可直接提交（整包替换），不需要也不接受 slug 字段\n`);
         return EXIT.ok;
       }
       case 'match': {

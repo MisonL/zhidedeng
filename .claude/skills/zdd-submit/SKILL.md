@@ -142,7 +142,7 @@ zdd station <slug>
 
 1. `zdd station <slug>` 读出当前完整内容
 2. 只改你要改的部分（比如加一条 offer 或改一个 `rate`）
-3. **其余字段原样**一起提交，并去掉 `slug` 字段（站点身份由 `url` 决定，服务端不接受 `slug`）
+3. **其余字段原样**一起提交。`zdd station` 的输出**已经不含 `slug`**（站点身份由 `url` 决定，服务端的投稿 schema 是 strict 的，多一个 slug 就被判 unrecognized_keys），所以读出来的 JSON 可以直接提交，不用手工删字段
 
 不这么做的后果，而且**不会有任何报错**：
 
@@ -187,7 +187,7 @@ zdd station <slug>
 }
 ```
 
-`vendor` 必须是平台已有的厂商 slug。如果这个 slug 已被收录，**提交会成功入队（200 pending），直到人工审核时才失败**——所以别指望提交时就能发现重复。先用 `zdd catalog` 或 `zdd match` 确认没有。审核失败的那条不会改建已有模型。
+`vendor` 必须是平台已有的厂商 slug。如果**这个模型的 slug 已被收录**，提交会当场被拒：**409 `MODEL_EXISTS`，不入队**（`server/src/agent-api.ts` 与 `app.ts` 都是这么判的）。别指望入队后审核才发现——那样只会让审核员白审一次。提交前先用 `zdd catalog` 或 `zdd match` 确认 slug 没被收录过。
 
 **评价**（有 `title` 字段就按评价处理）：
 

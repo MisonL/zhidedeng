@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { openDatabase, openStore } from '../../server/src/node-app.ts';
 import { seed } from '../../server/src/seed.ts';
 import { applyPurge, planPurge } from '../purge-demo.ts';
+import { parseArgs } from '../maintenance-args.ts';
 
 const at = new Date('2026-11-20T00:00:00.000Z');
 const demoStore = () => {
@@ -291,5 +292,31 @@ describe('通知流水', () => {
 
     const left = store.db.prepare('SELECT postId, authorHandle FROM post_events').all() as Array<{ postId: string; authorHandle: string }>;
     expect(left).toEqual([{ postId: 'real-post', authorHandle: 'realuser' }]);
+  });
+});
+
+describe('维护脚本的命令行参数', () => {
+  // `--db /path.db`（空格形式）原来被静默忽略：只认 `--db=<路径>`，路径被丢掉后
+  // 回落到环境变量 DB_PATH。对会写库的脚本来说，可能因此在**另一个库**上执行。
+  it('空格形式与等号形式都认', () => {
+    expect(parseArgs(['--db=/tmp/a.db']).dbPath).toBe('/tmp/a.db');
+    expect(parseArgs(['--db', '/tmp/a.db']).dbPath).toBe('/tmp/a.db');
+    expect(parseArgs(['--db', '/tmp/a.db', '--apply']).apply).toBe(true);
+  });
+
+  it('不传 --db 时回落到环境变量 DB_PATH', () => {
+    const previous = process.env.DB_PATH;
+    process.env.DB_PATH = '/tmp/env.db';
+    try {
+      expect(parseArgs([]).dbPath).toBe('/tmp/env.db');
+    } finally {
+      if (previous === undefined) delete process.env.DB_PATH; else process.env.DB_PATH = previous;
+    }
+  });
+
+  it('未知参数报错，不当成没看见', () => {
+    expect(() => parseArgs(['--apply=all'])).toThrow(/不认识的参数/);
+    expect(() => parseArgs(['--db'])).toThrow(/--db 后面要跟数据库路径/);
+    expect(() => parseArgs(['--db', '--apply'])).toThrow(/--db 后面要跟数据库路径/);
   });
 });

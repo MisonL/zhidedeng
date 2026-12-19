@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { agentStationSchema } from '@zhidedeng/shared/submission';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -770,6 +771,21 @@ describe('zdd station', () => {
     expect(detail.description).toBe('中转站描述');
     expect(detail.rechargeThreshold).toBe(50);
     expect(detail.paymentMethods).toEqual(['支付宝']);
+  });
+
+  it('输出的 JSON 可以直接回投（过 agentStationSchema，不需要手工删字段）', async () => {
+    // 这个命令的唯一用途是「读出来 → 改一条 → 整包提交」。投稿 schema 是 strict 的，
+    // 输出里多一个 slug 就会让原样回投被判 unrecognized_keys（退出码 3）——
+    // 而 SKILL.md 原本靠「记得手工删 slug」兜，那是迟早会翻车的约定。
+    const detail = await stationDetail('lantern-demo', {
+      fetchImpl: (async () => new Response(JSON.stringify({
+        slug: 'lantern-demo', name: '灯笼猫', description: '描述',
+        url: 'https://lantern.example.com/', rechargeThreshold: 50, paymentMethods: ['支付宝'],
+        offers: [{ modelSlug: 'claude-sonnet', rate: 0.8, basis: 'input', quotedAt: null }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } })) as unknown as typeof fetch,
+    });
+    const parsed = agentStationSchema.safeParse(detail);
+    expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
   });
 
   it('报价字段异常时不崩，只保留结构正确的项', async () => {

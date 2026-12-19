@@ -1,6 +1,8 @@
+import { parseArgs } from './maintenance-args.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
 import { openDatabase, openStore } from '../server/src/node-app.ts';
 import { feishuHostnameKey } from '@zhidedeng/shared';
 import { hostnameOf, stationSchema } from '../server/src/submissions.ts';
@@ -120,9 +122,12 @@ export function applyBackfill(store: ReturnType<typeof openStore>, planned: Back
 
 /** 命令行入口：默认 dry-run，--apply 才写库。 */
 export async function main(argv: readonly string[]): Promise<number> {
-  const apply = argv.includes('--apply');
-  const dbPath = argv.find(arg => arg.startsWith('--db='))?.slice(5) ?? process.env.DB_PATH;
+  const { apply, dbPath: rawPath } = parseArgs(argv);
+  const dbPath = rawPath ? resolve(rawPath) : '';
   if (!dbPath) throw new Error('需要 --db=<路径> 或环境变量 DB_PATH');
+  // 破坏性脚本先说清楚要动哪个库：--db 写错路径时，静默在另一个库上执行最坏。
+  console.log(`目标数据库：${dbPath}`);
+  console.log(`模式：${apply ? 'apply（会写库）' : 'dry-run（只读，不写库）'}`);
   // 库不存在就报错，绝不新建：--db 拼错时 openDatabase 会造一个空库，
   // 然后如实报告「待回填 0 条」并退出 0，运维会以为回填完成。
   // dry-run 还要求只读打开，保证它真的不产生任何文件与写操作。

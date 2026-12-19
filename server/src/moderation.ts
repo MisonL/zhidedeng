@@ -85,28 +85,39 @@ export function reviewPost(store: Store, now: () => Date, id: string, status: Po
     // 先把理由写进实体，再下架。以前只调 withdrawPost，强制填的理由成了一次性
     // 废纸：管理员自己事后都看不到，更别说作者。reviewReason 与 status 无关，
     // 恢复后仍可读，这正是「说明为什么被拒」需要的语义。
-    store.put('post', id, { ...post, reviewReason: reason ?? null });
-    withdrawPost(store, id, now().toISOString());
-    return { id, status };
+    // 两处写（写理由 + 下架）必须同一个事务：只写成功理由没下架，作者看到的是
+    // 「已驳回但还挂着」；只下架没写理由，管理员自己都看不到为什么被拒。
+    return store.transaction(() => {
+      store.put('post', id, { ...post, reviewReason: reason ?? null });
+      withdrawPost(store, id, now().toISOString());
+      return { id, status };
+    });
   }
   // 理由随记录一起存。已通过时清空：一篇后来过审的文章不该还挂着旧的驳回理由，
   // 否则作者在详情页会同时看到「已通过」和「未通过原因」。
-  store.put('post', id, { ...post, status, reviewReason: status === 'rejected' ? (reason ?? null) : null });
-  // 站内投稿物化后 entities.id === submissions.id。两个页签各读一处，
-  // 只改 entities 会让「我的分享」说 rejected、「我的投稿」说 approved，
-  // 理由也只对一边可见。把终态同步回 submissions，让两边同一口径。
-  // 用 status = 'approved'/'rejected' 直接对齐；未命中 submissions 的
-  // （演示/直接建的实体）没有这一行，update 影响 0 条也无害。
-  const sync = store.db.prepare(
-    "UPDATE submissions SET status = ?, reason = ?, reviewedAt = ? WHERE id = ? AND kind = 'post' AND channel = 'web' AND status IN ('approved','rejected')",
-  ).run(status, status === 'rejected' ? (reason ?? null) : null, now().toISOString(), id) as { changes?: number };
-  // web 渠道的文章被改判 rejected 时，与它有关的待审修改一并作废：
-  // 文章已经不在线，那条修改审也审不过去（物化会 409 POST_NOT_PUBLISHED），
-  // 留着只会占配额、让作者空等。
-  if (status === 'rejected') rejectPendingEdits(store, id, now().toISOString(), '文章被改判未通过，这次修改作废');
-  // 返回值里多带一个 synced 仅供测试与调用方确认两边已对齐；
-  // API 契约仍是 {id,status}，app.ts 会原样返回它（多余字段无害）。
-  return { id, status, synced: Number(sync.changes ?? 0) > 0 };
+  // 三处写（实体状态 / submissions 终态 / 待审修改作废）原来各自自动提交：
+  // 中途 BUSY 或进程被杀会留下「entities=rejected、submissions=approved（我的投稿
+  // 还给链接）、待审修改仍 pending」这种两边口径不一致的中间态。包进一个事务，
+  // 中间任何一步失败就整体回滚。嵌套事务用 SAVEPOINT（见 node-app.ts），
+  // withdrawPost 内部那个 transaction 会变成内层 savepoint。
+  return store.transaction(() => {
+    store.put('post', id, { ...post, status, reviewReason: status === 'rejected' ? (reason ?? null) : null });
+    // 站内投稿物化后 entities.id === submissions.id。两个页签各读一处，
+    // 只改 entities 会让「我的分享」说 rejected、「我的投稿」说 approved，
+    // 理由也只对一边可见。把终态同步回 submissions，让两边同一口径。
+    // 用 status = 'approved'/'rejected' 直接对齐；未命中 submissions 的
+    // （演示/直接建的实体）没有这一行，update 影响 0 条也无害。
+    const sync = store.db.prepare(
+      "UPDATE submissions SET status = ?, reason = ?, reviewedAt = ? WHERE id = ? AND kind = 'post' AND channel = 'web' AND status IN ('approved','rejected')",
+    ).run(status, status === 'rejected' ? (reason ?? null) : null, now().toISOString(), id) as { changes?: number };
+    // web 渠道的文章被改判 rejected 时，与它有关的待审修改一并作废：
+    // 文章已经不在线，那条修改审也审不过去（物化会 409 POST_NOT_PUBLISHED），
+    // 留着只会占配额、让作者空等。
+    if (status === 'rejected') rejectPendingEdits(store, id, now().toISOString(), '文章被改判未通过，这次修改作废');
+    // 返回值里多带一个 synced 仅供测试与调用方确认两边已对齐；
+    // API 契约仍是 {id,status}，app.ts 会原样返回它（多余字段无害）。
+    return { id, status, synced: Number(sync.changes ?? 0) > 0 };
+  });
 }
 
 /**

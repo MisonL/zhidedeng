@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Comment, CurrentUser, GetMyFavoritesResponse, GetPostsResponse, GetRankingsResponse, Post, SearchResponse, StationDetail } from '@zhidedeng/shared';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -641,6 +641,31 @@ describe('文章驳回理由', () => {
     const approved = await anonymous.get<Post>(`/api/posts/${post.id}`);
     expect(approved.status).toBe('approved');
     expect(approved.reviewReason ?? null).toBeNull();
+  });
+
+  it('审核写到一半失败要整体回滚，不能只改了实体状态', async () => {
+    // reviewPost 有三处写：实体状态、submissions 终态、待审修改作废。原来三处
+    // 各自自动提交，中间那步失败（BUSY、进程被杀）会留下「entities=rejected、
+    // submissions=approved」这种两边口径不一致的中间态：作者在「我的投稿」里
+    // 还看到已通过，详情页却是未通过。
+    const a = await account('alice');
+    const post = await submit(a, '审核中途会失败的文章');
+    expect((await admin(`/api/admin/posts/${post.id}/review`, { status: 'approved' })).status).toBe(200);
+
+    // 让「同步 submissions 终态」那一步抛错。
+    const original = server.db.prepare.bind(server.db);
+    const spy = vi.spyOn(server.db, 'prepare').mockImplementation(((sql: string) => {
+      if (sql.includes('UPDATE submissions SET status')) throw new Error('注入的失败');
+      return original(sql);
+    }) as never);
+    const failed = await admin(`/api/admin/posts/${post.id}/review`, { status: 'rejected', reason: '改判未通过' });
+    spy.mockRestore();
+
+    expect(failed.status).toBe(500);
+    // 这次审核没生效：实体还是 approved，理由也没写上。
+    const after = await anonymous.get<Post>(`/api/posts/${post.id}`);
+    expect(after.status).toBe('approved');
+    expect(after.reviewReason ?? null).toBeNull();
   });
 
   it('队列里的投稿被拒后是终态，不能靠再点一次通过把它救回来', async () => {
