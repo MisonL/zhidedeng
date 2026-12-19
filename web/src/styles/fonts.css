@@ -1,5 +1,5 @@
 /*
- * JetBrains Mono 的首屏子集（11.5KB，可变轴 100-800 完整保留）。
+ * JetBrains Mono 的首屏子集（11.8KB / 11,836 字节，可变轴 100-800 完整保留）。
  *
  * 原来引 @fontsource-variable/jetbrains-mono 的 index.css，产物里 5 个语种子集、
  * latin 一个 40KB——首屏真正用它的只有数字和倍率（.num 的日期计数多半被
@@ -13,7 +13,7 @@
  *   cover-strip：0.6x
  * 预载方法标签 GET/POST、Agent Token 输入框、code 代码块都在懒页面/懒组件里，
  * 用到字母时回退到后面那份系统等宽栈（SF Mono/Consolas）——11px 的小色块和代码块
- * 的字形差异可以接受，换来的是首屏字体从 40KB 降到 11.5KB。
+ * 的字形差异可以接受，换来的是首屏字体从 40KB 降到 11.8KB。
  *
  * 完整 latin 版留给文章页代码块：Markdown 组件懒加载时引 fonts-latin.css。
  *

@@ -212,7 +212,7 @@ describe('首屏不带中文 webfont', () => {
 
   it('@font-face 只剩 JetBrains Mono 那几条，字体总量没涨回来', () => {
     const result = buildPlain();
-    // 第 40 批起是两份：首屏子集（public/fonts，11.5KB，数字与倍率字符）+
+    // 第 40 批起是两份：首屏子集（public/fonts，11.8KB，数字与倍率字符）+
     // 完整 latin（40.4KB，跟着 Markdown 分片的 CSS，进文章页才下载）。
     // 引回中文 webfont 是 208 条、25 个文件起步，任何一条绕法都顶不住这个数。
     expect(result.fontFaces, `@font-face 条数超出预期：${result.fontFaces}`).toBeLessThanOrEqual(8);
@@ -220,7 +220,7 @@ describe('首屏不带中文 webfont', () => {
     // public/fonts 的缓存策略（3600s）会退化成跟着 CSS 走。
     expect(result.inlinedFonts, `内联字体数：${result.inlinedFonts}`).toBe(0);
     expect(result.fonts, `产物里的字体文件数超出预期：${result.fonts}`).toBeLessThanOrEqual(8);
-    // 实测 51,908（子集 11.5K + latin 40.4K）。上限 65K：把完整版搬回首屏（+40K）
+    // 实测 52,240（子集 11,836 + latin 40,404）。上限 65K：把完整版搬回首屏（+40K）
     // 或者引回任何一个语种子集都会越线；正常加字体（再子集一个几 KB 的）不会。
     expect(result.fontBytes, `字体总量回潮：${result.fontBytes}`).toBeLessThan(65_000);
   }, 300_000);

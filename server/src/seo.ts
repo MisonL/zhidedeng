@@ -167,6 +167,27 @@ export function pageMeta(store: Store, path: string): SeoMeta {
     }
   }
 
+  if (section === 'u' && slug) {
+    // 作者主页（spec 的「公开作者主页」）：作者存在就回 200，不存在才 404。
+    // 第 33 批把 'u' 放进 DETAIL_SECTIONS 是为了「拼错的 handle 回 404」，
+    // 但漏了「作者存在」这一半——结果是**所有**作者页都 404，真实作者页被判死链
+    // （线上实测 /u/demo-pedal 回 404 + noindex + canonical 指首页）。
+    const decoded = decodeSegment(slug);
+    const user = decoded === null ? undefined : store.get('user', decoded);
+    if (user) {
+      // 演示账号（seed 里的「虚构踏板」等）带 noindex：页面给人看，但不该被
+      // 当成真实作者的公开主页进索引。判据与站点/文章一致——数据是演示的就不进。
+      const demo = user.handle.startsWith('demo-');
+      return {
+        title: `${user.nickname} 的主页 · ${SITE_NAME}`,
+        description: user.bio || `${user.nickname} 在什么值得蹬发布的分享与评测。`,
+        path: `/u/${user.handle}`,
+        type: 'website',
+        ...(demo ? { noindex: true } : {}),
+      };
+    }
+  }
+
   // 详情路由却查不到对象：必须在「列表页兜底」**之前**返回 404，
   // 否则 `/stations/打错的slug` 会命中 `/stations` 的列表页 meta 变成 200。
   if (DETAIL_SECTIONS.has(section) && slug) return notFoundMeta();

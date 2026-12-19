@@ -99,7 +99,7 @@ pnpm build   # 产出 release/：server.mjs（单文件）、web/、backup-sqlit
 
 1. 安装 Node 22、nginx、sqlite3、rsync，创建运行用户 `zhidedeng`。
 2. 创建目录 `/opt/zhidedeng`（部署用户可写，运行用户可读）。数据目录 `/var/lib/zhidedeng` 由 systemd 的 `StateDirectory` 创建，权限 0700。
-3. 按 `.env.example` 写 `/etc/zhidedeng/zhidedeng.env`，权限 640。`DB_PATH` 放在 `/var/lib/zhidedeng` 下。`SYNC_TOKEN` 用 `openssl rand -hex 32` 生成，不足 32 位视为未配置。
+3. 按 `.env.example` 写 `/etc/zhidedeng/zhidedeng.env`，权限 640。`DB_PATH` 放在 `/var/lib/zhidedeng` 下。`SYNC_TOKEN` 用 `openssl rand -hex 32` 生成，不足 32 位视为未配置。**走 nginx 反代时必须设 `TRUSTED_PROXIES=127.0.0.1`**（模板只监听 IPv4、反代在本机）：不设的话所有请求来源都记成网关地址，按 IP 的限流（登录 30 次/15 分钟）会退化成全站共用一个桶。
  **Cookie 的 Secure 只在 `TLS_ENABLED=1` 时加**：这是运维在显式断言「本站对外是 HTTPS」。
  不设这个变量时（包括当前容器部署），cookie 不带 Secure——浏览器在 https 页面上仍会接受它，
  但一旦有 http 请求路径，会话就会跟着明文发出去。走反代终止 TLS 的部署必须设 `TLS_ENABLED=1`。
@@ -118,16 +118,37 @@ pnpm build   # 产出 release/：server.mjs（单文件）、web/、backup-sqlit
 - systemd直跑：`deploy/deploy.sh`把 `release/` rsync到 `/opt/zhidedeng`，由 `zhidedeng.service`执行 `node server.mjs`，备份用 `deploy/backup-sqlite.sh`。
 - 容器部署：`docker compose up -d --build`起容器，数据库在 docker卷里。这条路径没有 `deploy.sh`可用，也没有 `/opt/zhidedeng`。
 
-容器发布就是标准 compose流程，**构建与回滚都用镜像 tag**：
+容器发布就是标准 compose流程，**构建与回滚都用镜像 tag**。先备好 `.env`——
+compose 里 `SYNC_TOKEN` 是必填（`${SYNC_TOKEN:?…}`，少于 32 位视为未配置），
+少了它 `docker compose build` 就会直接报错停下：
 
 ```sh
+cp .env.example .env
+printf 'SYNC_TOKEN=%s\n' "$(openssl rand -hex 32)" >> .env   # 至少 32 位
+# 端口要对外可达时再加一行 BIND_ADDR=0.0.0.0（默认只绑 127.0.0.1）
+
 docker compose build
 docker compose up -d
 curl -fsS --noproxy "*" http://127.0.0.1:8788/api/health #发布门槛
 # 回滚：把上一版镜像重新 tag成当前名，再 up -d
 ```
 
-容器部署时数据库在 docker卷里、宿主机上没有可直接打开的库文件，所以备份要用 `deploy/zhidedeng-docker-backup.sh`：在**容器内**以只读连接执行 `VACUUM INTO`（SQLite保证 WAL下的一致性快照），`docker cp`取出来后再校验 `integrity_check`与实体数，最后留最近14份。备份含密码哈希与会话摘要，权限0600。仓库里带了配套单元：
+**服务器不能联网时**（`docker compose build` 要拉 base 镜像、corepack 还要下载
+pnpm，构建期一定需要网络）：在有网的机器上构建好镜像再搬过去，服务器只做加载与启动：
+
+```sh
+# 有网的机器（仓库根目录）
+docker compose build
+docker save zhidedeng:prod | gzip -1 > zhidedeng.tgz
+scp zhidedeng.tgz user@server:/tmp/
+# 服务器
+gunzip -c /tmp/zhidedeng.tgz | docker load
+docker compose up -d --no-build     # 不重建，直接用刚 load 的镜像
+```
+
+服务器上**不需要仓库源码**，只要 `docker-compose.yml`、`.env` 和已加载的镜像。
+
+容器部署时数据库在 docker卷里、宿主机上没有可直接打开的库文件，所以备份要用 `deploy/zhidedeng-docker-backup.sh`：在**容器内**以只读连接执行 `VACUUM INTO`（SQLite保证 WAL下的一致性快照），校验也在容器内用 `node:sqlite` 做（`integrity_check` 与实体数），再 `docker cp`取出来，最后留最近14份。校验刻意不放宿主机：宿主机多半没装 `sqlite3` 命令行，那样每晚备份都会因校验失败而退出 1，而单元只往 journal 留一行——备份目录再也不长新文件，等真出事才发现最近一份已经很久以前。备份含密码哈希与会话摘要，权限0600。仓库里带了配套单元：
 
 ```sh
 sudo install -m0755 deploy/zhidedeng-docker-backup.sh /usr/local/bin/zhidedeng-backup
@@ -151,7 +172,7 @@ sudo systemctl start zhidedeng-docker-backup.service #立刻验证一次
 
 备份的价值取决于恢复是否可执行。容器部署下按下面步骤演练（先在测试机走通一遍，别等事故现场第一次试）：
 
-1. `docker stop zhidedeng`——SQLite 不允许恢复时还有并发写入者。
+1. `docker stop zhidedeng-deploy-test`（compose 里的 container_name；可用 `docker compose stop` 代替）——SQLite 不允许恢复时还有并发写入者。
 2. 校验备份文件本体：`sqlite3 /var/backups/zhidedeng/app-<时间戳>.db 'PRAGMA integrity_check; SELECT COUNT(*) FROM entities;'`，要求 `ok` 且行数大于0（脚本写入时已验过，恢复前再验一次是为了排除备份文件在盘上损坏）。
 3. 把当前库改名留底，再把备份换进去，删掉 `-wal`/`-shm`伴生文件（它们属于旧库）。
  **必须带 `--user`**：`docker run` 默认以 root 执行，`cp` 出来的库属主是 root；而应用以 `USER node`（uid 1000）运行、启动还要 `PRAGMA journal_mode=WAL` 写库，属主不对会直接 `attempt to write a readonly database`。
@@ -166,7 +187,7 @@ sudo systemctl start zhidedeng-docker-backup.service #立刻验证一次
  ```
  卷名以 `docker volume ls` 的实际输出为准。若已用 root 跑过，补一句 `chown 1000:1000 /data/zhidedeng.db` 也行。
  **恢复后把临时副本删掉**：`sudo rm -f /var/backups/zhidedeng/restore.db`。备份里含密码哈希与会话摘要，`restore.db` 是整库副本，留在盘上等于多一份没人管的敏感数据（备份清理脚本只匹配 `app-*.db`，不会替你收走它）。
-4. `docker start zhidedeng`，`curl -s http://<服务器地址>:<映射端口>/api/health` 应返回 `"status":"ok"` 且 `checks.database`/`checks.frontend` 都是 `ok`，再抽查前台站点数。
+4. `docker start zhidedeng-deploy-test`，`curl -s http://<服务器地址>:<映射端口>/api/health` 应返回 `"status":"ok"` 且 `checks.database`/`checks.frontend` 都是 `ok`，再抽查前台站点数。
  **返回 503 `degraded` 时先看 `checks.frontend`**：说明 `web/index.html` 没在镜像里（构建产物缺失），不是数据库问题；此时前台打开是白页，恢复前不要当作「已恢复」。
  **别用 `127.0.0.1:8787`**：容器部署是端口映射（compose 的宿主端口 8788，绑定地址由 `BIND_ADDR` 决定，默认 `127.0.0.1`；生产实测绑的是局域网地址 `172.16.81.4`），宿主 `127.0.0.1:8787` 并没有监听，照抄会误判成恢复失败。端口以 `docker inspect` 的 `PortBindings` 为准。
 5. 版本方向：旧备份加当前代码可以直接启动（启动迁移自动补列），这是**推荐方向**。
@@ -198,7 +219,7 @@ DEPLOY_HOST=user@your-server deploy/deploy.sh
   pnpm purge:demo --db=<库路径> --apply    # 真删
   ```
 
-  它按来源标记删除，不猜名字：`source='demo'` 的站点与文章、`demo-` 前缀的用户、仅有的三条横幅，以及它们的报价、投票、收藏、评论、举报、一句话反馈。另外它还会顺手清掉**目标已不存在的举报**（对象被别的途径删掉了，这类举报在审核台永远处理不完）。真实投稿和真实账号一条不动，重跑幂等。容器部署直接在容器里跑：`docker exec zhidedeng node /app/release/purge-demo.mjs --db=/data/zhidedeng.db`（`pnpm build` 会把它和 `sync-feishu.mjs` 一起打进 `release/`）。
+  它按来源标记删除，不猜名字：`source='demo'` 的站点与文章、`demo-` 前缀的用户、仅有的三条横幅，以及它们的报价、投票、收藏、评论、举报、一句话反馈。另外它还会顺手清掉**目标已不存在的举报**（对象被别的途径删掉了，这类举报在审核台永远处理不完）。真实投稿和真实账号一条不动，重跑幂等。容器部署直接在容器里跑：`docker exec zhidedeng-deploy-test node /app/release/purge-demo.mjs --db=/data/zhidedeng.db`（`pnpm build` 会把它和 `sync-feishu.mjs` 一起打进 `release/`）。
 
 当前模式会随启动日志（`{"event":"site.mode","mode":"production"}`）和 `/api/health` 的 `mode` 字段一起播报，运维不用翻环境变量就能确认。
 
@@ -365,12 +386,12 @@ journalctl -u zhidedeng-sync.service -n 100        # 看最近一次跑了什么
 - **文章列表把 `status='approved'` 下推给了 SQLite**（配表达式索引 `entities_post_approved`），所以待审/被拒的文章不再付 JSON 解析成本。实测 5000 篇：`getPosts(latest)` 276→209ms、`hot` 603→315ms、社区榜 625→163ms。但剩下的 200ms 是「取出 4548 行 + 逐行解析」的固有成本，要再降需要把标题/摘要/时间做成生成列，那仍要面对「老库没有这一列」的迁移问题。`getMyPosts` 仍走 `store.all('post')` 后按作者过滤（已配 `entities_post_author` 索引给计数用）。
 - **收藏与文章列表的「我的」页面已改成先分页再组装**：`getMyFavorites` 1000 收藏从 1565ms/6108 SQL 降到 85ms；`getMe` 的 `favoriteCount` 用一次 JOIN 数「目标仍可见」的收藏，279→21ms。注意 `readablePost` 认可「只在 submissions 里的自己的待审稿」，计数与列表必须共用这套判定，改动任一处都要同步另一边。
 - **响应压缩**：gzip 已覆盖静态资源**与 API**（`compress()` 必须注册在任何路由之前，注册晚了只压得到之后的路由——上一版就漏了整个 `/api/*`）。
-- **首屏 JS 按路由拆包**：21 个路由项里 19 个原来是静态 `import`，首页要下 614,799 字节（本地 gzip 估算约 185KB）——审核台（35KB）、个人中心（21KB）、Markdown 渲染器（`react-markdown` + `remark-gfm`，162KB）都在里面，首页一个都用不到。现在首屏包只剩首页、作者页 `/u/:handle`（它的 `authorPath` 被 `AuthorName` 等组件引用，拆不动）和 Layout，其余 18 个页面走 `React.lazy`：首屏 **615K → 334K（本地 gzip 估算 185K → 107.9K；8 个文件 = 入口 250K + 7 个预载 84K）**。两个代价说清楚：一，点进某个页面要多拿一次分片——**深链/刷新**直接命中分片时先出骨架（顶栏导航在 `Suspense` 外面，不会整页空白），而**站内点导航**时 `react-router` 把这次更新包在 `startTransition` 里，React 不会为 transition 中的挂起显示 fallback，所以是旧页多留一会儿、分片到了直接换（实测行为，`web/test/route-split.test.tsx` 里锁着；文章详情这类重分片另做了悬停预取，见下一条）；二，拆包会让共用模块的包装重复一份，**所有分片加起来**从 614,799 涨到 626,771（29 个分片），所以「总量」不再是首屏指标。守卫钉在 `web/test/bundle-guard.test.ts`：首屏 JS < 380KB / gzip 估算 < 125KB、JS+CSS 的 gzip 估算 < 140KB、入口外最大首屏分片 < 50KB、分片数 ≥ 5，且首屏分片里不许出现 markdown 渲染器和审核台的字面量——改回静态 `import` 会立刻红（实测 615,192，1 个分片）。gzip 那个数是逐文件 `gzipSync` 后相加的**本地估算**，不含响应头，不等于线上实测。
+- **首屏 JS 按路由拆包**：21 个路由项里 19 个原来是静态 `import`，首页要下 614,799 字节（本地 gzip 估算约 185KB）——审核台（35KB）、个人中心（21KB）、Markdown 渲染器（`react-markdown` + `remark-gfm`，162KB）都在里面，首页一个都用不到。现在首屏包只剩首页、作者页 `/u/:handle`（它的 `authorPath` 被 `AuthorName` 等组件引用，拆不动）和 Layout，其余 18 个页面走 `React.lazy`：首屏 **615K → 335K（本地 gzip 估算 185K → 108.3K；8 个文件 = 入口 250K + 7 个预载 85K）**。两个代价说清楚：一，点进某个页面要多拿一次分片——**深链/刷新**直接命中分片时先出骨架（顶栏导航在 `Suspense` 外面，不会整页空白），而**站内点导航**时 `react-router` 把这次更新包在 `startTransition` 里，React 不会为 transition 中的挂起显示 fallback，所以是旧页多留一会儿、分片到了直接换（实测行为，`web/test/route-split.test.tsx` 里锁着；文章详情这类重分片另做了悬停预取，见下一条）；二，拆包会让共用模块的包装重复一份，**所有分片加起来**从 614,799 涨到 627,785（29 个分片），所以「总量」不再是首屏指标。守卫钉在 `web/test/bundle-guard.test.ts`：首屏 JS < 380KB / gzip 估算 < 125KB、JS+CSS 的 gzip 估算 < 140KB、入口外最大首屏分片 < 50KB、分片数 ≥ 5，且首屏分片里不许出现 markdown 渲染器和审核台的字面量——改回静态 `import` 会立刻红（实测 615,192，1 个分片）。gzip 那个数是逐文件 `gzipSync` 后相加的**本地估算**，不含响应头，不等于线上实测。
 - **重分片做意图预取**：文章详情要连带 162KB 的 Markdown 渲染器，点下去多一次往返。`web/src/prefetch.ts` 在鼠标悬停/键盘聚焦到帖子链接时就先 `import()`（只覆盖这一条重路径，全站预取等于把拆包的收益还回去），省流模式（`navigator.connection.saveData`）下不预取。接线在 `Layout` 里用 document 级的 `pointerover`/`focusin` 委托，列表里动态渲染的卡片也能覆盖。
-- **首屏头像专用小图**：用户卡头像原来用 CSS 背景引整张横幅插画 `whale.webp`（76KB、1400px 解码画 72px 圆）。预裁出鲸鱼脸 144x144（2x DPR）专用图 2.7KB，裁剪窗口按 `background-position` 公式 `offset = (container - image) × pos` 计算——换图或改定位时要重算。守卫不拦这类问题，靠截图比对。
-- **横幅插画双格式**：三张横幅（whale/pedal/compass，1400x700）各提供 AVIF（q55）与 WebP 两份，`<picture>` 按 `type` 挑源：三张共 279KB → **157KB（-43%）**，AVIF q55 的高光与渐变无 banding。URL 由 API 返回的 `.webp` 路径派生（正则替换扩展名），API 数据不用改；不支持 AVIF 的浏览器自动落回 WebP。首屏图片总传输实测 281KB → 162KB。
-- **pages.css 按路由拆分**：16.3KB 里只被一个页面用的规则拆进 `src/styles/pages/<Page>.css`，由页面 import、跟随路由分片（归属逻辑在 `scripts/split-pages-css.py`）。主 CSS（首屏）60,982 → 54,762（gzip 12,186）；懒页 CSS 由 Vite 随 JS 分片按需注入，注入完成前 `React.lazy` 不 resolve，骨架盖住不存在 FOUC。守卫 `web/test/pages-css-guard.test.ts` 锁「拆出文件的规则首类不许出现在别的页面」——`.page-sub a` 错拆进 Me.css 导致 Models 链接丢色、独立 `.page-title` 媒体查询带进 NotFound.css 影响全站标题字号，都是这条抓的（变异验证过会红）。
-- **首屏字体子集化**：JetBrains Mono 的完整 latin 有 40KB，但首屏用它渲染的只有数字、倍率和「TOP N」徽章。fonttools 子集化后 11.8KB（`woff2-variations`，字重轴不丢），首屏字体下载 40KB → 11.8KB；产物字体总量 84,216 → 51,908（守卫上限 200K → 65K 收紧）。文章页代码块仍用完整版，跟着 Markdown 分片的 CSS 懒加载。
+- **首屏头像专用小图**：用户卡头像原来用 CSS 背景引整张横幅插画 `whale.webp`（76KB、1400px 解码画 72px 圆）。预裁出鲸鱼脸 144x144（2x DPR）专用图 3,650 字节（原 76,306，省 72.7KB），裁剪窗口按 `background-position` 公式 `offset = (container - image) × pos` 计算——换图或改定位时要重算。守卫不拦这类问题，靠截图比对。
+- **横幅插画双格式**：三张横幅（whale/pedal/compass，1400x700）各提供 AVIF（q55）与 WebP 两份，`<picture>` 按 `type` 挑源：三张共 279KB → **157KB（-43%）**，AVIF q55 的高光与渐变无 banding。URL 由 API 返回的 `.webp` 路径派生（`endsWith('.webp')` 闸住，非 webp 不盲替），API 数据不用改；不支持 AVIF 的浏览器落回 WebP。**`<picture>` 的 source 404 时浏览器不会回退 img**（实测），所以 img 的 onError 按 `currentSrc` 判定，失败过的横幅降级为纯 img；资产守卫 `web/test/banner-assets.test.ts` 要求每个 `.webp` 都有同名 `.avif`。首屏图片总传输实测 282,920 → 160,603 字节（三张 AVIF 156,953 + 头像 3,650）。
+- **pages.css 按路由拆分**：16.3KB 里只被一个页面用的规则拆进 `src/styles/pages/<Page>.css`，由页面 import、跟随路由分片（归属逻辑在 `scripts/split-pages-css.py`）。主 CSS（首屏）60,982 → 54,848（gzip 12,197）；懒页 CSS 由 Vite 随 JS 分片按需注入，注入完成前 `React.lazy` 不 resolve，骨架盖住不存在 FOUC。守卫 `web/test/pages-css-guard.test.ts` 锁「拆出文件的规则首类不许出现在别的页面」——`.page-sub a` 错拆进 Me.css 导致 Models 链接丢色、独立 `.page-title` 媒体查询带进 NotFound.css 影响全站标题字号，都是这条抓的（变异验证过会红）。
+- **首屏字体子集化**：JetBrains Mono 的完整 latin 有 40KB，但首屏用它渲染的只有数字、倍率和「TOP N」徽章。fonttools 子集化后 11.8KB（`woff2-variations`，字重轴不丢），首屏字体下载 40KB → 11.8KB；产物字体总量 84,216 → 52,240（守卫上限 200K → 65K 收紧）。文章页代码块仍用完整版，跟着 Markdown 分片的 CSS 懒加载。
 - **站点报价是整包替换**：提交一个已存在站点的 `offers` 会替换它现有的全部报价，没写的等于删掉。这是刻意设计（飞书全量同步要能反映「下架了哪些模型」），所以 `zdd` 提供了 `zdd station <slug>` 让提交前先看现有报价；审核台也会显示「报价将被整包替换为 N 条」和最低倍率变化。但**没有逐条增量的 API**。
 - **报价的计价口径现在有字段了，但历史数据全是「综合」**：`offers.basis` 取值 `blended`（输入输出混算）/ `input` / `output` / `package`，`offers.quotedAt` 记来源给出的报价时间（可为 null，表示来源没说）。老库启动时自动 `ALTER` 补列，老行按 `blended` 读，不回填。仍未做的是**同一站点的分口径拆行**：一个站点在一个模型上只能有一条报价，所以「输入 0.3、输出 0.9」这种双价只能登记成两条不同模型的报价，不能是同一模型的两行。要支持得改主键为 `(stationSlug, modelSlug, basis)`，以及配套的整包替换语义。`lowestRate`（卡片上的「低至」）只统计 `blended`，没有任何综合口径报价时返回 null 显示「暂无」——不拿局部价冒充整站最低价。
 - **全站待审熔断（200 条）只数用户侧渠道**（`agent` / `web`），不数飞书批次。飞书是受信通道，一次全量同步天然几百条；早先熔断数全渠道，同步刚跑完所有用户就被 `QUEUE_FULL` 挡住，要人工审完几百条才恢复。现在同步的量由批次审核流程消化，不再连累用户。代价是飞书队列可以无限堆积，靠同步侧自行分批。
@@ -399,7 +420,7 @@ journalctl -u zhidedeng-sync.service -n 100        # 看最近一次跑了什么
 ## 第三方素材
 
 - 厂商图标来自 [@lobehub/icons-static-svg](https://www.npmjs.com/package/@lobehub/icons-static-svg)，MIT 许可。
-- 数字与代码用 JetBrains Mono（SIL Open Font License），**自管子集，不再走 Fontsource 的 index.css**（第 40 批）：首屏真正用它的只有数字与倍率（`.num`、`cover-value/strip/meter`），所以用 fonttools 从可变字体里子集出 `public/fonts/jetbrains-mono-num.woff2`（11.8KB，可变轴 100-800 完整保留，字符集 0-9 - % . x m s : / · + ~ ( ) [ ] # _ 空格 e t o n k T O P），`--font-num` 指向它；文章页代码块需要完整字母，由 Markdown 组件（懒加载分片）引 `fonts-latin.css` 下载完整 latin（40.4KB）——进文章页才下。首屏字体下载从 40KB 降到 11.8KB，产物字体总量 84,216 → 51,908 字节。生成命令与字符集依据写在 `web/src/styles/fonts.css` 头注释；改动字符集要重新生成并同步那里。需要完整字母表的地方（文章代码块、投稿预览、API 文档的接口表与方法标签、Agent Token 输入框）由各自懒页面引 `fonts-latin.css`，里面一条宽覆盖的 `code` 规则显式切到完整版——进对应页面才下载，不会拖累首屏。
+- 数字与代码用 JetBrains Mono（SIL Open Font License），**自管子集，不再走 Fontsource 的 index.css**（第 40 批）：首屏真正用它的只有数字与倍率（`.num`、`cover-value/strip/meter`），所以用 fonttools 从可变字体里子集出 `public/fonts/jetbrains-mono-num.woff2`（11.8KB，可变轴 100-800 完整保留，字符集 0-9 - % . x m s : / · + ~ ( ) [ ] # _ 空格 e t o n k T O P），`--font-num` 指向它；文章页代码块需要完整字母，由 Markdown 组件（懒加载分片）引 `fonts-latin.css` 下载完整 latin（40.4KB）——进文章页才下。首屏字体下载从 40KB 降到 11.8KB，产物字体总量 84,216 → 52,240 字节。生成命令与字符集依据写在 `web/src/styles/fonts.css` 头注释；改动字符集要重新生成并同步那里。需要完整字母表的地方（文章代码块、投稿预览、API 文档的接口表与方法标签、Agent Token 输入框）由各自懒页面引 `fonts-latin.css`，里面一条宽覆盖的 `code` 规则显式切到完整版——进对应页面才下载，不会拖累首屏。
 - 中文**用系统字体栈，不下载中文 webfont**。旧版基线（已经从依赖里删掉）：Noto Sans/Serif SC 按 `unicode-range` 切成 202 个分片，dist 里 11MB；在**容器形态**（Node 直出 HTTP/1.1，同域只有 6 个并发连接）下，首页一次观察拉到 29–35 个分片、约 1.7MB。单个分片服务端只要 7–14ms，但浏览器里每个要等 970ms 以上——30 多个字体请求把 JS/CSS/图片全挤到队尾。换成 `system-ui` + 苹方/雅黑（衬线落到宋体/思源宋体）后这些请求归零，CSS 从 272,082 降到 65,266 字节（未压缩；gzip 后 94,914 → 16,520）。
   两点要说清：一，这套排队解释只对容器形态成立，`deploy/nginx-site.conf.template` 的 `listen 443 ssl http2` 那条 systemd+nginx 路径本来就是 HTTP/2，字体在那边不排 6 并发的队，但 1.7MB 的字节成本一样在，所以两种形态都该去掉。二，字形不再跨平台一致：AOSP 的系统字就是 Noto Sans/Serif CJK，与原方案同源；macOS/iOS 落到苹方与宋体，Windows 落到雅黑与宋体；国产 ROM（MIUI/ColorOS/OriginOS/HarmonyOS）多是各家自研黑体，也未必带中文衬线。首屏那几处 700/900 字重在只有 Regular 的族上会走合成加粗，换字体后要在 Windows/Android 真机复核横幅与封面排版。要找回中文品牌字体，最省事的是构建期把品牌那十几个字形子集化（woff2 约几 KB、单个 `@font-face`），而不是把整套分片搬回来。
 - 首页 Banner（`web/public/banners/`）是 AI 生成的插画。

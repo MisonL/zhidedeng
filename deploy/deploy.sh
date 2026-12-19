@@ -29,16 +29,27 @@ umask 022
 pnpm build
 
 # 只同步 release/ 的内容；数据库在 /var/lib/zhidedeng，不受 --delete 影响。
-#发布目录里除了 release/的内容，还常有运维自己放的东西：.env、docker-compose.yml、
-#node_modules、补丁脚本。--delete会把它们一并删掉，恢复还得重新配。这里显式排除。
-# 先把线上那一份留成 release.prev，再覆盖。
-# 原来直接 --delete 覆盖唯一一份产物：新版本启动即崩时，服务器上已经没有
-# 可回退的旧 server.mjs/web/，只能现场从 git 重建（而事故时本地分支未必对）。
+# 发布目录里除了 release/ 的内容，还常有运维自己放的东西：.env、docker-compose.yml、
+# node_modules、补丁脚本。--delete 会把它们一并删掉，恢复还得重新配。这里显式排除。
+#
+# 产物是**平铺**的：rsync 的源写的是 `release/`（带斜杠 = 同步目录内容），目标就是
+# deploy_path 本身，所以落盘是 deploy_path/server.mjs、deploy_path/web/，
+# 而不是 deploy_path/release/。systemd 单元也是按这个布局跑 `node server.mjs`。
+# 上一版这里备份的是 `$deploy_path/release` 目录——它从来不存在，于是 release.prev
+# 从未被创建，健康检查失败时永远走「没有上一版」分支；而那个分支 echo 完退出码还是 0，
+# 本地 `if ssh` 判真，照样打印「已回滚到上一版」。回滚机制整条是假的。
+# 现在按真实布局备份，并把两个备份目录排除在 --delete 之外（否则刚备份完就被删）。
+artifacts="$(cd release && ls -A | tr '\n' ' ')"
 ssh "$DEPLOY_HOST" "set -e; cd $(printf '%q' "$deploy_path"); \
-  if [ -d release ]; then rm -rf release.prev; cp -a release release.prev; fi"
+  rm -rf release.prev; mkdir -p release.prev; found=0; \
+  for name in $artifacts; do \
+    if [ -e \"\$name\" ]; then cp -a \"\$name\" release.prev/; found=1; fi; \
+  done; \
+  if [ \"\$found\" = 0 ]; then rm -rf release.prev; echo no-previous-version; fi"
 rsync -az --delete \
  --exclude=.env --exclude='.env.*' --exclude=docker-compose.yml \
  --exclude=node_modules --exclude=.git --exclude='*.log' \
+ --exclude=release.prev --exclude=release.failed \
  release/ \
  "${DEPLOY_HOST}:${deploy_path}/"
 ssh "$DEPLOY_HOST" "sudo systemctl restart $(printf '%q' "$service")"
@@ -59,11 +70,16 @@ fi
 
 echo "健康检查失败，正在自动回滚到上一版…" >&2
 # 只有真的存在上一版才回滚；首次部署没有 release.prev，回滚会删掉唯一产物。
+# 「没有上一版」必须让远端退出码非 0：否则本地 if 判真，会谎报「已回滚」，
+# 而实际上坏产物还在跑。
 if ssh "$DEPLOY_HOST" "set -e; cd $(printf '%q' "$deploy_path"); \
-    if [ -d release.prev ]; then \
-      rm -rf release.failed; mv release release.failed; cp -a release.prev release; \
-      sudo systemctl restart $(printf '%q' "$service"); echo rolled-back; \
-    else echo no-previous; fi"; then
+    if [ ! -d release.prev ]; then echo '没有上一版可回滚，需要人工介入' >&2; exit 3; fi; \
+    rm -rf release.failed; mkdir -p release.failed; \
+    for name in \$(cd release.prev && ls -A); do \
+      if [ -e \"\$name\" ]; then mv \"\$name\" release.failed/; fi; \
+    done; \
+    cp -a release.prev/. .; \
+    sudo systemctl restart $(printf '%q' "$service"); echo rolled-back"; then
   echo "已回滚到上一版（坏的那份留在 ${deploy_path}/release.failed 供排查）" >&2
 else
   echo "回滚失败，需要人工介入" >&2

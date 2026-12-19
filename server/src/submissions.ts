@@ -252,9 +252,17 @@ export function enqueueSubmission(store: Store, input: {
     // 直接幂等返回会变成幽灵：响应说 approved，前端以为已上线，详情却是 404。
     // 判据必须按通道取实体 id（见 materializedPostId），否则这里拿投稿 id 去查
     // agent/feishu 的 `sub-<id>` 永远查不到，守卫静默失效。
-    const approvedPostGone = auto && validated.kind === 'post' && validated.action === 'upsert'
+    // 不只文章：模型被管理员删除（deleteModel）后，那条 approved 投稿还留在队列里，
+    // 原样重投会幂等命中它、返回旧 id，而实体已经没了——响应说 approved，详情 404。
+    // 站点走另一条路径（latest 查询把 remove 行算进来，重提会重新物化），不用这里兜。
+    const approvedEntityGone = auto && (validated.kind === 'post' || validated.kind === 'model')
+      && validated.action === 'upsert'
       && existing?.status === 'approved'
       && (() => {
+        if (validated.kind === 'model') {
+          const { slug } = parse(modelSchema, parsedPayload);
+          return store.get('model', slug) === undefined;
+        }
         const submission = submissionRecord(existing);
         const postId = materializedPostId(store, submission);
         return store.getWithRemoved('post', postId) === undefined || store.removedAt('post', postId) !== null;
@@ -268,12 +276,12 @@ export function enqueueSubmission(store: Store, input: {
       ? store.db.prepare("SELECT id FROM submissions WHERE kind = ? AND originKey = ? AND status = 'approved' ORDER BY reviewedAt DESC, rowid DESC LIMIT 1").get(validated.kind, currentOriginKey)
       : undefined;
     // approved 只在仍是最新版本时去重，否则需要重新物化本次提交的内容。
-    // approvedPostGone 时视作未命中（见上方注释），避免返回幽灵。
-    if (!approvedPostGone && existing && (existing.status === 'pending' || latest?.id === existing.id)) {
+    // approvedEntityGone 时视作未命中（见上方注释），避免返回幽灵。
+    if (!approvedEntityGone && existing && (existing.status === 'pending' || latest?.id === existing.id)) {
       const submission = submissionRecord(existing);
       if (auto && submission.status === 'pending') {
         // 物化可能被拦下（文章此前已被撤下/下架）。此时不能置 approved：
-        // 那会返回一只「approved 但详情 404」的幽灵，和上面 approvedPostGone 同一类问题。
+        // 那会返回一只「approved 但详情 404」的幽灵，和上面 approvedEntityGone 同一类问题。
         const skipReason = materialize(store, submission, reviewedAt);
         if (skipReason !== undefined && submission.kind === 'post') {
           store.db.prepare("UPDATE submissions SET status = 'rejected', autoApproved = 1, reason = ?, reviewedAt = ? WHERE id = ?").run(skipReason, reviewedAt, submission.id);

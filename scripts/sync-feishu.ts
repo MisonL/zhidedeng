@@ -431,6 +431,27 @@ export function readSyncState(file: string): Record<string, string> | null {
 }
 
 /** 原子写：进程被 kill 时不能留下半个 JSON，否则下一轮变成「全量重发」。 */
+/** 本脚本接受的全部开关。多了任何一个都要报错，不能被忽略。 */
+export const SYNC_FLAGS = ['--dry-run', '--allow-skipped', '--no-removal', '--allow-bulk-removal', '--full'] as const;
+
+/**
+ * 精确解析开关。
+ *
+ * 带值的写法（`--dry-run=1`）、拼错的近似写法（`--dryrun`）、多余的位置参数，
+ * 一律当错误抛出：这个脚本会真提交数据并触发下架，把「打错了」解释成
+ * 「用户没要求演练」是不可接受的。
+ */
+export function parseFlags(args: string[]): Set<string> {
+  const flags = new Set<string>();
+  for (const arg of args) {
+    if (!SYNC_FLAGS.includes(arg as (typeof SYNC_FLAGS)[number])) {
+      throw new UsageError(`不认识的参数 ${arg}（可用：${SYNC_FLAGS.join(' ')}；带等号的写法不支持）`);
+    }
+    flags.add(arg);
+  }
+  return flags;
+}
+
 export function writeSyncState(file: string, items: AdminBatchSubmitRequest['items']): void {
   const record: Record<string, string> = {};
   for (const item of items) record[syncItemKey(item)] = syncItemHash(item);
@@ -675,24 +696,59 @@ async function main(
   const batchId = randomUUID();
   const result: AdminBatchSubmitResponse = { batchId, results: [] };
   // 串行分块，共用同一 batchId。
+  //
+  // 状态文件必须**每块成功后立刻落盘**，不能等全部块跑完再写一次。上一版就是
+  // 只在循环结束后写：第 3 块 HTTP 失败（或进程被杀）时前面的 throw 直接跳出，
+  // 已入队成功的前两块没有任何记录，下一轮整批重发——服务端只对**同 batchId**
+  // 内的 pending 去重，而每轮都是新 batchId，于是重复插 pending，涨到 300 撞
+  // BATCH_BACKLOG 后整条同步彻底卡死（每 30 分钟失败一次，且不会自愈）。
+  // kept 是「本轮判定内容未变、没进 payload」的条目，它们上一轮就已入队，要保留。
+  const kept = plan.payload.items.filter(item => !changed.includes(item));
+  const acceptedSoFar: AdminBatchSubmitRequest['items'] = [];
+  const persistState = () => {
+    if (statePath !== null) writeSyncState(statePath, [...kept, ...acceptedSoFar]);
+  };
   for (let offset = 0; offset < payload.items.length; offset += BATCH_SIZE) {
     const items = payload.items.slice(offset, offset + BATCH_SIZE);
-    const response = await fetch(new URL('/api/admin/submissions/batch', config.site), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${config.syncToken}` },
-      body: JSON.stringify({ ...payload, batchId, items }),
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!response.ok) throw new Error(`批次 ${batchId} 第 ${offset / BATCH_SIZE + 1} 块入队失败（${config.site}）：HTTP ${response.status} ${await response.text()}`);
-    const chunk = batchResult(await response.json(), items);
-    if (chunk.batchId !== batchId) throw new Error(`批次 ${batchId} 入队响应的 batchId 不一致，请核对服务端批次结果`);
+    let response: Response;
+    try {
+      response = await fetch(new URL('/api/admin/submissions/batch', config.site), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${config.syncToken}` },
+        body: JSON.stringify({ ...payload, batchId, items }),
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch (error) {
+      // 网络层失败（超时/断连）也要落盘：这一块没成功，但之前的块已经进队列了。
+      persistState();
+      throw error;
+    }
+    if (!response.ok) {
+      persistState();
+      throw new Error(`批次 ${batchId} 第 ${offset / BATCH_SIZE + 1} 块入队失败（${config.site}）：HTTP ${response.status} ${await response.text()}`);
+    }
+    let chunk: AdminBatchSubmitResponse;
+    try {
+      chunk = batchResult(await response.json(), items);
+    } catch (error) {
+      persistState();
+      throw error;
+    }
+    if (chunk.batchId !== batchId) {
+      // batchId 不一致说明响应不是这一批的，但请求已经发出去了，同样要记账。
+      persistState();
+      throw new Error(`批次 ${batchId} 入队响应的 batchId 不一致，请核对服务端批次结果`);
+    }
     // 立即报告本块错误，后续 HTTP 失败不能遮住已经返回的逐条失败详情。
     for (const item of chunk.results.filter(item => item.error)) console.log(`[失败] ${item.kind} ${item.originKey}：${item.error!.code} ${item.error!.message}`);
     result.results.push(...chunk.results);
+    // 按块内顺序对账：results[i] 对应 items[i]（batchResult 已校验长度与顺序）。
+    chunk.results.forEach((item, i) => { if (!item.error) acceptedSoFar.push(items[i]); });
+    persistState();
   }
   const failed = result.results.filter(item => item.error);
   // 结果已按请求顺序校验；同 hostname 的遗留实体各有下架条目，按位置逐条对账。
-  const accepted = payload.items.filter((_item, index) => !result.results[index].error);
+  const accepted = acceptedSoFar;
   const current = new Set(state?.stations.map(station => feishuHostnameKey(station.originKey)));
   const stations = new Set(accepted.filter(item => item.kind === 'station' && (item.action ?? 'upsert') === 'upsert')
     .map(item => feishuHostnameKey(item.originKey)));
@@ -701,14 +757,7 @@ async function main(
   const removeCount = accepted.filter(item => item.kind === 'station' && item.action === 'remove').length;
   const reviewCount = accepted.filter(item => item.kind === 'post').length;
   console.log(`批次 ${result.batchId} 入队完成：新增 ${newCount}，更新 ${updateCount}，下架 ${removeCount}，评价 ${reviewCount}，失败 ${failed.length}`);
-  if (!dryRun && statePath !== null) {
-    // 只写「被接受」的条目：失败的下轮重试，跳过的保持原指纹。
-    // 不能因为「这一轮有失败」就整份不写——那样已经成功入队的几百条下一轮
-    // 会原样重发，重复队列又回来了。
-    const successful = changed.filter((_item, index) => !result.results[index]?.error);
-    const kept = plan.payload.items.filter(item => !changed.includes(item));
-    writeSyncState(statePath, [...kept, ...successful]);
-  }
+  // 状态已在每块成功后落盘（见 persistState），这里不再重写。
   if (failed.length > 0) throw new Error(`批次 ${result.batchId} 有 ${failed.length} 条入队失败`);
 }
 
@@ -716,19 +765,28 @@ async function main(
 // 而 resolve() 只做词法归一。macOS 的 /tmp、包装脚本用的软链、含空格或中文的
 // 目录都会让两者失配，脚本随即静默空转并退出 0——cron 那边看到的是「成功」。
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  const dryRun = process.argv.includes('--dry-run');
-  const allowSkipped = process.argv.includes('--allow-skipped');
-  // 默认自动下架；--no-removal 只同步新增和更新。
-  const allowRemoval = !process.argv.includes('--no-removal');
-  //批量下架要显式确认：解析数正常、但表格里真删了一大片时才会用到。
-  const allowBulkRemoval = process.argv.includes('--allow-bulk-removal');
+  // 参数必须逐个精确匹配，未知项直接报错退出。原来用 argv.includes('--dry-run')：
+  // 写成 `--dry-run=1`、`--dryrun`、或者手滑打错任何一个字，dryRun 就是 false，
+  // 于是「以为在演练、实际真提交并下架」——这是个会改线上数据的脚本，
+  // 不能把拼错静默解释成「用户没要 dry-run」。
   const secrets = () => ['FEISHU_BASE_TOKEN', 'SYNC_TOKEN'].map(name => process.env[name]).filter((value): value is string => Boolean(value));
   try {
-    await main(dryRun, allowSkipped, allowRemoval, allowBulkRemoval, process.argv.includes('--full'), readConfig(dryRun));
+    // 参数解析放在 try 里：用法错误要按用法错误报（退出码 2 + 一句提示），
+    // 不能以未捕获异常的形式甩一整页堆栈出去。
+    const flags = parseFlags(process.argv.slice(2));
+    const dryRun = flags.has('--dry-run');
+    const allowSkipped = flags.has('--allow-skipped');
+    // 默认自动下架；--no-removal 只同步新增和更新。
+    const allowRemoval = !flags.has('--no-removal');
+    //批量下架要显式确认：解析数正常、但表格里真删了一大片时才会用到。
+    const allowBulkRemoval = flags.has('--allow-bulk-removal');
+    await main(dryRun, allowSkipped, allowRemoval, allowBulkRemoval, flags.has('--full'), readConfig(dryRun));
   } catch (error) {
     // lark-cli 的错误输出可能回显命令行参数，打印前抹掉 token。
     const message = secrets().reduce((text, secret) => text.replaceAll(secret, '***'), error instanceof Error ? error.message : String(error));
     console.error(`同步失败：${message}`);
-    process.exitCode = error instanceof UnsafeBatchError ? 2 : 1;
+    // 2 = 主动没跑起来（用法错误、安全闸门），1 = 跑了但失败。
+    // 参数写错要和「同步失败」区分开：cron 会把 2 当成需要人改命令。
+    process.exitCode = error instanceof UnsafeBatchError || error instanceof UsageError ? 2 : 1;
   }
 }

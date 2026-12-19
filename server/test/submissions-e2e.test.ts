@@ -400,6 +400,40 @@ describe('撤下后重投（自动通过模式）', () => {
   });
 });
 
+describe('模型被删后重投（自动通过模式）', () => {
+  // 第 44 批审计发现：幽灵守卫 approvedPostGone 只认 kind==='post'。模型被管理员
+  // 删除后原样重投，会幂等命中那条 approved 投稿、返回旧 id，而模型实体已经没了
+  // ——响应说 approved，/models/<slug> 却 404。站点同理。
+  const setAuto = (autoApprove: boolean) => server.app.request('/api/admin/settings', {
+    method: 'POST', headers: admin, body: JSON.stringify({ autoApprove }),
+  });
+
+  it('模型被管理员删除后重投，要重新物化而不是返回旧 id 的幽灵', async () => {
+    const headers = await regSession('modelghost');
+    expect((await setAuto(true)).status).toBe(200);
+    const vendor = openStore(server.db).all('vendor')[0]!.slug;
+    const body = { slug: 'ghost-model', vendor, name: '幽灵模型', description: '说明' };
+
+    const first = await (await server.app.request('/api/models/suggest', {
+      method: 'POST', headers, body: JSON.stringify(body),
+    })).json() as { id: string; status: string };
+    expect(first.status).toBe('approved');
+    expect((await server.app.request('/api/models/ghost-model')).status).toBe(200);
+
+    // 管理员删掉这个模型实体。
+    const removed = await server.app.request('/api/admin/models/ghost-model', { method: 'DELETE', headers: admin, body: JSON.stringify({ confirm: true }) });
+    expect(removed.status, JSON.stringify(await removed.json())).toBe(200);
+    expect((await server.app.request('/api/models/ghost-model')).status).toBe(404);
+
+    // 原样重投：必须重新物化（新 id 且详情可读），不能返回旧 id 的幽灵。
+    const second = await (await server.app.request('/api/models/suggest', {
+      method: 'POST', headers, body: JSON.stringify(body),
+    })).json() as { id: string; status: string };
+    expect(second.status).toBe('approved');
+    expect((await server.app.request('/api/models/ghost-model')).status).toBe(200);
+  });
+});
+
 describe('撤下后同步（飞书/自动通过）', () => {
   it('管理员下架后再次同步，文章保持下架且投稿记为 rejected 而不是 approved', async () => {
     // 幽灵的另一种形态：同步说 approved，读者点开却是 404。

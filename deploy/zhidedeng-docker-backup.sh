@@ -52,10 +52,22 @@ docker cp "$container:$tmp_in_container" "$target.partial"
 chmod 600 "$target.partial"
 
 # 校验：能打开、integrity_check 通过、核心表在。
-integrity="$(sqlite3 "$target.partial" 'PRAGMA integrity_check' 2>/dev/null || echo failed)"
-count="$(sqlite3 "$target.partial" 'SELECT COUNT(*) FROM entities' 2>/dev/null || echo 0)"
-if [ "$integrity" != "ok" ] || [ "$count" -lt 1 ]; then
-  echo "备份校验失败：integrity=$integrity entities=$count" >&2
+# 校验**在容器内**做，用 node:sqlite——上面 VACUUM INTO 也是它。宿主机上原来
+# 调 sqlite3 命令行：宿主机多半没装（数据库在 docker 卷里，宿主机本来就不该有
+# sqlite3 工具链），于是 `|| echo failed` 让 integrity 永远等于 failed，
+# 每晚备份都校验失败、退出 1，而单元只往 journal 留一行——备份目录再也不长新
+# 文件，等真出事才发现最近一份已经是很久以前的。这里不依赖宿主机任何东西。
+check="$(docker exec "$container" node --no-warnings -e "
+const { DatabaseSync } = require('node:sqlite');
+const db = new DatabaseSync('${tmp_in_container}', { readOnly: true });
+console.log('I=' + db.prepare('PRAGMA integrity_check').get()['integrity_check']);
+console.log('N=' + db.prepare('SELECT COUNT(*) AS n FROM entities').get().n);
+db.close();
+" 2>/dev/null)" || check=""
+integrity="$(printf '%s\n' "$check" | sed -n 's/^I=//p')"
+count="$(printf '%s\n' "$check" | sed -n 's/^N=//p')"
+if [ "$integrity" != "ok" ] || [ "${count:-0}" -lt 1 ] 2>/dev/null; then
+  echo "备份校验失败：integrity=${integrity:-failed} entities=${count:-0}" >&2
   rm -f "$target.partial"
   exit 1
 fi

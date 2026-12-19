@@ -74,6 +74,21 @@ describe('服务端 SEO', () => {
     }
   });
 
+  it('作者主页：存在的作者 200、演示作者 noindex、不存在的 404', async () => {
+    // 第 33 批把 'u' 放进 DETAIL_SECTIONS 时漏了「作者存在」这一半，所有作者页
+    // 都回 404（线上实测 /u/demo-pedal => 404 + canonical 指首页）。这条钉住三分支。
+    const existing = await server.app.request('/u/demo-pedal');
+    expect(existing.status).toBe(200);
+    const html = await existing.text();
+    expect(meta(html, 'robots'), '演示作者不该进索引').toBe('noindex, follow');
+    expect(html).toContain('虚构踏板');
+    expect(canonical(html)).toContain('/u/demo-pedal');
+
+    const missing = await server.app.request('/u/no-such-handle');
+    expect(missing.status).toBe(404);
+    expect(meta(await missing.text(), 'robots')).toBe('noindex, follow');
+  });
+
   it('站内用户写的已发布文章可索引；投稿与采集来的带 noindex', async () => {
     const register = await server.app.request('/api/auth/register', {
       method: 'POST', headers: json, body: JSON.stringify({ username: 'seoer', password: PASSWORD, nickname: '作者' }),

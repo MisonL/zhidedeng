@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AdminBatchSubmitRequest, AdminSubmissionStateResponse } from '@zhidedeng/shared';
 import type { RawRecord } from '../sync-feishu.ts';
-import { buildBatch, collectPages, normalizeUrl, parseRecordPage, planBatch } from '../sync-feishu.ts';
+import { buildBatch, collectPages, normalizeUrl, parseFlags, parseRecordPage, planBatch, syncItemKey } from '../sync-feishu.ts';
 
 const SCRIPT = resolve(import.meta.dirname, '../sync-feishu.ts');
 const FIXTURES = resolve(import.meta.dirname, 'fixtures');
@@ -349,10 +349,10 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(dir)} + '/' + fixture + '.
   const goodRecord = (recordId = 'good', hostname = 'api.example.com'): RawRecord => ({ recordId, fields: {
     中转站名称: hostname, 网址: `https://${hostname}/`, 提交类型: '推荐新站', 审核状态: '通过', 提交时间: '2026-11-07',
   } });
-  const runRecords = (records: RawRecord[], args: string[] = []) => {
+  const runRecords = (records: RawRecord[], args: string[] = [], env: Record<string, string | undefined> = {}) => {
     const path = join(dir, 'records.json');
     writeFileSync(path, JSON.stringify(records));
-    return run(args, { FAKE_LARK_RECORDS: path });
+    return run(args, { FAKE_LARK_RECORDS: path, ...env });
   };
 
   const larkCalls = () => {
@@ -515,6 +515,14 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(dir)} + '/' + fixture + '.
     expect(imports).toEqual([]);
   });
 
+  it('CLI 层：--dry-run=1 退出非 0 且一个 POST 都不发', async () => {
+    online = { stations: [] };
+    const { code, output } = await run(['--dry-run=1']);
+    expect(code).toBe(2);
+    expect(output).toContain('不认识的参数 --dry-run=1');
+    expect(imports).toEqual([]);
+  });
+
   it('600 条站点记录分为 500 和 100 两次 POST，共用一个 batchId', async () => {
     online = { stations: [] };
     const { code, output } = await runRecords(Array.from({ length: 600 }, (_, index) => goodRecord(`record-${index}`, `station-${index}.example.com`)));
@@ -538,6 +546,47 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(dir)} + '/' + fixture + '.
     expect(output).toContain('块入队失败（http://127.0.0.1:');
     expect(output).toContain('）：HTTP');
     expect(output).toContain(imports[0].body.batchId);
+  });
+
+  it('后续分块失败时，已成功入队的前块必须已落盘（否则下轮整批重发）', async () => {
+    // 第 44 批修的 P1：state 原来只在全部分块跑完后写一次，第 2 块 HTTP 失败
+    // 直接 throw，前 500 条已入队却无记录 → 下一轮整批重发。服务端只对同
+    // batchId 去重，每轮都是新 batchId，于是重复 pending 涨到 300 撞
+    // BATCH_BACKLOG，同步每 30 分钟失败一次且不自愈。
+    online = { stations: [] };
+    importFailureAt = 2;
+    const statePath = join(dir, 'state.json');
+    const records = Array.from({ length: 600 }, (_, index) => goodRecord(`record-${index}`, `station-${index}.example.com`));
+    const { code } = await runRecords(records, [], { SYNC_STATE_FILE: statePath });
+    expect(code).toBe(1);
+    expect(imports.map(request => request.body.items.length)).toEqual([500, 100]);
+
+    const state = JSON.parse(readFileSync(statePath, 'utf8')) as { items: Record<string, string> };
+    // 第一块的 500 条要在状态里，第二块（失败）的 100 条不能在。
+    expect(Object.keys(state.items)).toHaveLength(500);
+    const first = imports[0].body.items[0];
+    expect(state.items[syncItemKey(first)]).toBeTruthy();
+    const second = imports[1].body.items[0];
+    expect(state.items[syncItemKey(second)], '失败块也被记成已同步，下轮会漏发').toBeUndefined();
+  });
+
+  it('分块成功后下一轮不再重发已入队的条目', async () => {
+    // 上面那条证「写了」，这条证「写了确实有用」：第二轮只发失败的那 100 条。
+    online = { stations: [] };
+    importFailureAt = 2;
+    const statePath = join(dir, 'state2.json');
+    const records = Array.from({ length: 600 }, (_, index) => goodRecord(`record-${index}`, `station-${index}.example.com`));
+    await runRecords(records, [], { SYNC_STATE_FILE: statePath });
+    expect(imports.map(request => request.body.items.length)).toEqual([500, 100]);
+    const firstChunk = imports[0].body.items.map(item => item.originKey);
+    imports.length = 0;
+    importFailureAt = null;
+    // 第二轮的线上状态：第一块那 500 条已在待审。脚本跳过一条要两个条件同时成立：
+    // 状态文件里的指纹相同 **且** 线上已有该条目（已上线或已待审）。
+    online = { stations: [], pendingOriginKeys: firstChunk };
+    const { code } = await runRecords(records, [], { SYNC_STATE_FILE: statePath });
+    expect(code).toBe(0);
+    expect(imports.map(request => request.body.items.length), '第二轮应只补失败的那 100 条').toEqual([100]);
   });
 
   it('线上 state 缺 submissionId 时中止，不能发出无版本下架', async () => {
@@ -820,6 +869,22 @@ describe('同名站点的归属', () => {
     expect(skipped.some(message => message.includes('对应多个域名'))).toBe(false);
     expect(JSON.stringify(payload)).not.toContain('无法确定归属');
   });
+});
+
+describe('参数解析必须精确', () => {
+  // 这个脚本会真提交数据并触发下架。`--dry-run=1` 这种手滑如果被判成
+  // 「用户没要求演练」，就是一次无预警的线上写入。
+  it('只接受白名单里的精确开关', () => {
+    expect([...parseFlags(['--dry-run', '--no-removal'])]).toEqual(['--dry-run', '--no-removal']);
+    expect(parseFlags([]).size).toBe(0);
+  });
+
+  it('带等号、拼错、多余位置参数都报错，不会被忽略', () => {
+    expect(() => parseFlags(['--dry-run=1'])).toThrow(/不认识的参数/);
+    expect(() => parseFlags(['--dryrun'])).toThrow(/不认识的参数/);
+    expect(() => parseFlags(['--allow-skipped', 'extra'])).toThrow(/不认识的参数/);
+  });
+
 });
 
 describe('部署单元与构建产物一致', () => {
