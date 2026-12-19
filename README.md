@@ -139,7 +139,7 @@ pnpm，构建期一定需要网络）：在有网的机器上构建好镜像再�
 ```sh
 # 有网的机器（仓库根目录）
 docker compose build
-docker save zhidedeng:prod | gzip -1 > zhidedeng.tgz
+docker save zhidedeng:deploy-test | gzip -1 > zhidedeng.tgz   # 镜像名见 docker-compose.yml
 scp zhidedeng.tgz user@server:/tmp/
 # 服务器
 gunzip -c /tmp/zhidedeng.tgz | docker load
@@ -342,7 +342,7 @@ journalctl -u zhidedeng-sync.service -n 100        # 看最近一次跑了什么
 
 同步还有两道**下架规模**闸门：解析出的站点不到线上的一半就中止；一次计划下架超过 max(3,在架数的一半)也中止。确认表格里确实删了这些站之后，用 `--allow-bulk-removal`显式放行；只想同步新增和更新就用 `--no-removal`。
 
-同步和 `--dry-run` 共用数据安全检查：任何记录无法解析时以退出码 2 中止，不发 POST；成功解析的站点为零且线上仍有站点时也中止，避免空表清空线上。显式传 `--allow-skipped` 才跳过坏记录继续，且无论有无坏记录都完全不生成下架请求，并打印 ` 本次不同步下架 ` 警告；空表保护仍然生效。
+同步的退出码：`2` = 用法或配置错误、或者数据安全闸门中止（不 POST）；`1` = 跑了但同步失败。参数写错（`--dry-run=1` 这类不带等号写法不被接受、拼错的开关）属于前者。同步和 `--dry-run` 共用数据安全检查：任何记录无法解析时以退出码 2 中止，不发 POST；成功解析的站点为零且线上仍有站点时也中止，避免空表清空线上。显式传 `--allow-skipped` 才跳过坏记录继续，且无论有无坏记录都完全不生成下架请求，并打印 ` 本次不同步下架 ` 警告；空表保护仍然生效。
 
 `--dry-run` 绝不发送 POST。数据有效且未配置 `SYNC_TOKEN` 时只预览上架/更新和评价，并明确打印 ` 跳过下架检测：未配置 SYNC_TOKEN`，此时无法检查线上空表风险；配置 token 后打印完整计划。正式同步遇到逐条入队失败会列出失败条目并以非零退出码结束。分块不是整批事务，已成功的条目或分块会保留，日志中的 batchId 可用于查询和人工审核。
 

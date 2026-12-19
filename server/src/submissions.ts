@@ -260,6 +260,10 @@ export function enqueueSubmission(store: Store, input: {
       && existing?.status === 'approved'
       && (() => {
         if (validated.kind === 'model') {
+          // 模型被管理员删掉后原样重投会**重新物化**这个模型：管理员删掉的是实体，
+          // 而这条投稿的内容还在，重新提交等于再说一次「这个模型该在」——与文章的
+          // 撤下后重投同一套语义（重投会重新上线，不是复活旧行）。真要禁止，
+          // 得让删除操作同时作废对应的投稿。
           const { slug } = parse(modelSchema, parsedPayload);
           return store.get('model', slug) === undefined;
         }

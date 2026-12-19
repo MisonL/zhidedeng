@@ -66,7 +66,12 @@ db.close();
 " 2>/dev/null)" || check=""
 integrity="$(printf '%s\n' "$check" | sed -n 's/^I=//p')"
 count="$(printf '%s\n' "$check" | sed -n 's/^N=//p')"
-if [ "$integrity" != "ok" ] || [ "${count:-0}" -lt 1 ] 2>/dev/null; then
+# count 必须是数字才能做大小比较：[ "$count" -lt 1 ] 在 count 非数字时返回 2
+# （不是 0），条件为假 → **校验放行**，一份坏库就被当成好备份收下了。先卡字符集。
+case "$count" in
+  ''|*[!0-9]*) count=0 ;;
+esac
+if [ "$integrity" != "ok" ] || [ "$count" -lt 1 ]; then
   echo "备份校验失败：integrity=${integrity:-failed} entities=${count:-0}" >&2
   rm -f "$target.partial"
   exit 1

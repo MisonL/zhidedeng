@@ -39,12 +39,19 @@ pnpm build
 # 从未被创建，健康检查失败时永远走「没有上一版」分支；而那个分支 echo 完退出码还是 0，
 # 本地 `if ssh` 判真，照样打印「已回滚到上一版」。回滚机制整条是假的。
 # 现在按真实布局备份，并把两个备份目录排除在 --delete 之外（否则刚备份完就被删）。
-artifacts="$(cd release && ls -A | tr '\n' ' ')"
+# 备份**整个**部署目录（只排除运维自己放的东西），不是只按新版的产物名挑几个。
+# 上一版只按新版名字备份：旧版独有的文件已经被 rsync --delete 删掉了，回滚时再也
+# 恢复不回来（旧版少一个文件、新版多一个文件，两种都坏）。
+# 名字按行读（while IFS= read -r），不是 unquoted 分词：带空格的产物名会被拆成
+# 两个不存在的名字而漏备份。
+keep_pattern='^(\.env|\.env\..*|docker-compose\.yml|node_modules|\.git|.*\.log|release\.prev|release\.failed)$'
 ssh "$DEPLOY_HOST" "set -e; cd $(printf '%q' "$deploy_path"); \
   rm -rf release.prev; mkdir -p release.prev; found=0; \
-  for name in $artifacts; do \
+  while IFS= read -r name; do \
+    [ -n \"\$name\" ] || continue; \
+    printf '%s' \"\$name\" | grep -Eq $(printf '%q' "$keep_pattern") && continue; \
     if [ -e \"\$name\" ]; then cp -a \"\$name\" release.prev/; found=1; fi; \
-  done; \
+  done < <(ls -A); \
   if [ \"\$found\" = 0 ]; then rm -rf release.prev; echo no-previous-version; fi"
 rsync -az --delete \
  --exclude=.env --exclude='.env.*' --exclude=docker-compose.yml \
@@ -75,9 +82,11 @@ echo "健康检查失败，正在自动回滚到上一版…" >&2
 if ssh "$DEPLOY_HOST" "set -e; cd $(printf '%q' "$deploy_path"); \
     if [ ! -d release.prev ]; then echo '没有上一版可回滚，需要人工介入' >&2; exit 3; fi; \
     rm -rf release.failed; mkdir -p release.failed; \
-    for name in \$(cd release.prev && ls -A); do \
+    while IFS= read -r name; do \
+      [ -n \"\$name\" ] || continue; \
+      printf '%s' \"\$name\" | grep -Eq $(printf '%q' "$keep_pattern") && continue; \
       if [ -e \"\$name\" ]; then mv \"\$name\" release.failed/; fi; \
-    done; \
+    done < <(ls -A); \
     cp -a release.prev/. .; \
     sudo systemctl restart $(printf '%q' "$service"); echo rolled-back"; then
   echo "已回滚到上一版（坏的那份留在 ${deploy_path}/release.failed 供排查）" >&2

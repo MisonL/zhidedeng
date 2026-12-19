@@ -197,7 +197,7 @@ channel 是队列的来源渠道，source 是物化内容的展示来源，二�
 - 同 batchId 不能混入其他渠道，返回 409 BATCH_CHANNEL_MISMATCH；人工审完的批次不能继续追加，返回 409 BATCH_ALREADY_REVIEWED。只含自动处理条目（autoApproved=1，不论定成 approved 还是 rejected）的批次允许后续分块；批次内冲突站点在写入前整批拒绝（`server/src/submissions.ts` 的 `assertBatchChannel`、`assertBatchOpen`、`enqueueBatch`）
 - state 仅列出存在 approved 飞书 upsert 的 hostname 组内、仍在线且 source=submission 的站点；submissionId 取跨渠道最新 approved upsert。旧导入站点没有对应 approved 飞书队列记录时不参与下架检测（`server/src/submissions.ts` 的 `submissionState`）
 - 表格中消失或撤销通过的站点生成 action=remove，payload 带实际 slug 和 state 返回的 submissionId。下架始终等待人工审核，审核时重查来源和版本；通过后只删除站点与报价，已有评价及互动记录保留，已不存在目标按幂等下架处理（`scripts/sync-feishu.ts` 的下架比较、`server/src/submissions.ts` 的 `removeStation` 与 `materialize`）
-- 记录级解析失败时同步和 dry-run 以退出码 2 中止且不 POST。显式 --allow-skipped 可跳过坏记录，但本次完全不生成下架，并打印警告；有效站点为零且已读取的线上 state 非空时仍中止（`scripts/sync-feishu.ts` 的安全检查与退出码分支）
+- 同步脚本的退出码：`2` = 用法或配置错误、或数据安全闸门中止（不 POST）；`1` = 跑了但同步失败。命令行参数按白名单精确匹配（`--dry-run=1`、`--dryrun` 这类写法一律当用法错误，不当成「用户没要演练」）。记录级解析失败时同步和 dry-run 以退出码 2 中止且不 POST。显式 --allow-skipped 可跳过坏记录，但本次完全不生成下架，并打印警告；有效站点为零且已读取的线上 state 非空时仍中止（`scripts/sync-feishu.ts` 的安全检查与退出码分支）
 - 内容指纹状态文件（`SYNC_STATE_FILE`，默认仅远端站点启用）记录每条的 payload 指纹：内容未变就不重发；但「指纹相同 + 线上已没有这个站」必须重发（管理员下架过、表格里还留着），而 `pendingOriginKeys` 里已有的不再重发，避免每轮多一条待审。空批次不发请求；部分失败时已成功条目的指纹照常写回，失败的下轮重试。运行时状态文件不入库（`.gitignore`）。
 - dry-run 不发 POST；缺少 SYNC_TOKEN 时只预览 upsert 和评价、跳过下架检测，也不能判断线上空表风险。配置 token 后读取完整 state。分块或逐条失败以非零退出码结束，前面成功的条目保留（`scripts/sync-feishu.ts` 的主流程）
 - URL 清洗去 query、fragment、用户名密码；管理队列校验拒绝这些内容而不代为清洗。公开 Agent 接口则会先清洗再校验，不因 query/fragment 直接拒绝。这三条路径都没有私网地址的额外抓取校验以外的用途，也没有抓取用户提交的 URL（`scripts/sync-feishu.ts` 的 URL 清洗、`server/src/catalog.ts` 的 `httpUrl`、`server/src/agent-api.ts` 的 `agentUrl` 与 `privateHostname`）

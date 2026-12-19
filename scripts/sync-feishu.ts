@@ -10,7 +10,7 @@
 //   SYNC_STATE_FILE           内容级去重的状态文件。远端站点默认写在脚本目录；
 //                             systemd 下必须指向可写目录（见 deploy/zhidedeng-sync.service）
 //
-//   node scripts/sync-feishu.ts [--dry-run] [--allow-skipped] [--no-removal] [--full]
+//   node scripts/sync-feishu.ts [--dry-run] [--allow-skipped] [--no-removal] [--allow-bulk-removal] [--full]
 //
 //   --full  忽略状态文件，强制把整张表重新入队一遍（线上被手工删过、要按表格重铺时用）
 //
@@ -703,7 +703,10 @@ async function main(
   // 内的 pending 去重，而每轮都是新 batchId，于是重复插 pending，涨到 300 撞
   // BATCH_BACKLOG 后整条同步彻底卡死（每 30 分钟失败一次，且不会自愈）。
   // kept 是「本轮判定内容未变、没进 payload」的条目，它们上一轮就已入队，要保留。
-  const kept = plan.payload.items.filter(item => !changed.includes(item));
+  // 按 key 集合判定，不用 changed.includes(item)：后者依赖对象同一性且是 O(n²)，
+  // 而 changed 里的元素是从 plan.payload.items 里挑出来的同一批引用，用 key 更直白。
+  const changedKeys = new Set(changed.map(syncItemKey));
+  const kept = plan.payload.items.filter(item => !changedKeys.has(syncItemKey(item)));
   const acceptedSoFar: AdminBatchSubmitRequest['items'] = [];
   const persistState = () => {
     if (statePath !== null) writeSyncState(statePath, [...kept, ...acceptedSoFar]);
@@ -720,6 +723,11 @@ async function main(
       });
     } catch (error) {
       // 网络层失败（超时/断连）也要落盘：这一块没成功，但之前的块已经进队列了。
+      // 二义性说清楚：请求可能已被服务端收下、只是响应丢了。这一块的条目不会被记进
+      // 状态（acceptedSoFar 只收成功块），下一轮会重发。站点靠服务端返回的
+      // pendingOriginKeys 兜住（filterUnchanged 会跳过已待审的），评价/模型没有这个
+      // 通道，仍可能多出一条重复 pending —— 这是「响应丢失」固有的歧义，
+      // 代价是多一条待审记录，不是数据丢失。
       persistState();
       throw error;
     }
