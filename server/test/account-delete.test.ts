@@ -35,6 +35,28 @@ type Caller = Awaited<ReturnType<typeof account>>;
 const ok = { password: PASSWORD, confirm: '注销' };
 
 describe('注销账号', () => {
+  it('密码输错要计次：连着输错几次就被限流', async () => {
+    // 注销接口每次都要算一次 scrypt（很贵）。原来所有错误都退还配额，等于
+    // 「密码错误」不计数——持会话者可以无限次触发，把登录/改密的 scrypt 闸门
+    // 一起占满。只有「确认词写错」才该退还（那是误操作）。
+    const alice = await account('alice');
+    const wrong = { password: 'wrong-password-123', confirm: '注销' };
+    for (let i = 0; i < 3; i++) {
+      const response = await alice.del(wrong);
+      expect(response.status, `第 ${i + 1} 次`).toBe(400);
+    }
+    const limited = await alice.del(wrong);
+    expect(limited.status, '密码错误不计数的话这里会一直是 400').toBe(429);
+  });
+
+  it('确认词写错不消耗配额（那是误操作，重试是正常路径）', async () => {
+    const alice = await account('alice');
+    for (let i = 0; i < 5; i++) {
+      const response = await alice.del({ password: PASSWORD, confirm: '随便写' });
+      expect(response.status, `第 ${i + 1} 次`).toBe(400);
+    }
+  });
+
   it('注销后旧会话立刻失效，登录也进不去', async () => {
     const alice = await account('alice');
     const response = await alice.del(ok);

@@ -39,10 +39,14 @@ description: 让 AI Agent 把分析完的 AI API 中转站数据提交到「什�
 ## 第 1 步：登录
 
 ```sh
-zdd login --key zd_xxx
+printf '%s' "$ZD_KEY" | zdd login --key-stdin
 ```
 
 凭证由账号持有人在站点的「账户设置 → AI Agent 凭证」里签发，形如 `zd_` 开头的一长串。
+
+**用 `--key-stdin` 而不是 `--key`**：`zdd login --key zd_xxx` 会把凭证留在命令行参数里，
+同机任何进程 `ps` 都能看到，shell 历史里也留着。`--key-stdin` 从标准输入读，不留痕。
+（`--key` 仍可用，但会打印一行提示。环境变量 `ZDD_TOKEN` 也行，见下。）
 
 - 登录成功会存到 `~/.config/zdd/config.json`（权限 0600）
 - 已经登录过就不用重复执行
@@ -53,7 +57,7 @@ zdd login --key zd_xxx
 **指向非生产环境必须显式设置 `ZDD_API_BASE`。** 默认地址是线上站点，不设就会把测试凭证和投稿发到生产：
 
 ```sh
-ZDD_API_BASE=http://127.0.0.1:8787 zdd login --key zd_xxx
+ZDD_API_BASE=http://127.0.0.1:8787 sh -c 'printf "%s" "$ZD_KEY" | zdd login --key-stdin'
 ```
 
 `ZDD_API_BASE` 必须是 http/https：公网地址强制 https（凭证不会走明文公网），内网或本机允许 http 并提示一次。`login` 时会把地址记进配置文件；之后每个命令也认这个环境变量，临时切换环境不用重新登录。

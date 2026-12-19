@@ -563,7 +563,10 @@ export interface ParsedArgs {
  * 漏了路径，然后沿错误方向改。所以未知 flag 必须自己报出来。
  */
 const COMMAND_FLAGS: Record<string, Record<string, { takesValue: boolean; summary: string }>> = {
-  login: { key: { takesValue: true, summary: '--key <凭证>   凭证本身，也可作为位置参数传入' } },
+  login: {
+    key: { takesValue: true, summary: '--key <凭证>   凭证本身，也可作为位置参数传入（会出现在 ps 与 shell 历史里）' },
+    'key-stdin': { takesValue: false, summary: '--key-stdin    从标准输入读凭证（推荐：不出现在命令行里）' },
+  },
   whoami: {},
   catalog: {},
   match: {},
@@ -575,7 +578,7 @@ const COMMAND_FLAGS: Record<string, Record<string, { takesValue: boolean; summar
 
 /** 子命令级用法说明。Agent 习惯 `zdd <命令> --help`，之前一律报「用法错误」。 */
 const COMMAND_USAGE: Record<string, string> = {
-  login: 'zdd login --key <凭证>',
+  login: 'zdd login --key-stdin（从标准输入读，推荐）| zdd login --key <凭证>',
   whoami: 'zdd whoami',
   catalog: 'zdd catalog',
   station: 'zdd station <站点 slug>',
@@ -584,6 +587,13 @@ const COMMAND_USAGE: Record<string, string> = {
   submit: 'zdd submit ./投稿.json   或   zdd submit --batch ./目录/',
   status: 'zdd status [--limit <1~50>]',
 };
+
+/** 从标准输入读凭证：只取第一行，去掉首尾空白。 */
+async function readKeyFromStdin(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
+  return Buffer.concat(chunks).toString('utf8').split(/\r?\n/, 1)[0]!.trim();
+}
 
 export function parseArgs(argv: string[]): ParsedArgs {
   const [command = '', ...rest] = argv;
@@ -704,8 +714,14 @@ export async function run(argv: string[]): Promise<number> {
     const { command, positional, flags } = parseArgs(argv);
     switch (command) {
       case 'login': {
-        const key = typeof flags.key === 'string' ? flags.key : positional[0];
-        if (!key) throw new ZdError(EXIT.usage, '用法：zdd login --key zd_xxx');
+        // 凭证优先从标准输入读：`zdd login --key zd_xxx` 会把秘密留在 argv 里，
+        // 同机的任何进程用 ps 都能看到，shell 历史里也留着。stdin 这条路不留痕。
+        const fromStdin = flags['key-stdin'] === true;
+        const key = fromStdin ? await readKeyFromStdin() : typeof flags.key === 'string' ? flags.key : positional[0];
+        if (!fromStdin && key) {
+          process.stderr.write('# 提示：--key 传的凭证会出现在 ps 输出与 shell 历史里，改用 `printf %s "$KEY" | zdd login --key-stdin`\n');
+        }
+        if (!key) throw new ZdError(EXIT.usage, '用法：zdd login --key-stdin（从标准输入读）或 zdd login --key zd_xxx');
         const result = await login(key);
         note(`已登录 ${result.handle}，凭证保存在 ${result.savedTo}`);
         emit(result);

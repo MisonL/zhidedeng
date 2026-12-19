@@ -1101,8 +1101,11 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
     try {
       return await service.deleteAccount(input);
     } catch (error) {
-      // 口令打错的失败不该消耗注销配额：否则输错几次就被 429，而不是继续提示密码错。
-      deleteAccountByIp.release(ip, ticket);
+      // 只有「确认词写错」才退还配额：那是误操作，重试是正常路径。
+      // 口令打错**要计次**——注销接口会算一次 scrypt（很贵），不计数的话持会话者
+      // 可以无限次触发，把登录/改密的 scrypt 闸门一起占满。原实现对所有错误都
+      // 退还，等于密码错误不计数。
+      if (error instanceof ApiError && error.code === 'CONFIRM_MISMATCH') deleteAccountByIp.release(ip, ticket);
       throw error;
     }
   }, { clearSessionCookie: true });

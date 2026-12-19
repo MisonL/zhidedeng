@@ -1825,23 +1825,30 @@ export class Service {
       { id: string; userHandle: string } | undefined;
     // 不是自己的评论一律 404：回 403 等于告诉对方「这个 id 存在但不是你的」。
     if (!row || row.userHandle !== this.user) throw new ApiError(404, 'NOT_FOUND', '评论不存在');
-    const children = Number(this.store.db.prepare('SELECT count(*) AS count FROM comments WHERE parentId = ?').get(id)!.count);
-    // 管理员已经隐藏、或正处于举报处理中时，物理删会把审核证据一起删掉
-    // （reports 表只存 id，不存正文快照）。这种情况一律留墓碑：
-    // 读者看到的仍是「已删除」，库里的原文保留给处理举报的人。
-    const row2 = this.store.db.prepare('SELECT hidden FROM comments WHERE id = ?').get(id) as { hidden: number };
-    const reported = this.store.db.prepare(
-      "SELECT 1 FROM reports WHERE targetType = 'comment' AND targetId = ? AND status = 'open' LIMIT 1",
-    ).get(id) !== undefined;
-    const mustKeep = children > 0 || Number(row2.hidden) === 1 || reported;
-    if (mustKeep) {
-      // 已经是墓碑就当作成功，重复点不该报错。
-      this.store.db.prepare('UPDATE comments SET deletedAt = COALESCE(deletedAt, ?) WHERE id = ?')
-        .run(this.now().toISOString(), id);
-      return { id, deleted: 'tombstoned' as const };
-    }
-    this.store.db.prepare('DELETE FROM comments WHERE id = ?').run(id);
-    return { id, deleted: 'removed' as const };
+    // 「有没有子回复」与「物理删」必须同一个事务：原来先数再删，中间有并发回复
+    // 插进来（子行 parentId 指向这条），DELETE 就撞外键约束——而那条约束错误
+    // 不在 isUniqueConstraintError 里，用户看到的是 500 而不是「已删除」。
+    // 放进 BEGIN IMMEDIATE 后，并发插入会等到本事务提交：那时父评论已经没了，
+    // 那条回复自己撞约束失败（它本来就该失败——父评论没了）。
+    return this.store.transaction(() => {
+      const children = Number(this.store.db.prepare('SELECT count(*) AS count FROM comments WHERE parentId = ?').get(id)!.count);
+      // 管理员已经隐藏、或正处于举报处理中时，物理删会把审核证据一起删掉
+      // （reports 表只存 id，不存正文快照）。这种情况一律留墓碑：
+      // 读者看到的仍是「已删除」，库里的原文保留给处理举报的人。
+      const row2 = this.store.db.prepare('SELECT hidden FROM comments WHERE id = ?').get(id) as { hidden: number };
+      const reported = this.store.db.prepare(
+        "SELECT 1 FROM reports WHERE targetType = 'comment' AND targetId = ? AND status = 'open' LIMIT 1",
+      ).get(id) !== undefined;
+      const mustKeep = children > 0 || Number(row2.hidden) === 1 || reported;
+      if (mustKeep) {
+        // 已经是墓碑就当作成功，重复点不该报错。
+        this.store.db.prepare('UPDATE comments SET deletedAt = COALESCE(deletedAt, ?) WHERE id = ?')
+          .run(this.now().toISOString(), id);
+        return { id, deleted: 'tombstoned' as const };
+      }
+      this.store.db.prepare('DELETE FROM comments WHERE id = ?').run(id);
+      return { id, deleted: 'removed' as const };
+    });
   }
 
   getRankings(query: GetRankingsRequest): GetRankingsResponse {

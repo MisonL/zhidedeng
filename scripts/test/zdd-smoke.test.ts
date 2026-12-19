@@ -44,8 +44,8 @@ async function freePort(): Promise<number> {
   });
 }
 
-/** 用真实 node 跑 CLI，返回退出码与 stdout/stderr。 */
-async function zdd(args: string[], env: Record<string, string> = {}) {
+/** 用真实 node 跑 CLI，返回退出码与 stdout/stderr。可选 stdin 走标准输入。 */
+async function zdd(args: string[], env: Record<string, string> = {}, stdin?: string) {
   const child = spawn(process.execPath, ['--experimental-strip-types', zdPath, ...args], {
     cwd: scriptsDir,
     env: { ...process.env, ZDD_API_BASE: base, ZDD_CONFIG_HOME: home, NODE_ENV: '', ...env },
@@ -54,6 +54,7 @@ async function zdd(args: string[], env: Record<string, string> = {}) {
   let stderr = '';
   child.stdout.on('data', chunk => { stdout += chunk; });
   child.stderr.on('data', chunk => { stderr += chunk; });
+  if (stdin !== undefined) { child.stdin.write(stdin); child.stdin.end(); }
   const code = await new Promise<number>(resolve => child.on('close', value => resolve(value ?? -1)));
   return { code, stdout, stderr };
 }
@@ -132,6 +133,27 @@ describe('真实进程冒烟', () => {
     const { code } = await zdd(['validate', path]);
     expect(code).toBe(3);
   });
+
+  it('凭证从标准输入读：命令行里没有它，输出里也不回显', async () => {
+    // `zdd login --key zd_xxx` 会把秘密留在 argv 里（同机 ps 可见、shell 历史留着）。
+    // --key-stdin 走标准输入，不留痕。这里用一份无效凭证：重点是**读到了**
+    // （报错应指向凭证无效，而不是「没给凭证」）且**没有回显**。
+    const secret = 'zd_' + 'b'.repeat(40);
+    const { code, stdout, stderr } = await zdd(['login', '--key-stdin'], {}, secret + '\n');
+    expect(stderr).not.toContain(secret);
+    expect(stdout).not.toContain(secret);
+    // 读到了凭证（格式合法），失败点在服务端校验而不是「没读到凭证」。
+    expect(JSON.parse(stdout)).toMatchObject({ ok: false });
+    expect(stdout + stderr).not.toContain('用法：zdd login');
+  }, 30_000);
+
+  it('--key 仍可用，但会提示它会出现在 ps 与 shell 历史里', async () => {
+    const secret = 'zd_' + 'c'.repeat(40);
+    const { code, stderr } = await zdd(['login', '--key', secret]);
+    expect(stderr).toContain('--key-stdin');
+    expect(stderr).not.toContain(secret);
+    expect(code).not.toBe(0);
+  }, 30_000);
 
   it('未知命令不回显输入，避免误传的凭证被打到终端', async () => {
     const secret = 'zd_' + 'f'.repeat(40);
