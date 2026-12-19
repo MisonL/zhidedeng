@@ -1,3 +1,4 @@
+import '../styles/pages/NotFound.css';
 import { Empty } from '../components/AsyncView';
 
 export default function NotFound() {

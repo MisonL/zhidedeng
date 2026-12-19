@@ -1,0 +1,32 @@
+/* Stations 页专属样式，由 src/pages/Stations.tsx import。归属规则见 scripts/split-pages-css.py；改选择器归属后重跑。 */
+
+.filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+
+.data-table-compact { min-width: 0; }
+
+/* 站点详情 */
+.station-head { display: flex; gap: 16px; }
+
+.station-art { flex: none; width: 96px; height: 96px; border-radius: 12px; overflow: hidden; box-shadow: inset 0 0 0 1px var(--line); }
+
+.station-head-main { display: grid; gap: 6px; min-width: 0; }
+
+.station-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 4px; }
+
+.metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--line); overflow: hidden; }
+
+.metrics > div { padding: 12px 14px; background: var(--surface); }
+
+.metrics dt { color: var(--text-3); font-size: 12px; }
+
+.metrics dd { margin-top: 2px; color: var(--ink); font-size: 17px; font-weight: 600; }
+
+.metrics .is-accent { color: var(--red); font-weight: 700; }
+
+.station-report { margin-top: 8px; }
+/* 移动端断点（与主 CSS 的 760px 断点一致）；基础规则之后追加，保证覆盖顺序。 */
+@media (max-width: 760px) {
+  .station-art { width: 72px; height: 72px; }
+  .station-head { gap: 12px; }
+  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
