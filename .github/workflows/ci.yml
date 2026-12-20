@@ -37,6 +37,8 @@ jobs:
 
   build:
     runs-on: ubuntu-latest
+    # 含一次镜像构建（装依赖 + 打包 + 拉 base 镜像），给个上限别占着 runner。
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

@@ -314,6 +314,12 @@ describe('维护脚本的命令行参数', () => {
     }
   });
 
+  it('空值与重复参数直接报错', () => {
+    expect(() => parseArgs(['--db='])).toThrow(/--db= 后面要跟数据库路径/);
+    expect(() => parseArgs(['--db', 'a.db', '--db', 'b.db'])).toThrow(/--db 重复了/);
+    expect(() => parseArgs(['--apply', '--apply'])).toThrow(/--apply 重复了/);
+  });
+
   it('未知参数报错，不当成没看见', () => {
     expect(() => parseArgs(['--apply=all'])).toThrow(/不认识的参数/);
     expect(() => parseArgs(['--db'])).toThrow(/--db 后面要跟数据库路径/);

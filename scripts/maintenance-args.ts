@@ -17,18 +17,30 @@ export interface MaintenanceArgs {
 export function parseArgs(argv: readonly string[]): MaintenanceArgs {
   const apply = argv.includes('--apply');
   let dbPath: string | undefined;
+  let seenApply = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
-    if (arg === '--apply') continue;
+    if (arg === '--apply') {
+      if (seenApply) throw new Error('--apply 重复了');
+      seenApply = true;
+      continue;
+    }
     if (arg === '--db') {
       const next = argv[i + 1];
       if (!next || next.startsWith('--')) throw new Error('--db 后面要跟数据库路径');
+      if (dbPath !== undefined) throw new Error('--db 重复了');
       dbPath = next;
       i += 1;
       continue;
     }
-    if (arg.startsWith('--db=')) { dbPath = arg.slice(5); continue; }
+    if (arg.startsWith('--db=')) {
+      const value = arg.slice(5);
+      if (!value) throw new Error('--db= 后面要跟数据库路径');
+      if (dbPath !== undefined) throw new Error('--db 重复了');
+      dbPath = value;
+      continue;
+    }
     throw new Error(`不认识的参数 ${arg}（可用：--db=<路径>、--db <路径>、--apply）`);
   }
-  return { apply, dbPath: dbPath ?? process.env.DB_PATH ?? '' };
+  return { apply: seenApply, dbPath: dbPath ?? process.env.DB_PATH ?? '' };
 }

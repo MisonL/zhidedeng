@@ -245,6 +245,7 @@ describe('命令行', () => {
   let imports: { authorization: string | undefined; body: AdminBatchSubmitRequest }[];
   let importStatus: number;
   let importFailureAt: number | null;
+  let stationReadFailureSlug: string | null;
   let requests: { method: string; path: string; authorization: string | undefined }[];
   let online: unknown;
   let stateStatus: number;
@@ -256,6 +257,7 @@ describe('命令行', () => {
     imports = [];
     importStatus = 200;
     importFailureAt = null;
+    stationReadFailureSlug = null;
     requests = [];
     stateStatus = 200;
     failedOrigin = null;
@@ -306,8 +308,14 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(dir)} + '/' + fixture + '.
           res.end(JSON.stringify(online));
         } else if (req.url!.startsWith('/api/stations/') && req.method === 'GET') {
           // 读线上站点的现有报价：管理员手工设过 basis/quotedAt，重提交时要保住。
+          const slug = req.url!.split('/').pop()!;
+          if (slug === stationReadFailureSlug) {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ error: { code: 'INTERNAL', message: '读不到' } }));
+            return;
+          }
           res.end(JSON.stringify({
-            slug: req.url!.split('/').pop(),
+            slug,
             offers: [{ modelSlug: 'gpt-4-1', rate: 0.8, basis: 'input', quotedAt: '2026-10-01T00:00:00Z' }],
           }));
         } else if (req.url === '/api/admin/submissions/batch' && req.method === 'POST') {
@@ -620,6 +628,34 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(dir)} + '/' + fixture + '.
     const second = await runRecords(records, [], { SYNC_STATE_FILE: statePath });
     expect(second.code).toBe(0);
     expect(imports.map(request => request.body.items.length), '第二轮不该重发（口径回填把指纹搞变了）').toEqual([]);
+  });
+
+  it('中间某个站点读取线上报价失败：跳过它，后面的站点指纹仍对得上', async () => {
+    // 跳过让 submitted 比 changed 短。原来分块对账用 changed.slice(offset) 对齐，
+    // 少一项后整体错位：被跳过的 A 会被记成已同步（永久跳过），C 没记账（下轮重发）。
+    // 现在提交条目与原始条目成对保存、按对对齐。
+    online = { stations: [
+      { slug: 'aaa-slug', submissionId: 'aaa-sub', originKey: 'aaa.example.com', url: 'https://aaa.example.com/', name: '甲站' },
+      { slug: 'ccc-slug', submissionId: 'ccc-sub', originKey: 'ccc.example.com', url: 'https://ccc.example.com/', name: '丙站' },
+    ] };
+    stationReadFailureSlug = 'aaa-slug';
+    const statePath = join(dir, 'align.json');
+    const records = [
+      { ...goodRecord('a-1', 'aaa.example.com'), fields: { ...goodRecord('a-1', 'aaa.example.com').fields, '模型与倍率': 'GPT-4.1=0.5' } },
+      { ...goodRecord('c-1', 'ccc.example.com'), fields: { ...goodRecord('c-1', 'ccc.example.com').fields, '模型与倍率': 'GPT-4.1=0.7' } },
+    ];
+    const first = await runRecords(records, [], { SYNC_STATE_FILE: statePath });
+    expect(first.code).toBe(0);
+    // 只提交了丙站，甲站被跳过。
+    const submittedKeys = imports[0].body.items.map(item => item.originKey);
+    expect(submittedKeys).toEqual(['ccc.example.com']);
+    expect(first.stdout).toContain('跳过');
+
+    const state = JSON.parse(readFileSync(statePath, 'utf8')) as { items: Record<string, string> };
+    const keys = Object.keys(state.items);
+    // 丙站（真正提交成功的那个）要记账；被跳过的甲站不能记账，否则下轮永久跳过。
+    expect(keys.some(key => key.includes('ccc.example.com'))).toBe(true);
+    expect(keys.some(key => key.includes('aaa.example.com'))).toBe(false);
   });
 
   it('线上 state 缺 submissionId 时中止，不能发出无版本下架', async () => {

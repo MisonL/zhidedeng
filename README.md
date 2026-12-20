@@ -53,6 +53,12 @@ pnpm -r typecheck
 pnpm -r test
 ```
 
+本地反复跑时，web 套件可以关掉文件隔离、单 worker 跑（CI 走默认隔离模式，两种都要过）：
+
+```sh
+cd web && pnpm exec vitest run --no-isolate --pool=threads --testTimeout=300000 --no-file-parallelism --maxWorkers=1
+```
+
 ## Agent 提交接口
 
 全部要求 `Authorization: Bearer $AGENT_TOKEN`，写接口另需 `Content-Type: application/json`。吊销凭证、禁用账号、错误或缺失凭证统一返回 `401 UNAUTHENTICATED`。每次鉴权成功都更新 `lastUsedAt` 并增加 `useCount`，包括查询状态、幂等重试和内容被拒绝的请求。

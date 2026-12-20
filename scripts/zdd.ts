@@ -588,11 +588,20 @@ const COMMAND_USAGE: Record<string, string> = {
   status: 'zdd status [--limit <1~50>]',
 };
 
-/** 从标准输入读凭证：只取第一行，去掉首尾空白。 */
+/**
+ * 从标准输入读凭证：只取第一行、去掉首尾空白。
+ *
+ * 读到第一个换行就停，不把整个 stdin 攒在内存里（管道另一端可能是大文件）。
+ * 空输入返回空串，由调用方报「用法」错误。
+ */
 async function readKeyFromStdin(): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
-  return Buffer.concat(chunks).toString('utf8').split(/\r?\n/, 1)[0]!.trim();
+  let buffer = '';
+  for await (const chunk of process.stdin) {
+    buffer += Buffer.from(chunk).toString('utf8');
+    const newline = buffer.indexOf('\n');
+    if (newline >= 0) { buffer = buffer.slice(0, newline); break; }
+  }
+  return buffer.replace(/\r$/, '').trim();
 }
 
 export function parseArgs(argv: string[]): ParsedArgs {
@@ -716,6 +725,11 @@ export async function run(argv: string[]): Promise<number> {
       case 'login': {
         // 凭证优先从标准输入读：`zdd login --key zd_xxx` 会把秘密留在 argv 里，
         // 同机的任何进程用 ps 都能看到，shell 历史里也留着。stdin 这条路不留痕。
+        // `--key-stdin=1` 在 parseArgs 里会被解析成字符串 '1'（带等号形式对
+        // 不接受值的 flag 也不该生效），这里用 !== undefined 判定，并在带值时报错。
+        if (flags['key-stdin'] !== undefined && flags['key-stdin'] !== true) {
+          throw new ZdError(EXIT.usage, '--key-stdin 不接受值（从标准输入读凭证）');
+        }
         const fromStdin = flags['key-stdin'] === true;
         const key = fromStdin ? await readKeyFromStdin() : typeof flags.key === 'string' ? flags.key : positional[0];
         if (!fromStdin && key) {
