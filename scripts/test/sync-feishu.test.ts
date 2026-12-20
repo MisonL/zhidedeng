@@ -246,6 +246,7 @@ describe('命令行', () => {
   let importStatus: number;
   let importFailureAt: number | null;
   let stationReadFailureSlug: string | null;
+  let rejectedOrigin: string | null;
   let requests: { method: string; path: string; authorization: string | undefined }[];
   let online: unknown;
   let stateStatus: number;
@@ -258,6 +259,7 @@ describe('命令行', () => {
     importStatus = 200;
     importFailureAt = null;
     stationReadFailureSlug = null;
+    rejectedOrigin = null;
     requests = [];
     stateStatus = 200;
     failedOrigin = null;
@@ -330,7 +332,9 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(dir)} + '/' + fixture + '.
             kind: item.kind, originKey: item.originKey,
             ...(item.originKey === failedOrigin || (item.action === 'remove' && (item.payload as { slug: string }).slug === failedRemovalSlug)
               ? { error: { code: 'INVALID_INPUT', message: '未知模型：missing-model' } }
-              : { id: `queued-${index}`, status: 'pending', deduplicated: false, autoApproved: false }),
+              : rejectedOrigin === '*' || item.originKey === rejectedOrigin
+                ? { id: `rejected-${index}`, status: 'rejected', reason: '此前已被驳回', deduplicated: true, autoApproved: false }
+                : { id: `queued-${index}`, status: 'pending', deduplicated: false, autoApproved: false }),
           })) }));
         } else {
           res.statusCode = 404;
@@ -656,6 +660,26 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(dir)} + '/' + fixture + '.
     // 丙站（真正提交成功的那个）要记账；被跳过的甲站不能记账，否则下轮永久跳过。
     expect(keys.some(key => key.includes('ccc.example.com'))).toBe(true);
     expect(keys.some(key => key.includes('aaa.example.com'))).toBe(false);
+  });
+
+  it('被驳回而跳过的条目**不写指纹**，下一轮还会问服务端（否则 7 天窗口是死代码）', async () => {
+    // 写了指纹的话下一轮会被本地状态文件直接跳过，服务端那个 7 天时效永远走不到。
+    // 不写之后每轮都会再问一次：窗口内服务端返回 deduplicated（不入队），
+    // 窗口外才真正重新入队。
+    online = { stations: [] };
+    rejectedOrigin = '*'; // 所有条目都回「此前已被驳回」
+    const statePath = join(dir, 'rejected-state.json');
+    // fixture 里有解析不了的坏记录，加 --allow-skipped 才不会整体中止。
+    const first = await runRecords(fixtureRecords(), ['--allow-skipped'], { SYNC_STATE_FILE: statePath });
+    expect(first.code).toBe(0);
+    expect(first.stdout).toContain('此前被驳回');
+
+    imports.length = 0;
+    const second = await runRecords(fixtureRecords(), ['--allow-skipped'], { SYNC_STATE_FILE: statePath });
+    expect(second.code).toBe(0);
+    // 第二轮仍然发出去了（评价条目再次出现）。
+    const posts = imports.flatMap(request => request.body.items).filter(item => item.kind === 'post');
+    expect(posts.length, '驳回命中的评价被写进指纹后就不会再问了').toBeGreaterThan(0);
   });
 
   it('线上 state 缺 submissionId 时中止，不能发出无版本下架', async () => {

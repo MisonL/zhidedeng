@@ -226,6 +226,9 @@ export function mergeOfferMeta(
     const merged: { modelSlug: string; rate: number; basis?: string; quotedAt?: string | null } = { ...offer };
     // 提交侧自己带了口径就以它为准：以前无条件用线上值覆盖，提交侧写 'output'、
     // 线上是 'input' 时口径会被悄悄改回 input，而它的 quotedAt 又被丢掉——两边都不对。
+    // 注意：今天的 parseOffers 只产出 {modelSlug, rate}，所以 submitted.basis 恒为
+    // undefined、这条分支实际走不到。写在这里是因为它是「表格覆盖管理员口径」的唯一
+    // 防线——将来谁给提交侧加了 basis，这里必须保持提交侧优先。
     if (merged.basis === undefined && typeof previous.basis === 'string') merged.basis = previous.basis;
     // 报价时间描述的是「那个数字、那个口径」的来源时间：数字或口径变了都不能沿用。
     // 提交侧没带 basis 时口径一律继承线上（merged.basis = previous.basis），
@@ -483,6 +486,17 @@ export function readSyncState(file: string): Record<string, string> | null {
 }
 
 /** 原子写：进程被 kill 时不能留下半个 JSON，否则下一轮变成「全量重发」。 */
+/**
+ * 把一行外部文本压成单行。
+ *
+ * 驳回理由可以由管理员填多行；原样打出来会伪造出 `[失败]`/`[跳过]` 前缀，
+ * 让人以为有一条不存在的条目。
+ */
+function oneLine(value: string | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  return value.replace(/[\r\n]+/g, ' ').trim();
+}
+
 /** 本脚本接受的全部开关。多了任何一个都要报错，不能被忽略。 */
 export const SYNC_FLAGS = ['--dry-run', '--allow-skipped', '--no-removal', '--allow-bulk-removal', '--full'] as const;
 
@@ -846,12 +860,23 @@ async function main(
     for (const item of chunk.results.filter(item => item.error)) console.log(`[失败] ${item.kind} ${item.originKey}：${item.error!.code} ${item.error!.message}`);
     // 同样内容此前被驳回、这次没有新增待审：说出来，否则运营会以为「已经同步了」。
     // 这批条目会记账、下轮跳过；要重新入队得改表格内容（hash 变了才会重投）。
+    for (const item of chunk.results.filter(item => !item.deduplicated && item.status === 'rejected' && item.reason)) {
+      console.log(`[驳回] ${item.kind} ${item.originKey}：${oneLine(item.reason)}`);
+    }
     for (const item of chunk.results.filter(item => item.deduplicated && item.status === 'rejected')) {
-      console.log(`[跳过] ${item.kind} ${item.originKey}：同样内容此前被驳回（${item.reason ?? '未写理由'}），改过表格内容才会重新入队`);
+      console.log(`[跳过] ${item.kind} ${item.originKey}：同样内容此前被驳回（${oneLine(item.reason) ?? '未写理由'}）——改表格内容会立即重投，不改则 7 天后自动重投`);
     }
     result.results.push(...chunk.results);
     // 按块内顺序对账：results[i] 对应 items[i]（batchResult 已校验长度与顺序）。
-    chunk.results.forEach((item, i) => { if (!item.error) acceptedSoFar.push(originalItems[i] ?? items[i]); });
+    chunk.results.forEach((item, i) => {
+      if (item.error) return;
+      // 「同样内容此前被驳回」的条目**不写指纹**：写了的话下一轮会被本地状态
+      // 文件直接跳过，服务端那个 7 天时效永远走不到，等于死代码。不写之后每轮
+      // 都会再问一次服务端——窗口内服务端返回 deduplicated（不入队），窗口外
+      // 才真正重新入队。代价是每轮多一次入队请求，换来窗口真的生效。
+      if (item.deduplicated && item.status === 'rejected') return;
+      acceptedSoFar.push(originalItems[i] ?? items[i]);
+    });
     persistState();
   }
   const failed = result.results.filter(item => item.error);

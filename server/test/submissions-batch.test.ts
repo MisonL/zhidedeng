@@ -123,6 +123,28 @@ describe('批次入队与审核', () => {
     expect(second.results[0].status).toBe('pending');
   });
 
+  it('窗口边界：6 天前仍去重，reviewedAt 为空时回落到 createdAt', async () => {
+    const first = await submit([stationItem()], 'edge-batch-1');
+    const submissionId = first.results[0].id!;
+    await batchReview('edge-batch-1', 'rejected');
+    const sixDaysAgo = new Date(clock().getTime() - 6 * 24 * 60 * 60 * 1000).toISOString();
+    store.db.prepare("UPDATE submissions SET reviewedAt = ? WHERE id = ?").run(sixDaysAgo, submissionId);
+
+    const second = await submit([stationItem()], 'edge-batch-2');
+    expect(second.results[0]).toMatchObject({ id: submissionId, deduplicated: true });
+
+    // reviewedAt 为空（老数据/异常路径）时用 createdAt 判窗口。
+    store.db.prepare("UPDATE submissions SET reviewedAt = NULL, createdAt = ? WHERE id = ?").run(sixDaysAgo, submissionId);
+    const third = await submit([stationItem()], 'edge-batch-3');
+    expect(third.results[0]).toMatchObject({ id: submissionId, deduplicated: true });
+
+    // createdAt 也推到窗口外就该重投了。
+    store.db.prepare("UPDATE submissions SET createdAt = ? WHERE id = ?")
+      .run(new Date(clock().getTime() - 9 * 24 * 60 * 60 * 1000).toISOString(), submissionId);
+    const fourth = await submit([stationItem()], 'edge-batch-4');
+    expect(fourth.results[0].id).not.toBe(submissionId);
+  });
+
   it('飞书内容改了再重投会重新入队（驳回不该把改过的内容也挡住）', async () => {
     const first = await submit([stationItem()], 'edit-batch-1');
     const submissionId = first.results[0].id!;

@@ -249,7 +249,10 @@ export function enqueueSubmission(store: Store, input: {
       // 必须限定 channel='feishu'：web/agent 的驳回记录不能拿来做飞书的去重，
       // 否则同一条内容先被站内驳回、再从飞书同步进来会被当成「已处理」。
       const rejected = store.db.prepare(
-        "SELECT * FROM submissions WHERE channel = 'feishu' AND kind = ? AND originKey = ? AND action = ? AND payloadHash = ? AND status = 'rejected' AND COALESCE(reviewedAt, createdAt) >= ? ORDER BY createdAt DESC, rowid DESC LIMIT 1",
+        // julianday 而不是字符串比较：reviewedAt 目前全是定长 ISO-Z，但混入
+        // `+08:00` 或 `datetime('now')` 那种空格分隔格式时，字符串比较会静默
+        // 判成「更旧」而多插 pending。
+        "SELECT * FROM submissions WHERE channel = 'feishu' AND kind = ? AND originKey = ? AND action = ? AND payloadHash = ? AND status = 'rejected' AND julianday(COALESCE(reviewedAt, createdAt)) >= julianday(?) ORDER BY createdAt DESC, rowid DESC LIMIT 1",
       ).get(validated.kind, originKey, validated.action, payloadHash, rejectedWindowStart);
       if (rejected) {
         options.onDeduplicated?.();
@@ -401,14 +404,25 @@ export function enqueueBatch(store: Store, input: AdminBatchSubmitRequest & { ip
     // 只数「与已上线内容完全相同」的待审行——那才是每轮同步凭空涨出来的那批。
     // 一次性导入几百个新站点是正常同步，不能被这里挡住（有单独的 500/1000 分块
     // 与审核台限制）。
+    // 两类「队列噪声」都算进来：与已上线内容相同的 pending，以及与已驳回内容相同的
+    // pending。只数前一类的话，过期重投（7 天窗口外）会源源不断地插新 pending，
+    // 而计数恒为 0——上限形同虚设。
     const duplicated = Number((store.db.prepare(
       `SELECT count(*) AS count FROM submissions AS pending
         WHERE pending.status = 'pending' AND pending.channel = 'feishu'
-          AND EXISTS (
-            SELECT 1 FROM submissions AS approved
-             WHERE approved.status = 'approved' AND approved.kind = pending.kind
-               AND approved.originKey = pending.originKey AND approved.action = pending.action
-               AND approved.payloadHash = pending.payloadHash
+          AND (
+            EXISTS (
+              SELECT 1 FROM submissions AS approved
+               WHERE approved.status = 'approved' AND approved.kind = pending.kind
+                 AND approved.originKey = pending.originKey AND approved.action = pending.action
+                 AND approved.payloadHash = pending.payloadHash
+            )
+            OR EXISTS (
+              SELECT 1 FROM submissions AS rejected
+               WHERE rejected.status = 'rejected' AND rejected.channel = 'feishu'
+                 AND rejected.kind = pending.kind AND rejected.originKey = pending.originKey
+                 AND rejected.action = pending.action AND rejected.payloadHash = pending.payloadHash
+            )
           )`,
     ).get() as { count: number }).count);
     if (duplicated >= FEISHU_DUPLICATE_LIMIT) {
