@@ -20,7 +20,9 @@ const SECURITY_HEADERS: ReadonlyArray<readonly [string, string]> = [
   ['content-security-policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"],
   ['x-content-type-options', 'nosniff'],
   ['x-frame-options', 'DENY'],
-  ['referrer-policy', 'same-origin'],
+  // 与 nginx 模板的 strict-origin-when-cross-origin 一致（注释里承诺过「保持一致」）。
+  // same-origin 会让跨站的 https 链接拿不到来源，而本站对外分享靠的就是它。
+  ['referrer-policy', 'strict-origin-when-cross-origin'],
 ];
 
 const NO_CACHE = 'no-cache';

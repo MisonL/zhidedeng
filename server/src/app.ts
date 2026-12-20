@@ -840,7 +840,9 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
     const retryAfter = Math.max(...limited);
     if (retryAfter === 0) return;
     c.header('retry-after', String(retryAfter));
-    throw new ApiError(429, 'RATE_LIMITED', '尝试次数过多，请稍后再试');
+    // retryAfter 同时放进 body：Agent/签到/兑换那几处都给了，只在 header 里的话
+    // 客户端得自己解析头，而 429 的 error 对象在别处是有 details 的。
+    throw new ApiError(429, 'RATE_LIMITED', '尝试次数过多，请稍后再试', { retryAfter });
   }
 
   app.post(API_ROUTES.register.path, async c => {

@@ -96,6 +96,31 @@ describe('批次入队与审核', () => {
     ] });
   });
 
+  it('飞书同一内容被驳回后重投，命中驳回记录而不是再插一条待审', async () => {
+    // 表格里这一行没改，下一轮同步会重投同样的内容。每轮插一条新 pending 的话，
+    // 审核台里堆满同一条，而脚本自己看不出来。
+    const first = await submit([stationItem()], 'reject-batch-1');
+    const submissionId = first.results[0].id!;
+    await batchReview('reject-batch-1', 'rejected');
+
+    const second = await submit([stationItem()], 'reject-batch-2');
+    expect(second.results[0]).toMatchObject({ id: submissionId, status: 'rejected', deduplicated: true });
+    const pending = store.db.prepare("SELECT count(*) AS count FROM submissions WHERE status = 'pending'").get()!.count;
+    expect(pending, '又插了一条待审').toBe(0);
+  });
+
+  it('飞书内容改了再重投会重新入队（驳回不该把改过的内容也挡住）', async () => {
+    const first = await submit([stationItem()], 'edit-batch-1');
+    const submissionId = first.results[0].id!;
+    await batchReview('edit-batch-1', 'rejected');
+
+    const changed = { ...stationItem(), payload: { ...(stationItem().payload as Record<string, unknown>), description: '改过的说明' } };
+    const second = await submit([changed], 'edit-batch-2');
+    expect(second.results[0].id).not.toBe(submissionId);
+    expect(second.results[0].status).toBe('pending');
+    expect(store.db.prepare("SELECT count(*) AS count FROM submissions WHERE status = 'pending'").get()!.count).toBe(1);
+  });
+
   it('重复待审积压超过上限时拒绝新批次（不是拒绝正常的大批量同步）', async () => {
     const payload = { ...(stationItem('dup-a.example.com').payload as Record<string, unknown>) };
     const item = { kind: 'station' as const, channel: 'feishu' as const, originKey: 'dup-a.example.com', action: 'upsert' as const, payload };

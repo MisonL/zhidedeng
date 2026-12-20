@@ -12,6 +12,10 @@
 #备份目录必须列进来，否则脚本会在 chmod/mv阶段失败。
 [Unit]
 Description=zhidedeng container SQLite backup
+# 备份靠 docker exec 进容器跑 VACUUM INTO：docker 没起来就必然失败，
+# 启动顺序固定一下（After 排顺序，Wants 不强制拉起——docker 停了备份本就不该跑）。
+After=docker.service
+Wants=docker.service
 
 [Service]
 Type=oneshot

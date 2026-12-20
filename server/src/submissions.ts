@@ -232,6 +232,23 @@ export function enqueueSubmission(store: Store, input: {
       : store.db.prepare(`SELECT * FROM submissions WHERE kind = ? AND originKey = ? AND action = ? AND payloadHash = ? AND batchId IS ? ${actorScope} ${scope} ORDER BY createdAt DESC, rowid DESC LIMIT 1`)
         .get(validated.kind, originKey, validated.action, payloadHash, validated.batchId ?? null,
           ...(options.deduplicateByActor ? [validated.channel, validated.actorHandle ?? null] : []));
+    // 飞书同步没有「人」能按驳回原因改内容：表格里这一行没改，下一轮就会重投同样的
+    // 内容，每轮插一条新的 pending —— 审核台里堆满同一条，脚本自己也不知道。
+    // 同样的内容（kind+originKey+action+payloadHash 全同）已经被驳回，就命中那条
+    // 驳回记录（deduplicated），不再新增 pending。表格内容一变 hash 就不同，会重新
+    // 入队——所以「改了再来」这条路仍然通。
+    // 只对飞书通道这么做：站内/Agent 的提交方是人或 Agent，他们可能改了别处
+    // 再原样重投（比如驳回理由是「补充报价」而内容暂时没变），复用驳回记录会让
+    // 他们永远进不了队列。
+    if (!existing && !auto && validated.channel === 'feishu') {
+      const rejected = store.db.prepare(
+        "SELECT * FROM submissions WHERE kind = ? AND originKey = ? AND action = ? AND payloadHash = ? AND status = 'rejected' ORDER BY createdAt DESC, rowid DESC LIMIT 1",
+      ).get(validated.kind, originKey, validated.action, payloadHash);
+      if (rejected) {
+        options.onDeduplicated?.();
+        return { submission: submissionRecord(rejected), deduplicated: true, autoApproved: false };
+      }
+    }
     // 模型是全局唯一的：同一个 slug 不管从哪个通道来，都是同一个模型。
     // 各通道用自己的 originKey 的话，Agent 和站内各提一条同 slug 就会产生两条待审——
     // 先审的那条建成，后审的必然 MODEL_EXISTS 落 rejected，审核员白审一次；

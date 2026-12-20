@@ -98,7 +98,7 @@ URL 只允许 http/https，去掉 query、fragment 和用户名密码，规范�
 目标是一台 Linux 服务器：单个 Node 进程只监听 `127.0.0.1`，nginx 反代并终止 TLS。服务器只要 Node 22.18+，不需要 `node_modules`。
 
 ```sh
-pnpm build   # 产出 release/：server.mjs（单文件）、web/、backup-sqlite.sh
+pnpm build   # 产出 release/：server.mjs（单文件）、web/、sync-feishu.mjs、purge-demo.mjs、backup-sqlite.sh
 ```
 
 首次部署，在服务器上：
