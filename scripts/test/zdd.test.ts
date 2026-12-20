@@ -94,6 +94,12 @@ describe('参数解析', () => {
     expect(parseArgs(['submit', '--batch=--weird-dir']).flags).toEqual({ batch: '--weird-dir' });
   });
 
+  it('空格形式下值以 -- 开头会被当成未知 flag（所以要写等号形式）', () => {
+    // 这不是 bug 而是取舍：位置参数不该吞掉 flag。报错里要带一句怎么改，
+    // 否则 Agent 会以为目录名拼错了。
+    expect(() => parseArgs(['submit', '--batch', '--weird-dir'])).toThrow(/若这是某个参数的值，请写成 --name=<值>/);
+  });
+
   it('等号形式也要过白名单：未知 flag 与「不该带值的 flag」都报错', () => {
     // 原来 `--foo=bar` 直接写进 flags，未知参数被静默忽略，而空格形式 `--foo bar`
     // 会报错——同样的错拼，看到的结果取决于怎么拼。

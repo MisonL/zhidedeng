@@ -31,7 +31,7 @@ const NEXT_ACTION: Record<number, string> = {
   [EXIT.network]: '网络或服务端问题，可以稍后原样重试',
   [EXIT.validation]: '本地校验未通过，按 issues 修正数据后重试，不要原样重试',
   [EXIT.rejected]: '服务端拒绝，按 message 修正后再试；配额类错误需要等待',
-  [EXIT.unauthorized]: '先运行 zdd login --key <凭证>；若提示凭证无效，请让账号持有人重新签发',
+  [EXIT.unauthorized]: '先运行 printf %s "$KEY" | zdd login --key-stdin（或 zdd login --key <凭证>）；若提示凭证无效，请让账号持有人重新签发',
 };
 
 /** CLI 自身抛出的、带退出码的错误。 */
@@ -146,7 +146,7 @@ export async function resolveToken(path = configPath()): Promise<string> {
   const fromEnv = process.env.ZDD_TOKEN;
   if (fromEnv && fromEnv.length > 0) return fromEnv;
   const config = await readConfig(path);
-  if (!config) throw new ZdError(EXIT.unauthorized, '还没有登录，请先运行 zdd login --key <凭证>');
+  if (!config) throw new ZdError(EXIT.unauthorized, '还没有登录，请先运行 zdd login --key-stdin（从标准输入读凭证）');
   return config.token;
 }
 
@@ -605,7 +605,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
         if (!spec) {
           const known = Object.keys(COMMAND_FLAGS[command] ?? {});
           throw new ZdError(EXIT.usage,
-            `未知参数 --${name}${known.length ? `；${command} 只支持 ${known.map(item => '--' + item).join('、')}` : `；${command} 不接受任何参数`}`);
+            `未知参数 --${name}${known.length ? `；${command} 只支持 ${known.map(item => '--' + item).join('、')}` : `；${command} 不接受任何参数`}（若这是某个参数的值，请写成 --name=<值>）`);
         }
         if (!spec.takesValue) throw new ZdError(EXIT.usage, `--${name} 不接受值（不要写成 --${name}=…）`);
         flags[name] = body.slice(eq + 1);
@@ -617,7 +617,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
       if (!spec) {
         const known = Object.keys(COMMAND_FLAGS[command] ?? {});
         throw new ZdError(EXIT.usage,
-          `未知参数 --${body}${known.length ? `；${command} 只支持 ${known.map(name => '--' + name).join('、')}` : `；${command} 不接受任何参数`}`);
+          `未知参数 --${body}${known.length ? `；${command} 只支持 ${known.map(name => '--' + name).join('、')}` : `；${command} 不接受任何参数`}（若这是某个参数的值，请写成 --name=<值>）`);
       }
       if (!spec.takesValue) {
         flags[body] = true;
@@ -714,11 +714,7 @@ export async function run(argv: string[]): Promise<number> {
       case 'login': {
         // 凭证优先从标准输入读：`zdd login --key zd_xxx` 会把秘密留在 argv 里，
         // 同机的任何进程用 ps 都能看到，shell 历史里也留着。stdin 这条路不留痕。
-        // `--key-stdin=1` 在 parseArgs 里会被解析成字符串 '1'（带等号形式对
-        // 不接受值的 flag 也不该生效），这里用 !== undefined 判定，并在带值时报错。
-        if (flags['key-stdin'] !== undefined && flags['key-stdin'] !== true) {
-          throw new ZdError(EXIT.usage, '--key-stdin 不接受值（从标准输入读凭证）');
-        }
+        // `--key-stdin=1` 已被 parseArgs 拒掉（「不接受值」），这里只认布尔 true。
         const fromStdin = flags['key-stdin'] === true;
         const key = fromStdin ? await readKeyFromStdin() : typeof flags.key === 'string' ? flags.key : positional[0];
         if (!fromStdin && key) {
@@ -764,6 +760,9 @@ export async function run(argv: string[]): Promise<number> {
       case 'submit': {
         const batch = typeof flags.batch === 'string' ? flags.batch : undefined;
         if (batch !== undefined) {
+          // `--batch=`（空值）过白名单后会走到这里：不拦的话错误变成「读不到目录：」
+          // ——路径为空、原因也没了，Agent 只能猜。
+          if (!batch.trim()) throw new ZdError(EXIT.usage, '--batch= 后面要跟目录');
           const result = await submitBatch(batch);
           emit(result);
           if (result.failed.length === 0) return EXIT.ok;
@@ -798,7 +797,9 @@ export async function run(argv: string[]): Promise<number> {
           [
             'zdd —— 什么值得蹬 Agent 命令行',
             '',
-            '  zdd login --key zd_xxx        保存凭证',
+            '  zdd login --key-stdin         从标准输入读凭证（推荐）：',
+            '                                  printf %s "$KEY" | zdd login --key-stdin',
+            '  zdd login --key zd_xxx        直接传凭证（会留在 ps 与 shell 历史里）',
             '  zdd whoami                    身份与配额余量',
             '  zdd catalog                   厂商、模型、已有站点',
             '  zdd station <slug>            单个站点详情（含现有报价）',
