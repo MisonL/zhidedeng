@@ -313,7 +313,7 @@ uptime, firstTokenLatencyMs, foundedAt, status, score, lowestRate
 | 单账号 | 20 条/小时（跨凭证合计） |
 | 单 IP | 20 条/小时 |
 | 单账号待审 | 5 条 |
-| 单 hostname 待审 | 2 条（跨渠道合计） |
+| 单 hostname 待审 | 2 条（Agent 与站内合计；**不含飞书批次**——飞书是管理员自己推的量，不占 Agent 的额度） |
 | 全站待审 | 200 条（不计入你的配额，但满了所有人都提交不了） |
 
 超限返回退出码 4，但两种超限的出路完全不同：

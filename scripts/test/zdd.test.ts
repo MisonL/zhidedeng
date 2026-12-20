@@ -89,7 +89,16 @@ describe('参数解析', () => {
   });
 
   it('值本身以 -- 开头时用 = 形式传递', () => {
-    expect(parseArgs(['match', '--q=--abc']).flags).toEqual({ q: '--abc' });
+    // 空格形式下「下一个 token 以 -- 开头」会被当成新 flag（这是对的：位置参数
+    // 不该吞掉 flag）。要传以 -- 开头的**值**，只能用等号形式。
+    expect(parseArgs(['submit', '--batch=--weird-dir']).flags).toEqual({ batch: '--weird-dir' });
+  });
+
+  it('等号形式也要过白名单：未知 flag 与「不该带值的 flag」都报错', () => {
+    // 原来 `--foo=bar` 直接写进 flags，未知参数被静默忽略，而空格形式 `--foo bar`
+    // 会报错——同样的错拼，看到的结果取决于怎么拼。
+    expect(() => parseArgs(['submit', '--bogus=1', 'a.json'])).toThrow(/未知参数 --bogus/);
+    expect(() => parseArgs(['login', '--key-stdin=1'])).toThrow(/不接受值/);
   });
 
   it('空参数只得到空命令', () => {
@@ -708,6 +717,15 @@ describe('服务地址安全', () => {
   it('拒绝把凭证发往明文 http 的公网地址', () => {
     expect(() => assertSafeBase('http://evil.example.com/')).toThrow(/公网地址必须用 https/);
     expect(() => assertSafeBase('http://8.8.8.8/')).toThrow(/公网地址必须用 https/);
+  });
+
+  it('回环的等价写法（整数/八进制/十六进制）都被认成内网，允许明文 http', () => {
+    // 这几种写法都是 127.0.0.1。new URL() 会把它们规范化成点分形式，所以判据
+    // 拿到的是规范化的 hostname——用共享的 isPrivateHostname 后行为才统一，
+    // 本地那份只看点分四段，规范化之前喂进来就会漏判。
+    for (const base of ['http://2130706433/', 'http://0177.0.0.1/', 'http://0x7f000001/']) {
+      expect(assertSafeBase(base), base).toBe(base.replace(/\/+$/, ''));
+    }
   });
 
   it('内网地址允许 http（部署到内网时没有证书）', () => {

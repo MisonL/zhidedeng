@@ -10,7 +10,7 @@
 import { chmod, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { API_ROUTES, type AgentSubmitResponse, type GetAgentStatusResponse } from '@zhidedeng/shared';
+import { API_ROUTES, isPrivateHostname, type AgentSubmitResponse, type GetAgentStatusResponse } from '@zhidedeng/shared';
 import { agentModelSchema, agentPostSchema, agentStationSchema, findForbiddenAgentField } from '@zhidedeng/shared/submission';
 
 export const EXIT = {
@@ -59,36 +59,14 @@ export function configPath(): string {
 }
 
 /**
- * 哪些主机允许明文 http。
+ * 哪些主机允许明文 http：用 shared 的 isPrivateHostname。
  *
- * 内网部署（10/8、172.16/12、192.168/16、CGNAT、链路本地、IPv6 ULA）通常没有
- * 证书，一律要求 https 会让 CLI 连不上自家服务——实测部署到 172.16.81.4 就是
- * 这种情况。这些地址的共同点是「已经在内网边界之内」，明文的风险是局域网嗅探，
- * 不是公网中间人。
- *
- * 公网地址仍然只允许 https：那才是凭证被顺走的主要场景。
+ * 这里原来自己实现了一份，和 shared/net.ts 的那份漂移了——共享版处理了
+ * 八进制/整数写法的 IPv4（`0177.0.0.1`、`2130706433`）和 IPv6 内嵌 IPv4，
+ * 本地版只看点分四段，于是 `http://2130706433/` 这种能被判成公网地址。
+ * 内网部署（10/8、172.16/12、192.168/16、CGNAT、链路本地、IPv6 ULA）通常没证书，
+ * 一律要求 https 会让 CLI 连不上自家服务；公网地址仍然只允许 https。
  */
-function isPrivateHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (host === 'localhost' || host.endsWith('.localhost') || host === '::1') return true;
-  const v4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])];
-    if (a === 10 || a === 127) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
-    return false;
-  }
-  // IPv6：唯一本地地址 fc00::/7 与链路本地 fe80::/10。
-  if (!host.includes(':')) return false;
- //只有 IPv6字面量才谈得上 fc00::/7这类前缀。原来不判冒号，公网域名
- // `fcaudit.com`、`fdaudit.com`会被当成唯一本地地址，明文 http被放行。
- if (host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe8') || host.startsWith('fe9')
-    || host.startsWith('fea') || host.startsWith('feb')) return true;
-  return false;
-}
 
 /**
  * 校验目标地址。凭证是长期有效的 bearer token，发到明文 HTTP 或任意主机上
@@ -100,7 +78,7 @@ export function assertSafeBase(raw: string): string {
   let url: URL;
   try { url = new URL(trimmed); } catch { throw new ZdError(EXIT.usage, `服务地址不是合法 URL：${trimmed}`); }
   if (url.protocol === 'https:') return trimmed;
-  if (url.protocol === 'http:' && isPrivateHost(url.hostname)) {
+  if (url.protocol === 'http:' && isPrivateHostname(url.hostname)) {
     // 内网用明文是常见部署形态；提示一次即可，不阻断。
     note(`提示：${url.hostname} 走的是明文 http，凭证会在局域网内明文传输。仅在内网可信时使用。`);
     return trimmed;
@@ -619,7 +597,18 @@ export function parseArgs(argv: string[]): ParsedArgs {
       const body = token.slice(2);
       const eq = body.indexOf('=');
       if (eq >= 0) {
-        flags[body.slice(0, eq)] = body.slice(eq + 1);
+        // 等号形式同样要过白名单：原来直接写进 flags，`zdd submit --bogus=1 x.json`
+        // 会被当成合法参数静默忽略，而空格形式 `--bogus 1` 会报错——两条路的
+        // 行为不一致，Agent 写错命令时看到的结果取决于它怎么拼。
+        const name = body.slice(0, eq);
+        const spec = COMMAND_FLAGS[command]?.[name];
+        if (!spec) {
+          const known = Object.keys(COMMAND_FLAGS[command] ?? {});
+          throw new ZdError(EXIT.usage,
+            `未知参数 --${name}${known.length ? `；${command} 只支持 ${known.map(item => '--' + item).join('、')}` : `；${command} 不接受任何参数`}`);
+        }
+        if (!spec.takesValue) throw new ZdError(EXIT.usage, `--${name} 不接受值（不要写成 --${name}=…）`);
+        flags[name] = body.slice(eq + 1);
         continue;
       }
       // 只有白名单里的 flag 才允许并吃掉下一个 token。

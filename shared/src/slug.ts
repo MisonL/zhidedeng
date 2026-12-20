@@ -24,7 +24,7 @@ export function stationSlugBase(identity: string): string {
 }
 
 /**
- * 由 slug 正文派生的 8 位短哈希，用于可读 slug 撞车或超长时区分。
+ * 由 slug 正文派生的 12 位短哈希，用于可读 slug 撞车或超长时区分。
  * 用两路 FNV-1a 拼接而不是 createHash：shared 会被浏览器端打包，不能依赖 node:crypto。
  */
 export function stationSlugSuffix(identity: string, salt = 0): string {
