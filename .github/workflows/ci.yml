@@ -48,3 +48,8 @@ jobs:
 
       # 测试跑通不代表能出包：esbuild 和 vite 的失败只有真正构建才暴露。
       - run: pnpm build
+
+      # 发布产物是镜像（Dockerfile），但 CI 一直只验「本地 pnpm build 能过」——
+      # 多阶段构建里的 COPY 路径、.dockerignore、工作区 node_modules 布局出问题
+      # 都只能等到真正发版才暴露。这里用最小步数把镜像也构建一次。
+      - run: docker build --tag zhidedeng:ci -f Dockerfile .

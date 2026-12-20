@@ -6,7 +6,7 @@ import { prefetchRoute, resetPrefetchForTests } from '../src/prefetch';
  * 全站预取等于把拆包的收益原样还回去，所以这些「不该预取」的用例和会预取的一样重要。
  */
 describe('重分片的意图预取', () => {
-  // 套件用 `--no-isolate` 跑，模块状态在文件之间是共享的：别的文件先悬停过
+  // 本地测试命令用 `--no-isolate` 跑，模块状态在文件之间是共享的：别的文件先悬停过
   // 文章链接，这里的「第一次应该真预取」就会假红。前后都清。
   beforeEach(() => resetPrefetchForTests());
   afterEach(() => {

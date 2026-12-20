@@ -187,6 +187,49 @@ function parseOffers(raw: unknown, models: Map<string, string>, report: (message
   return [...offers].map(([modelSlug, rate]) => ({ modelSlug, rate })).sort((a, b) => a.modelSlug.localeCompare(b.modelSlug));
 }
 
+/**
+ * 读线上某个站点的现有报价（用于回填管理员手工设的口径与报价时间）。
+ *
+ * 表格里只有「模型 = 0.5x」，没有「这是输入价还是整站混合价」「什么时候报的」。
+ * 管理员在审核台手工补上 basis / quotedAt 之后，飞书表格一改、整包重提交就会把
+ * 这两个字段覆盖成默认值（blended / null）——来源里明明写着「按输入、10 月 1 日
+ * 报的价」，提交人和审核台都看不出被改过。所以重提交前要把线上的口径带回来。
+ */
+async function readStationOffers(site: URL, slug: string): Promise<{ modelSlug: string; rate: number; basis?: string; quotedAt?: string | null }[]> {
+  const response = await fetch(new URL(`/api/stations/${encodeURIComponent(slug)}`, site), { signal: AbortSignal.timeout(MODELS_TIMEOUT_MS) });
+  if (!response.ok) throw new Error(`读取站点 ${slug} 的现有报价失败：HTTP ${response.status}`);
+  const body = await response.json() as { offers?: unknown };
+  const offers = Array.isArray(body.offers) ? body.offers : [];
+  return offers.filter((offer): offer is { modelSlug: string; rate: number; basis?: string; quotedAt?: string | null } => {
+    const item = offer as { modelSlug?: unknown; rate?: unknown };
+    return typeof item.modelSlug === 'string' && typeof item.rate === 'number';
+  });
+}
+
+/**
+ * 把线上已有的计价口径回填进要提交的报价。
+ *
+ * 口径（basis）是「这个站对这个模型怎么报价」的属性，数字变了也还是同一个口径，
+ * 所以一律带回。报价时间（quotedAt）描述的是**那个数字**的来源时间：数字没变就
+ * 继续有效，变了就不能沿用——沿用等于给新数字挂一个旧时间，比标 null 更糟。
+ */
+export function mergeOfferMeta(
+  submitted: { modelSlug: string; rate: number }[],
+  existing: { modelSlug: string; rate: number; basis?: string; quotedAt?: string | null }[],
+): { modelSlug: string; rate: number; basis?: string; quotedAt?: string | null }[] {
+  const byModel = new Map(existing.map(offer => [offer.modelSlug, offer]));
+  return submitted.map(offer => {
+    const previous = byModel.get(offer.modelSlug);
+    if (!previous) return { ...offer };
+    const merged: { modelSlug: string; rate: number; basis?: string; quotedAt?: string | null } = { ...offer };
+    if (typeof previous.basis === 'string') merged.basis = previous.basis;
+    if (previous.rate === offer.rate && (typeof previous.quotedAt === 'string' || previous.quotedAt === null)) {
+      merged.quotedAt = previous.quotedAt;
+    }
+    return merged;
+  });
+}
+
 interface Submission {
   recordId: string;
   type: string;
@@ -677,7 +720,31 @@ async function main(
         ...(state.pendingOriginKeys ?? []).map(key => feishuHostnameKey(key)),
       ]),
     );
-  const payload = { ...plan.payload, items: changed };
+  // 提交用的报价要带上线上的计价口径与报价时间（表格里只有数字，没有口径）。
+  // 口径回填只影响**提交内容**，不影响状态文件的指纹：指纹仍按原始 payload 算，
+  // 否则回填会让指纹每轮都变，变成每 30 分钟重发一次。
+  const slugByHost = new Map((state?.stations ?? []).map(station => [feishuHostnameKey(station.originKey), station.slug]));
+  const submitted: typeof changed = [];
+  for (const item of changed) {
+    // items 的 payload 在契约里是 unknown（不同 kind 的形状不同），这里只在
+    // kind=station 且确实带 offers 时才按站点形状处理。
+    const stationPayload = item.payload as Partial<CatalogImportStation> | undefined;
+    if (item.kind !== 'station' || item.action !== 'upsert' || !Array.isArray(stationPayload?.offers)) {
+      submitted.push(item);
+      continue;
+    }
+    const slug = slugByHost.get(feishuHostnameKey(item.originKey));
+    if (!slug) { submitted.push(item); continue; } // 线上还没有这个站，没有口径可保
+    let existing: Awaited<ReturnType<typeof readStationOffers>> = [];
+    try {
+      existing = await readStationOffers(config.site, slug);
+    } catch (error) {
+      // 读不到就按没有口径提交：整包替换本来就会覆盖，兜底失败不该中断整轮同步。
+      console.log(`[提示] 读取站点 ${slug} 的现有报价失败，按原样提交：${error instanceof Error ? error.message : String(error)}`);
+    }
+    submitted.push({ ...item, payload: { ...stationPayload, offers: mergeOfferMeta(stationPayload.offers, existing) } });
+  }
+  const payload = { ...plan.payload, items: submitted };
   console.log(state === null
     ? `同步计划：上架/更新 ${stationCount}，评价 ${postCount}，下架未检测`
     : `同步计划：新增 ${added}，更新 ${updated}，下架 ${removals.length}，评价 ${postCount}`);
@@ -713,6 +780,9 @@ async function main(
   };
   for (let offset = 0; offset < payload.items.length; offset += BATCH_SIZE) {
     const items = payload.items.slice(offset, offset + BATCH_SIZE);
+    // 同一批的**原始**条目：状态文件的指纹按它们算（回填口径只影响提交内容）。
+    // 记合并后的会让指纹每轮都变——每 30 分钟重发一次，正是这次要避免的。
+    const originalItems = changed.slice(offset, offset + BATCH_SIZE);
     let response: Response;
     try {
       response = await fetch(new URL('/api/admin/submissions/batch', config.site), {
@@ -751,7 +821,7 @@ async function main(
     for (const item of chunk.results.filter(item => item.error)) console.log(`[失败] ${item.kind} ${item.originKey}：${item.error!.code} ${item.error!.message}`);
     result.results.push(...chunk.results);
     // 按块内顺序对账：results[i] 对应 items[i]（batchResult 已校验长度与顺序）。
-    chunk.results.forEach((item, i) => { if (!item.error) acceptedSoFar.push(items[i]); });
+    chunk.results.forEach((item, i) => { if (!item.error) acceptedSoFar.push(originalItems[i] ?? items[i]); });
     persistState();
   }
   const failed = result.results.filter(item => item.error);

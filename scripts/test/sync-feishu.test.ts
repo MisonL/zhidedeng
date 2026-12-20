@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AdminBatchSubmitRequest, AdminSubmissionStateResponse } from '@zhidedeng/shared';
 import type { RawRecord } from '../sync-feishu.ts';
-import { buildBatch, collectPages, normalizeUrl, parseFlags, parseRecordPage, planBatch, syncItemKey } from '../sync-feishu.ts';
+import { buildBatch, collectPages, mergeOfferMeta, normalizeUrl, parseFlags, parseRecordPage, planBatch, syncItemKey } from '../sync-feishu.ts';
 
 const SCRIPT = resolve(import.meta.dirname, '../sync-feishu.ts');
 const FIXTURES = resolve(import.meta.dirname, 'fixtures');
@@ -304,6 +304,12 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(dir)} + '/' + fixture + '.
         } else if (req.url === '/api/admin/submissions/state' && req.method === 'GET') {
           res.statusCode = stateStatus;
           res.end(JSON.stringify(online));
+        } else if (req.url!.startsWith('/api/stations/') && req.method === 'GET') {
+          // 读线上站点的现有报价：管理员手工设过 basis/quotedAt，重提交时要保住。
+          res.end(JSON.stringify({
+            slug: req.url!.split('/').pop(),
+            offers: [{ modelSlug: 'gpt-4-1', rate: 0.8, basis: 'input', quotedAt: '2026-10-01T00:00:00Z' }],
+          }));
         } else if (req.url === '/api/admin/submissions/batch' && req.method === 'POST') {
           const body = JSON.parse(raw) as AdminBatchSubmitRequest;
           imports.push({ authorization: req.headers.authorization, body });
@@ -387,7 +393,11 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(dir)} + '/' + fixture + '.
     expect(imports[0].body.channel).toBe('feishu');
     expect(imports[0].body.items.filter(item => item.kind === 'station' && item.action === 'upsert').map(item => item.originKey)).toEqual(['api.example.com', 'other.example']);
     expect(imports[0].body.items.at(-1)).toEqual({ kind: 'station', originKey: 'gone.example.com', action: 'remove', payload: { slug: 'sub-gone-original', submissionId: 'online-gone' } });
-    expect(requests.map(request => request.path)).toEqual(['/api/models?page=1&pageSize=50', '/api/admin/submissions/state', '/api/admin/submissions/batch']);
+    expect(requests.map(request => request.path)).toEqual([
+      '/api/models?page=1&pageSize=50', '/api/admin/submissions/state',
+      // 提交前先读线上站点的现有报价，把管理员手工设的口径带回去。
+      '/api/stations/actual-collision-slug', '/api/admin/submissions/batch',
+    ]);
     expect(requests[1].authorization).toBe(`Bearer ${SYNC_TOKEN}`);
     expect(JSON.stringify(imports[0].body)).not.toContain('秘密');
   });
@@ -587,6 +597,29 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(dir)} + '/' + fixture + '.
     const { code } = await runRecords(records, [], { SYNC_STATE_FILE: statePath });
     expect(code).toBe(0);
     expect(imports.map(request => request.body.items.length), '第二轮应只补失败的那 100 条').toEqual([100]);
+  });
+
+  it('报价口径回填后，下一轮仍然判定「内容未变」，不会每 30 分钟重发', async () => {
+    // 回填口径只影响提交内容，不影响状态文件的指纹。如果指纹按回填后的内容算，
+    // 每一轮的哈希都和上一轮存的不一样 → 每轮都重发，飞书队列无限增长。
+    // 站点要**已上线**（在 online.stations 里）才会触发口径回填：回填读的是线上
+    // 站点的现有报价，线上没有这个站就没有口径可保。
+    online = { stations: [{ slug: 'idem-slug', submissionId: 'idem-sub', originKey: 'idem.example.com', url: 'https://idem.example.com/', name: '幂等站' }] };
+    const statePath = join(dir, 'idem.json');
+    // 要带模型与倍率行才有报价可回填。
+    const records = [{ ...goodRecord('idem-1', 'idem.example.com'), fields: { ...goodRecord('idem-1', 'idem.example.com').fields, '模型与倍率': 'GPT-4.1=0.5' } }];
+    const first = await runRecords(records, [], { SYNC_STATE_FILE: statePath });
+    expect(first.code).toBe(0);
+    expect(imports).toHaveLength(1);
+    const firstItem = imports[0].body.items.find(item => item.kind === 'station');
+    expect(firstItem, '站点条目没提交').toBeTruthy();
+    // 回填确实发生了：提交体里带着线上手工设的口径。
+    expect((firstItem!.payload as { offers: { modelSlug: string; basis?: string }[] }).offers
+      .some(offer => offer.basis === 'input'), '提交体里没有线上已有的计价口径').toBe(true);
+    imports.length = 0;
+    const second = await runRecords(records, [], { SYNC_STATE_FILE: statePath });
+    expect(second.code).toBe(0);
+    expect(imports.map(request => request.body.items.length), '第二轮不该重发（口径回填把指纹搞变了）').toEqual([]);
   });
 
   it('线上 state 缺 submissionId 时中止，不能发出无版本下架', async () => {
@@ -868,6 +901,30 @@ describe('同名站点的归属', () => {
     // 「同名站」在用例里出现两次，自动归组必须放弃而不是挑第一个。
     expect(skipped.some(message => message.includes('对应多个域名'))).toBe(false);
     expect(JSON.stringify(payload)).not.toContain('无法确定归属');
+  });
+});
+
+describe('报价口径回填', () => {
+  // 表格里只有「模型 = 0.5x」，没有「这是输入价还是整站混合价」「什么时候报的」。
+  // 管理员在审核台手工补的 basis / quotedAt，飞书表格一改、整包重提交就会被覆盖
+  // 成默认值——来源里明明写着「按输入、10 月 1 日报的价」，提交人和审核台都看
+  // 不出被改过。
+  it('把线上已有的 basis 带回去；报价时间只在数字没变时沿用', () => {
+    const merged = mergeOfferMeta(
+      [{ modelSlug: 'gpt-4-1', rate: 0.8 }, { modelSlug: 'claude-sonnet', rate: 1.2 }],
+      [
+        { modelSlug: 'gpt-4-1', rate: 0.8, basis: 'input', quotedAt: '2026-10-01T00:00:00Z' },
+        { modelSlug: 'claude-sonnet', rate: 1.0, basis: 'output', quotedAt: '2026-09-01T00:00:00Z' },
+      ],
+    );
+    expect(merged[0]).toEqual({ modelSlug: 'gpt-4-1', rate: 0.8, basis: 'input', quotedAt: '2026-10-01T00:00:00Z' });
+    // 数字变了：口径保留（这个站还是按输出报价），但报价时间不能沿用——
+    // 旧时间描述的是另一个数字，沿用等于给新数字挂了个假时间。
+    expect(merged[1]).toEqual({ modelSlug: 'claude-sonnet', rate: 1.2, basis: 'output' });
+  });
+
+  it('线上没有这条报价时保持原样', () => {
+    expect(mergeOfferMeta([{ modelSlug: 'gpt-4-1', rate: 0.8 }], [])).toEqual([{ modelSlug: 'gpt-4-1', rate: 0.8 }]);
   });
 });
 

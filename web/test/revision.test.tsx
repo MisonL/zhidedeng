@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { callsTo, deferred, renderApp, stubApi } from './helpers';
 import { makePost } from './fixtures';
 
-// 不用 vi.mock：这个仓库的 vitest 跑在 --no-isolate 下，模块 mock 会跨文件泄漏，
+// 不用 vi.mock：README 的本地测试命令跑在 --no-isolate 下，模块 mock 会跨文件泄漏，
 // 别处的 useCatalog 会被换成本文件里的空实现。统一走 stubApi 打桩 fetch。
 
 const live = makePost('p1', {

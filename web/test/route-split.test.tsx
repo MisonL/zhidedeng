@@ -19,7 +19,7 @@ const loading = () => screen.queryByRole('status', { name: '页面加载中' });
  */
 describe('路由分包', () => {
   // 为什么要自己造一棵路由树，而不是直接 renderApp('/business') 看骨架：
-  // 套件用 `--no-isolate` 跑，模块注册表在文件之间共享，App.tsx 里那些 lazy 的
+  // 本地测试命令用 `--no-isolate` 跑，模块注册表在文件之间共享，App.tsx 里那些 lazy 的
   // payload 早被别的用例解析过，再渲染是同步出内容、根本没有骨架。
   // 这里用 deferred 完全由测试决定「分片什么时候到」，不赌微任务时机；
   // 中间这棵树里放的是**真实的 Layout**，所以 Layout 里那层 Suspense 被真的走到：

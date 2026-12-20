@@ -5,7 +5,7 @@ import { renderApp, stubApi } from './helpers';
 
 /**
  * Layout 把「用户表达意图」的事件接到预取上。走真实模块而不是 mock：
- * 套件用 `--no-isolate` 跑，模块注册表跨文件共享，给 Layout 已经引过的模块
+ * 本地测试命令用 `--no-isolate` 跑，模块注册表跨文件共享，给 Layout 已经引过的模块
  * 再挂一层 vi.mock 并不生效（实测过，断言会假红）。
  */
 async function firstPostLink(): Promise<HTMLAnchorElement> {

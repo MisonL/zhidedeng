@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { callsTo, renderApp, stubApi } from './helpers';
 
-// 不用 vi.mock：这个仓库的 vitest 配置是 --no-isolate，模块 mock 会跨文件泄漏，
+// 不用 vi.mock：README 的本地测试命令用 --no-isolate 跑，模块 mock 会跨文件泄漏，
 // 别处 renderApp 的 useCatalog 就被换成了空实现。统一走 stubApi 打桩 fetch。
 
 describe('注销账号的危险区域', () => {
