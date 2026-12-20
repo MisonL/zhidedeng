@@ -216,7 +216,7 @@ async function readStationOffers(site: URL, slug: string): Promise<{ modelSlug: 
  * 继续有效，变了就不能沿用——沿用等于给新数字挂一个旧时间，比标 null 更糟。
  */
 export function mergeOfferMeta(
-  submitted: { modelSlug: string; rate: number }[],
+  submitted: { modelSlug: string; rate: number; basis?: string }[],
   existing: { modelSlug: string; rate: number; basis?: string; quotedAt?: string | null }[],
 ): { modelSlug: string; rate: number; basis?: string; quotedAt?: string | null }[] {
   const byModel = new Map(existing.map(offer => [offer.modelSlug, offer]));
@@ -224,13 +224,14 @@ export function mergeOfferMeta(
     const previous = byModel.get(offer.modelSlug);
     if (!previous) return { ...offer };
     const merged: { modelSlug: string; rate: number; basis?: string; quotedAt?: string | null } = { ...offer };
-    if (typeof previous.basis === 'string') merged.basis = previous.basis;
+    // 提交侧自己带了口径就以它为准：以前无条件用线上值覆盖，提交侧写 'output'、
+    // 线上是 'input' 时口径会被悄悄改回 input，而它的 quotedAt 又被丢掉——两边都不对。
+    if (merged.basis === undefined && typeof previous.basis === 'string') merged.basis = previous.basis;
     // 报价时间描述的是「那个数字、那个口径」的来源时间：数字或口径变了都不能沿用。
     // 提交侧没带 basis 时口径一律继承线上（merged.basis = previous.basis），
     // 这时沿用旧时间是对的；将来若提交侧自己带了一个不同的 basis，就不能沿用
     // ——那是新口径下的新数字，旧时间已经不对应它了。
-    const submittedBasis = (offer as { basis?: string }).basis;
-    const sameBasis = submittedBasis === undefined || submittedBasis === previous.basis;
+    const sameBasis = offer.basis === undefined || offer.basis === previous.basis;
     if (previous.rate === offer.rate && sameBasis && (typeof previous.quotedAt === 'string' || previous.quotedAt === null)) {
       merged.quotedAt = previous.quotedAt;
     }
@@ -843,6 +844,11 @@ async function main(
     }
     // 立即报告本块错误，后续 HTTP 失败不能遮住已经返回的逐条失败详情。
     for (const item of chunk.results.filter(item => item.error)) console.log(`[失败] ${item.kind} ${item.originKey}：${item.error!.code} ${item.error!.message}`);
+    // 同样内容此前被驳回、这次没有新增待审：说出来，否则运营会以为「已经同步了」。
+    // 这批条目会记账、下轮跳过；要重新入队得改表格内容（hash 变了才会重投）。
+    for (const item of chunk.results.filter(item => item.deduplicated && item.status === 'rejected')) {
+      console.log(`[跳过] ${item.kind} ${item.originKey}：同样内容此前被驳回（${item.reason ?? '未写理由'}），改过表格内容才会重新入队`);
+    }
     result.results.push(...chunk.results);
     // 按块内顺序对账：results[i] 对应 items[i]（batchResult 已校验长度与顺序）。
     chunk.results.forEach((item, i) => { if (!item.error) acceptedSoFar.push(originalItems[i] ?? items[i]); });

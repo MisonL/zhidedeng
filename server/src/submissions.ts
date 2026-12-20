@@ -241,8 +241,10 @@ export function enqueueSubmission(store: Store, input: {
     // 再原样重投（比如驳回理由是「补充报价」而内容暂时没变），复用驳回记录会让
     // 他们永远进不了队列。
     if (!existing && !auto && validated.channel === 'feishu') {
+      // 必须限定 channel='feishu'：web/agent 的驳回记录不能拿来做飞书的去重，
+      // 否则同一条内容先被站内驳回、再从飞书同步进来会被当成「已处理」。
       const rejected = store.db.prepare(
-        "SELECT * FROM submissions WHERE kind = ? AND originKey = ? AND action = ? AND payloadHash = ? AND status = 'rejected' ORDER BY createdAt DESC, rowid DESC LIMIT 1",
+        "SELECT * FROM submissions WHERE channel = 'feishu' AND kind = ? AND originKey = ? AND action = ? AND payloadHash = ? AND status = 'rejected' ORDER BY createdAt DESC, rowid DESC LIMIT 1",
       ).get(validated.kind, originKey, validated.action, payloadHash);
       if (rejected) {
         options.onDeduplicated?.();

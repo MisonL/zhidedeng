@@ -20,8 +20,10 @@ const SECURITY_HEADERS: ReadonlyArray<readonly [string, string]> = [
   ['content-security-policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"],
   ['x-content-type-options', 'nosniff'],
   ['x-frame-options', 'DENY'],
-  // 与 nginx 模板的 strict-origin-when-cross-origin 一致（注释里承诺过「保持一致」）。
-  // same-origin 会让跨站的 https 链接拿不到来源，而本站对外分享靠的就是它。
+  // 与 nginx 模板的 strict-origin-when-cross-origin 一致（原来写 same-origin，
+  // 而上面的注释承诺过「与 nginx 模板保持一致」）。同源请求照常带完整路径，
+  // 跨站只给 origin。注意：内网地址直接用 IP/主机名访问时，跨站链接会带出该地址
+  // （https→http 不发）；这是 strict-origin 的既有语义，与 nginx 一致即无分歧。
   ['referrer-policy', 'strict-origin-when-cross-origin'],
 ];
 

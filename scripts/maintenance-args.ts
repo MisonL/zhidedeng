@@ -15,7 +15,6 @@ export interface MaintenanceArgs {
 }
 
 export function parseArgs(argv: readonly string[]): MaintenanceArgs {
-  const apply = argv.includes('--apply');
   let dbPath: string | undefined;
   let seenApply = false;
   for (let i = 0; i < argv.length; i++) {

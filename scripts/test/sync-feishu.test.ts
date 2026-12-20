@@ -959,6 +959,16 @@ describe('报价口径回填', () => {
     expect(merged[1]).toEqual({ modelSlug: 'claude-sonnet', rate: 1.2, basis: 'output' });
   });
 
+  it('提交侧自己带了口径就以提交侧为准，且不沿用旧报价时间', () => {
+    // 以前无条件用线上 basis 覆盖：提交侧写 'output'、线上是 'input' 时口径被
+    // 悄悄改回 input，而 quotedAt 又因为 basis 不同被丢掉——两边都不对。
+    const merged = mergeOfferMeta(
+      [{ modelSlug: 'gpt-4-1', rate: 0.8, basis: 'output' }],
+      [{ modelSlug: 'gpt-4-1', rate: 0.8, basis: 'input', quotedAt: '2026-10-01T00:00:00Z' }],
+    );
+    expect(merged[0]).toEqual({ modelSlug: 'gpt-4-1', rate: 0.8, basis: 'output' });
+  });
+
   it('线上没有这条报价时保持原样', () => {
     expect(mergeOfferMeta([{ modelSlug: 'gpt-4-1', rate: 0.8 }], [])).toEqual([{ modelSlug: 'gpt-4-1', rate: 0.8 }]);
   });
