@@ -240,12 +240,17 @@ export function enqueueSubmission(store: Store, input: {
     // 只对飞书通道这么做：站内/Agent 的提交方是人或 Agent，他们可能改了别处
     // 再原样重投（比如驳回理由是「补充报价」而内容暂时没变），复用驳回记录会让
     // 他们永远进不了队列。
+    // 去重的时效：只认最近 7 天内被驳回的记录。没有时间窗的话，一条被误拒的
+    // 内容会永久停在「跳过」——驳回原因解除（比如同 slug 的模型补回来了）或
+    // 管理员点错了，都没有恢复入口（reviewSubmission 对非 pending 一律 409）。
+    // 时间窗把重投频率从「每 30 分钟」降到「每周一次」：既不刷屏，也能自愈。
+    const rejectedWindowStart = new Date(validated.now.getTime() - FEISHU_REJECTED_DEDUPE_WINDOW_MS).toISOString();
     if (!existing && !auto && validated.channel === 'feishu') {
       // 必须限定 channel='feishu'：web/agent 的驳回记录不能拿来做飞书的去重，
       // 否则同一条内容先被站内驳回、再从飞书同步进来会被当成「已处理」。
       const rejected = store.db.prepare(
-        "SELECT * FROM submissions WHERE channel = 'feishu' AND kind = ? AND originKey = ? AND action = ? AND payloadHash = ? AND status = 'rejected' ORDER BY createdAt DESC, rowid DESC LIMIT 1",
-      ).get(validated.kind, originKey, validated.action, payloadHash);
+        "SELECT * FROM submissions WHERE channel = 'feishu' AND kind = ? AND originKey = ? AND action = ? AND payloadHash = ? AND status = 'rejected' AND COALESCE(reviewedAt, createdAt) >= ? ORDER BY createdAt DESC, rowid DESC LIMIT 1",
+      ).get(validated.kind, originKey, validated.action, payloadHash, rejectedWindowStart);
       if (rejected) {
         options.onDeduplicated?.();
         return { submission: submissionRecord(rejected), deduplicated: true, autoApproved: false };
@@ -380,6 +385,15 @@ export function enqueueSubmission(store: Store, input: {
  * journal 里看得到），审核台仍然可用。
  */
 export const FEISHU_DUPLICATE_LIMIT = 300;
+
+/**
+ * 「同内容已驳回」的去重时效（7 天）。
+ *
+ * 命中驳回记录就不再入队，避免表格没改时每轮同步插一条 pending；但没有期限的话
+ * 这条内容就永远回不来队列了（驳回原因解除、或管理员误点，都没有别的入口）。
+ * 7 天的取舍：把重投频率从每 30 分钟降到每周一次，既不刷屏也能自愈。
+ */
+export const FEISHU_REJECTED_DEDUPE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function enqueueBatch(store: Store, input: AdminBatchSubmitRequest & { ip: string; now: Date }): AdminBatchSubmitResponse {
   const batch = parse(submissionBatchSchema, { channel: input.channel, batchId: input.batchId, items: input.items });

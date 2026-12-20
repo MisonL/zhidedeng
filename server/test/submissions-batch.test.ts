@@ -109,6 +109,20 @@ describe('批次入队与审核', () => {
     expect(pending, '又插了一条待审').toBe(0);
   });
 
+  it('超过去重时效的驳回记录不再拦住同一内容（否则误拒后永远回不来）', async () => {
+    // 时间窗 7 天：把驳回时间改到 8 天前，同样的内容应该重新入队。
+    // 没有窗口的话，驳回原因解除或管理员误点都只能靠改表格内容绕过去。
+    const first = await submit([stationItem()], 'window-batch-1');
+    const submissionId = first.results[0].id!;
+    await batchReview('window-batch-1', 'rejected');
+    const old = new Date(clock().getTime() - 8 * 24 * 60 * 60 * 1000).toISOString();
+    store.db.prepare("UPDATE submissions SET reviewedAt = ? WHERE id = ?").run(old, submissionId);
+
+    const second = await submit([stationItem()], 'window-batch-2');
+    expect(second.results[0].id).not.toBe(submissionId);
+    expect(second.results[0].status).toBe('pending');
+  });
+
   it('飞书内容改了再重投会重新入队（驳回不该把改过的内容也挡住）', async () => {
     const first = await submit([stationItem()], 'edit-batch-1');
     const submissionId = first.results[0].id!;
