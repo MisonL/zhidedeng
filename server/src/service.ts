@@ -553,7 +553,10 @@ export class Service {
           -- 必须排在实体判定前面：它根本没有 entities 行，走不到下面的分支。
           EXISTS (
             SELECT 1 FROM submissions AS queued
+            -- targetPostId 非空的是「改稿」投稿，它的 id 不是一篇文章的 id，
+            -- 和 listSubmissions 一样按「不是一条新投稿」排除。
             WHERE queued.id = favorite.targetId AND queued.kind = 'post' AND queued.channel = 'web'
+              AND queued.targetPostId IS NULL
               AND queued.status IN ('pending','rejected') AND queued.actorHandle = ?
           )
           OR (

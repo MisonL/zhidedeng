@@ -197,6 +197,43 @@ describe('批次入队与审核', () => {
     }
   });
 
+  it('批量审核中途撞 BUSY 时保留已提交的结果，不再整体 503', async () => {
+    // 每条是独立事务：站点先审完提交了，第二条撞锁。原来这里直接 throw，
+    // 整个请求变 503——调用方以为整批没成，重试时第一条会报 ALREADY_REVIEWED，
+    // 管理员看到「N 条失败」却无从修起，已做的工作和审计一起丢了。
+    const batch = await submit([stationItem(), postItem]);
+    const ids = batch.results.map(result => result.id!);
+    expect(ids).toHaveLength(2);
+    // 故障注入：第 2 次 BEGIN IMMEDIATE 抛 BUSY，模拟第一条已提交、第二条撞锁。
+    const original = server.db.exec.bind(server.db);
+    let begins = 0;
+    const exec = vi.spyOn(server.db, 'exec').mockImplementation((sql: string) => {
+      if (typeof sql === 'string' && sql.startsWith('BEGIN IMMEDIATE') && ++begins === 2) {
+        const error = new Error('database is locked') as Error & { code: string };
+        error.code = 'SQLITE_BUSY';
+        throw error;
+      }
+      return original(sql);
+    });
+    try {
+      const response = await send('/api/admin/submissions/batch-review', { ids, status: 'approved', reason: '整批核实' });
+      expect(response.status).toBe(200);
+      const body = await response.json() as ReviewResponse;
+      // 两条都要有回音：第一条真审过了，第二条明确标 BUSY 可重试。
+      expect(body.results).toHaveLength(2);
+      const busy = body.results.filter(result => result.error?.code === 'BUSY');
+      expect(busy).toHaveLength(1);
+      expect(body.results.filter(result => result.status === 'approved')).toHaveLength(1);
+      // 已提交的那条真落了库，不是嘴上说的。
+      const approved = store.db.prepare("SELECT count(*) AS count FROM submissions WHERE status = 'approved'").get() as { count: number };
+      expect(Number(approved.count)).toBe(1);
+      const pending = store.db.prepare("SELECT count(*) AS count FROM submissions WHERE status = 'pending'").get() as { count: number };
+      expect(Number(pending.count)).toBe(1);
+    } finally {
+      exec.mockRestore();
+    }
+  });
+
   it.each(['/api/admin/submissions/batch', '/api/admin/submissions', '/api/admin/submissions/batch-review'] as const)('%s 在真实文件库写锁超时时返回 503', async path => {
     const directory = mkdtempSync(join(tmpdir(), 'submissions-busy-'));
     const dbPath = join(directory, 'locked.db');

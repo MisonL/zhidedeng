@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import type { CurrentUser, Model, Station, VendorWithModels } from '@zhidedeng/shared';
@@ -58,14 +58,29 @@ export function useHere() {
   return pathname + search;
 }
 
-function ToastProvider({ children }: { children: ReactNode }) {
+export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<{ id: number; message: string }[]>([]);
   const nextId = useRef(0);
+
+  // 自动消失的定时器要能跟着卸载一起清掉。
+  // 之前只调 window.setTimeout 不管：组件卸载后回调照样在 4 秒后触发，
+  // 测试环境这时已经拆了 jsdom，`window` 整个不见了——回调里访问全局就
+  // 抛未捕获的 ReferenceError，vitest 把整轮退出码记成 1（用例全绿也一样）。
+  // 顺手把 window.setTimeout 换成全局 setTimeout：定时器本来就不依赖 window。
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  useEffect(() => () => {
+    for (const timer of timers.current) clearTimeout(timer);
+    timers.current.clear();
+  }, []);
 
   const toast = (message: string) => {
     const id = nextId.current++;
     setToasts((list) => [...list, { id, message }]);
-    window.setTimeout(() => setToasts((list) => list.filter((item) => item.id !== id)), 4000);
+    const timer = setTimeout(() => {
+      timers.current.delete(timer);
+      setToasts((list) => list.filter((item) => item.id !== id));
+    }, 4000);
+    timers.current.add(timer);
   };
 
   return (

@@ -651,7 +651,7 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
     // 500 条时整条记录让响应体到 295KB，而前端只用到「哪些失败、失败原因」；
     // 单条详情本来就有 /api/admin/submissions 可查。
  const results: ({ id: string; status: string; reason: string | null } | { id: string; error: { status: number; code: string; message: string } })[] = [];
-    for (const id of ids) {
+    for (const [index, id] of ids.entries()) {
       // 无论按 ids 还是按 batchId，都跳过「已不是 pending」的行：ids模式下
       // 同站的新旧两版都常在列表里，先审新版会把旧版 supersede掉；这行若照实
       //报 ALREADY_REVIEWED，管理员会看到「N 条未通过」却无从修起——它本来就是
@@ -669,7 +669,19 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
         const reviewed = reviewSubmission(store, now(), id, decision);
         results.push({ id, status: reviewed.status, reason: reviewed.reason });
       } catch (error) {
-        if (isDatabaseBusyError(error)) throw error;
+        if (isDatabaseBusyError(error)) {
+          // 每条都是独立事务。一条都还没成时照旧抛出去（整体 503，调用方重试
+          // 整批即可）；但**已经提交了一部分**的时候不能再抛——整个请求变 503
+          // 会让调用方以为整批没成，重试后那些已审的行报 ALREADY_REVIEWED，
+          // 管理员看到一片红却无从修起，审计也一条都不落。改成把 BUSY 记进这
+          // 一条、剩余未处理的一并标记，然后跳出循环：库已经锁上了，继续撞
+          // 只会制造一串同样的错误。
+          if (!results.some(result => 'status' in result)) throw error;
+          const busy = { status: 503, code: 'BUSY', message: '数据库繁忙，请重试' };
+          results.push({ id, error: busy });
+          for (const rest of ids.slice(index + 1)) results.push({ id: rest, error: busy });
+          break;
+        }
  if (error instanceof ApiError) results.push({ id, error: { status: error.status, code: error.code, message: error.message, ...error.details } });
         else {
           console.error(error);

@@ -1172,6 +1172,24 @@ describe('审查修复：举报与删除的证据边界', () => {
     expect(row.deletedAt).not.toBeNull();
   });
 
+  it('举报处置完、评论也没被隐藏之后，作者再删就是物理删（墓碑只为留住证据）', async () => {
+    // 留墓碑的理由只有两个：管理员隐藏过（审核要看原文）、举报还在处理中
+    // （reports 只存 id，物理删就再也不知道被举报的是什么）。两个都不成立时
+    // 继续拦着作者删自己的话没有道理。这条用例把「墓碑是临时的」钉住，
+    // 免得以后有人把 mustKeep 改成一看到 deletedAt 就永久保留。
+    const author = await account('deleter');
+    const reporter = await account('reporter');
+    const comment = await (await author.call('POST', '/api/comments', { targetType: 'post', targetId: 'post-1', content: '会被举报的话' })).json() as { id: string };
+    expect((await reporter.call('POST', '/api/reports', { targetType: 'comment', targetId: comment.id, reason: '内容不实或夸大' })).status).toBe(200);
+    // 举报还在处理中：留墓碑。
+    expect(await (await author.call('DELETE', `/api/comments/${comment.id}`)).json()).toMatchObject({ deleted: 'tombstoned' });
+    const report = server.db.prepare("SELECT id FROM reports WHERE targetType = 'comment' AND targetId = ?").get(comment.id) as { id: string };
+    expect((await admin(`/api/admin/reports/${report.id}/resolve`, { status: 'dismissed' })).status).toBe(200);
+    // 处置完了（判不成立，评论没被隐藏）、也没有子回复：作者再删就该真的删掉。
+    expect(await (await author.call('DELETE', `/api/comments/${comment.id}`)).json()).toMatchObject({ deleted: 'removed' });
+    expect(server.db.prepare('SELECT 1 FROM comments WHERE id = ?').get(comment.id)).toBeUndefined();
+  });
+
   it('撤下文章后 shareCount 跟着减，不会出现「分享 3、列表 2」', async () => {
     const a = await account('alice');
     const post = await submit(a, '会撤下的分享');

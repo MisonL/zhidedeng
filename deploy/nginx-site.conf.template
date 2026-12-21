@@ -48,7 +48,11 @@ server {
 }
 
 server {
-  listen 443 ssl http2;
+  # `listen 443 ssl http2` 在 nginx 1.25.1 起被弃用（`http2` 改写成独立指令），
+  # 老写法只是打一条 deprecated 警告、还能用，但一直留着会在将来版本里失效。
+  # 这里用新写法；1.25.1 之前的版本没有 `http2` 指令，需要改装在 listen 行上。
+  listen 443 ssl;
+  http2 on;
   server_name __SERVER_NAME__;
 
   ssl_certificate __TLS_CERT__;
