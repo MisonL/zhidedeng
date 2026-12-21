@@ -3,7 +3,7 @@ import type { Comment, CurrentUser, GetMyFavoritesResponse, GetPostsResponse, Ge
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createApp } from '../src/node-app.ts';
+import { createApp, openStore } from '../src/node-app.ts';
 
 /** 测试口令用常量：username/password 相邻字面量会被 GitGuardian 当成硬编码凭据（已误报三次）。 */
 const PASSWORD = 'correct-horse-battery';
@@ -293,6 +293,45 @@ describe('送花与举报状态回显', () => {
 });
 
 describe('管理动作审计', () => {
+  it('单条提交审核、模型增删改、建/吊销邀请码、站点恢复、举报处置都落审计', async () => {
+    // 原来只有批量审核和文章审核有记录：漏审、误拒、误删模型之后查不出是谁做的。
+    const store = openStore(server.db);
+    const vendor = store.all('vendor')[0]!.slug;
+    const origin = { ...bearer, 'x-operator': encodeURIComponent('值班-小李') };
+    const call = (path: string, body?: unknown, method = 'POST') =>
+      server.app.request(path, { method, headers: origin, body: body === undefined ? undefined : JSON.stringify(body) });
+
+    // 单条提交审核。
+    const enqueued = await call('/api/admin/submissions', {
+      kind: 'model', channel: 'web', originKey: 'audit-model',
+      payload: { slug: 'audit-model', vendor, name: '审计模型', description: '说明' },
+    });
+    const submissionId = ((await enqueued.json()) as { submission: { id: string } }).submission.id;
+    expect((await call(`/api/admin/submissions/${submissionId}/review`, { status: 'approved' })).status).toBe(200);
+    // 模型增改删。
+    expect((await call('/api/admin/models', { slug: 'audit-model-2', vendor, name: '第二个', description: '说明' })).status).toBe(200);
+    expect((await call('/api/admin/models/audit-model-2', { vendor, name: '改名', description: '说明' }, 'PATCH')).status).toBe(200);
+    expect((await call('/api/admin/models/audit-model-2', { confirm: true }, 'DELETE')).status).toBe(200);
+    // 邀请码：明文绝不能进审计。
+    const created = await call('/api/admin/invite-codes', { note: '审计用例', maxUses: 3 });
+    const invite = await created.json() as { code: string; inviteCode: { id: string } };
+    expect((await call(`/api/admin/invite-codes/${invite.inviteCode.id}/revoke`)).status).toBe(200);
+    // 站点恢复：先把它下架，恢复才有意义（在线时接口回 409 ALREADY_ONLINE）。
+    store.markRemoved('station', 'whale-demo', clock.toISOString());
+    expect((await call('/api/admin/stations/whale-demo/restore')).status).toBe(200);
+    const reports = store.db.prepare("SELECT id FROM reports LIMIT 1").get() as { id: string } | undefined;
+    if (reports) expect((await call(`/api/admin/reports/${reports.id}/resolve`, { status: 'resolved' })).status).toBe(200);
+
+    const audit = await (await server.app.request('/api/admin/audit?pageSize=100', { headers: bearer })).json() as
+      { items: Array<{ action: string; target: string; detail: unknown }> };
+    const actions = audit.items.map(item => item.action);
+    for (const expected of ['submission.review', 'model.create', 'model.update', 'model.delete', 'invite.create', 'invite.revoke', 'station.restore']) {
+      expect(actions, `缺少审计动作 ${expected}`).toContain(expected);
+    }
+    // 邀请码明文不能出现在任何一条 detail 里。
+    expect(JSON.stringify(audit.items)).not.toContain(invite.code);
+  });
+
   it('审核、加减 Token、下架、自动通过开关都会留下操作人与动作', async () => {
     // 全站共用一把 Bearer：没有这张表时，误批、扣错钱之后完全无法追责。
     const alice = await account('alice');

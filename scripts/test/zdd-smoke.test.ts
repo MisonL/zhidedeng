@@ -67,15 +67,20 @@ beforeAll(async () => {
     cwd: serverDir,
     env: { ...process.env, PORT: String(port), NODE_ENV: '' },
     // 留住最后一段 stderr：server 起不来时（迁移失败、端口被抢）报错要能说清原因，
-    // 只写 'server 没能在 20 秒内就绪' 等于让人去猜。
+    // 只写 'server 没能在 N 秒内就绪' 等于让人去猜。
     stdio: ['ignore', 'ignore', 'pipe'],
   });
   let stderr = '';
   server.stderr?.on('data', chunk => { stderr += chunk; });
   let exited = false;
   server.once('exit', () => { exited = true; });
-  // 等健康检查就绪，最多 20 秒；进程提前退出就立刻失败，不要空等。
-  for (let attempt = 0; attempt < 40; attempt++) {
+  // 等健康检查就绪，最多 50 秒；进程提前退出就立刻失败，不要空等。
+  //
+  // 原来是 20 秒，和别的套件同时跑时偶发失败：`--experimental-strip-types` 要把
+  // 整个模块图在启动时剥类型，机器负载高时这一步加上迁移和种子能超过 20 秒。
+  // 这不是"偶发"该被重试盖过去的，是等待预算不够——进程真起不来会走 exited 分支
+  // 立刻失败，所以放宽上限不会把真故障拖成超时。
+  for (let attempt = 0; attempt < 100; attempt++) {
     if (exited) break;
     try {
       const response = await fetch(`${base}/api/health`);
@@ -84,7 +89,7 @@ beforeAll(async () => {
     await new Promise(resolve => setTimeout(resolve, 500));
   }
   server.kill('SIGKILL');
-  throw new Error(`server 没能在 20 秒内就绪（端口 ${port}）${stderr ? `：${stderr.trim().slice(-500)}` : ''}`);
+  throw new Error(`server 没能在 50 秒内就绪（端口 ${port}）${stderr ? `：${stderr.trim().slice(-500)}` : ''}`);
 }, 60_000);
 
 afterAll(async () => {

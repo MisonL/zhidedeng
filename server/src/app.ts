@@ -422,7 +422,9 @@ export function buildApp(store: Store, now: () => Date, options: AppOptions = {}
       name: z.string().trim().min(1).max(60),
       description: z.string().trim().min(1).max(200),
     }).parse(await c.req.json());
-    return c.json(createModel(store, input));
+    const created = createModel(store, input);
+    audit(c, 'model.create', input.slug, { vendor: input.vendor });
+    return c.json(created);
   });
   app.patch('/api/admin/models/:slug', async c => {
     const input = z.strictObject({
@@ -430,11 +432,15 @@ export function buildApp(store: Store, now: () => Date, options: AppOptions = {}
       name: z.string().trim().min(1).max(60),
       description: z.string().trim().min(1).max(200),
     }).parse(await c.req.json());
-    return c.json(updateModel(store, c.req.param('slug'), input));
+    const updated = updateModel(store, c.req.param('slug'), input);
+    audit(c, 'model.update', c.req.param('slug'), { vendor: input.vendor });
+    return c.json(updated);
   });
   app.delete('/api/admin/models/:slug', async c => {
     z.strictObject({ confirm: z.literal(true) }).parse(await c.req.json());
-    return c.json(deleteModel(store, c.req.param('slug')));
+    const removed = deleteModel(store, c.req.param('slug'));
+    audit(c, 'model.delete', c.req.param('slug'));
+    return c.json(removed);
   });
   app.post('/api/admin/vendors', async c => {
     const input = z.strictObject({
@@ -442,7 +448,9 @@ export function buildApp(store: Store, now: () => Date, options: AppOptions = {}
       name: z.string().trim().min(1).max(60),
       iconKey: adminSlug.optional(),
     }).parse(await c.req.json());
-    return c.json(createVendor(store, input));
+    const created = createVendor(store, input);
+    audit(c, 'vendor.create', input.slug);
+    return c.json(created);
   });
   app.post('/api/admin/submissions', async c => {
     // 运维的单条入队入口，沿用与批次相同的审核和物化规则。
@@ -484,12 +492,16 @@ export function buildApp(store: Store, now: () => Date, options: AppOptions = {}
       expiresAt: z.string().trim().min(1).max(40).nullable().optional(),
     }).parse(await c.req.json());
     const created = createInviteCode(store, input, now());
+    // 只记 id/前缀/额度，绝不记明文 code——审计日志是长期留存的。
+    audit(c, 'invite.create', created.record.id, { prefix: created.record.codePrefix, maxUses: created.record.maxUses });
     return c.json({ code: created.code, inviteCode: created.record });
   });
   app.get('/api/admin/invite-codes', c => c.json({ items: listInviteCodes(store) }));
   app.post('/api/admin/invite-codes/:id/revoke', c => {
     const { id } = z.strictObject({ id: z.string().trim().min(1).max(200) }).parse(c.req.param());
-    return c.json({ inviteCode: revokeInviteCode(store, id, now()) });
+    const revoked = revokeInviteCode(store, id, now());
+    audit(c, 'invite.revoke', id);
+    return c.json({ inviteCode: revoked });
   });
   // 管理员重置密码：用户忘了密码又收不到邮件时唯一的补救手段。
   // 这是最高权限的操作，比改资料敏感得多，所以放在 /api/admin/ 下（nginx 默认只允许本机）。
@@ -539,6 +551,7 @@ export function buildApp(store: Store, now: () => Date, options: AppOptions = {}
     const { slug } = z.strictObject({ slug: z.string().trim().min(1).max(200) }).parse(c.req.param());
     if (!store.getWithRemoved('station', slug)) throw new ApiError(404, 'NOT_FOUND', '站点不存在');
     if (!store.restore('station', slug)) throw new ApiError(409, 'ALREADY_ONLINE', '该站点当前在线，不需要恢复');
+    audit(c, 'station.restore', slug);
     return c.json({ slug, restored: true });
   });
   // 「可回退的站点」：有投稿快照的站，不论此刻在线还是已下架。
@@ -590,7 +603,10 @@ export function buildApp(store: Store, now: () => Date, options: AppOptions = {}
   });
   app.post('/api/admin/submissions/:id/review', async c => {
     const decision = submissionReviewSchema.parse(await c.req.json());
-    return c.json(reviewSubmission(store, now(), c.req.param('id'), decision));
+    const reviewed = reviewSubmission(store, now(), c.req.param('id'), decision);
+    // 单条审核原来没有审计记录，只有批量审核有——漏审、误拒事后查不出是谁做的。
+    audit(c, 'submission.review', c.req.param('id'), { status: decision.status, reason: decision.reason });
+    return c.json(reviewed);
   });
 /**审核顺序要满足物化依赖：站点/模型先过，文章最后。只按调用方给的顺序审，
  *评价会先于站点发布，物化时找不到站点，stationSlug落成 null（实测）。
@@ -677,7 +693,9 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
       status: z.enum(['resolved', 'dismissed']),
       note: z.string().trim().max(500).optional(),
     }).parse(await c.req.json());
-    return c.json(resolveReport(store, now, c.req.param('id'), input.status, input.note));
+    const resolved = resolveReport(store, now, c.req.param('id'), input.status, input.note);
+    audit(c, 'report.resolve', c.req.param('id'), { status: input.status });
+    return c.json(resolved);
   });
   // 下架 / 恢复已发布的文章。下架是软删除，正文一直留着，误操作能直接撤回。
   app.post('/api/admin/posts/:id/withdraw', c => {
