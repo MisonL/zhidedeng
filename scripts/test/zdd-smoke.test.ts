@@ -90,7 +90,9 @@ beforeAll(async () => {
   }
   server.kill('SIGKILL');
   throw new Error(`server 没能在 50 秒内就绪（端口 ${port}）${stderr ? `：${stderr.trim().slice(-500)}` : ''}`);
-}, 60_000);
+  // hook 的预算要比上面的等待窗口宽：等待 50 秒、hook 只给 60 秒时，边界上会先被
+  // hook 掐断，我写的那句「没能在 N 秒内就绪」根本打不出来，只剩一句超时。
+}, 90_000);
 
 afterAll(async () => {
   server?.kill('SIGTERM');

@@ -545,9 +545,40 @@ export function auditAdmin(
   let decoded = input.actor;
   try { decoded = decodeURIComponent(input.actor); } catch { /* 不是编码过的手写值 */ }
   const actor = decoded.replace(/[^\p{L}\p{N}_.@ -]/gu, '').trim().slice(0, 40) || 'admin';
-  const detail = input.detail === undefined ? null : JSON.stringify(input.detail).slice(0, 2000);
-  store.db.prepare('INSERT INTO admin_audit (id, actor, ip, action, target, detail, at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(crypto.randomUUID(), actor, input.ip, input.action.slice(0, 60), input.target.slice(0, 200), detail, new Date().toISOString());
+  const detail = encodeAuditDetail(input.detail);
+  try {
+    store.db.prepare('INSERT INTO admin_audit (id, actor, ip, action, target, detail, at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(crypto.randomUUID(), actor, input.ip, input.action.slice(0, 60), input.target.slice(0, 200), detail, new Date().toISOString());
+  } catch (error) {
+    // 审计是旁路记录：写失败就让整个请求 5xx 的话，调用方会以为业务没成功而重试，
+    // 而业务其实已经提交了——吊销邀请码重试会多生成一张有效码，比少一条审计更糟。
+    // 所以这里降级：大声记下来（带动作和目标，够人工补记），业务照常返回。
+    console.error(JSON.stringify({
+      event: 'admin-audit.failed',
+      action: input.action.slice(0, 60),
+      target: input.target.slice(0, 200),
+      error: (error as Error).message,
+    }));
+  }
+}
+
+/** 审计 detail 列的字节上限；超过就换成带 preview 的结构，见下面的注释。 */
+const AUDIT_DETAIL_MAX = 2_000;
+
+/**
+ * 把 detail 编码成**一定能被 JSON.parse** 的字符串。
+ *
+ * 原来直接 `JSON.stringify(...).slice(0, 2000)`，会在字符中间切断：reason 允许
+ * 1000 字，带引号/换行时转义后很容易超过 2000，截出来的是残缺 JSON。读接口
+ * （listAudit）无条件 JSON.parse，而 onError 把 SyntaxError 当 INVALID_INPUT，
+ * 于是整个审计列表变成 400——那一行还常驻在首页，写进去就再也翻不了页。
+ * 超长时改存 `{truncated, size, preview}`：仍是合法 JSON，取证要的前段也留住了。
+ */
+function encodeAuditDetail(detail: unknown): string | null {
+  if (detail === undefined) return null;
+  const raw = JSON.stringify(detail);
+  if (raw.length <= AUDIT_DETAIL_MAX) return raw;
+  return JSON.stringify({ truncated: true, size: raw.length, preview: raw.slice(0, AUDIT_DETAIL_MAX - 80) });
 }
 
 export function listAudit(store: Store, pageSize = 30, cursor?: string | null) {
@@ -561,9 +592,21 @@ export function listAudit(store: Store, pageSize = 30, cursor?: string | null) {
     }>;
   const last = rows[rows.length - 1];
   return {
-    items: rows.map(({ rowid: _rowid, ...row }) => ({ ...row, detail: row.detail === null ? null : JSON.parse(row.detail) })),
+    items: rows.map(({ rowid: _rowid, ...row }) => ({ ...row, detail: decodeAuditDetail(row.detail) })),
     nextCursor: rows.length === pageSize && last !== undefined ? `${last.at}|${last.rowid}` : null,
   };
+}
+
+/**
+ * 读 detail 时解析失败不回错，把原文当字符串返回。
+ *
+ * 写侧已经保证合法（见 encodeAuditDetail），但历史行、手工补录的行、
+ * 老版本写进去的截断行都可能不是合法 JSON。审计是给人看的取证材料，
+ * 「有一行格式不对」不该让整个列表打不开。
+ */
+function decodeAuditDetail(detail: string | null): unknown {
+  if (detail === null) return null;
+  try { return JSON.parse(detail); } catch { return detail; }
 }
 
 function parseCursor(cursor?: string | null): { createdAt: string; rowid: number } | null {

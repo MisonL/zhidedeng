@@ -432,14 +432,24 @@ export function buildApp(store: Store, now: () => Date, options: AppOptions = {}
       name: z.string().trim().min(1).max(60),
       description: z.string().trim().min(1).max(200),
     }).parse(await c.req.json());
-    const updated = updateModel(store, c.req.param('slug'), input);
-    audit(c, 'model.update', c.req.param('slug'), { vendor: input.vendor });
+    const slug = c.req.param('slug');
+    const updated = updateModel(store, slug, input);
+    audit(c, 'model.update', slug, { vendor: input.vendor, name: input.name });
     return c.json(updated);
   });
+/** 删模型前抄一份身份进审计：删完这行就没了，事后只能看 slug。 */
+function readModelForAudit(store: Store, slug: string) {
+  const row = store.get('model', slug) as { vendor?: string; name?: string } | undefined;
+  return row ? { vendor: row.vendor, name: row.name } : undefined;
+}
+
   app.delete('/api/admin/models/:slug', async c => {
     z.strictObject({ confirm: z.literal(true) }).parse(await c.req.json());
+    // 删之前先留一份身份：删完 model 行就没了，审计里只剩 slug 的话，
+    // 事后连「删掉的是哪家厂商的哪个模型」都说不清。
+    const before = readModelForAudit(store, c.req.param('slug'));
     const removed = deleteModel(store, c.req.param('slug'));
-    audit(c, 'model.delete', c.req.param('slug'));
+    audit(c, 'model.delete', c.req.param('slug'), before);
     return c.json(removed);
   });
   app.post('/api/admin/vendors', async c => {

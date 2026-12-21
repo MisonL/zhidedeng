@@ -319,17 +319,89 @@ describe('管理动作审计', () => {
     // 站点恢复：先把它下架，恢复才有意义（在线时接口回 409 ALREADY_ONLINE）。
     store.markRemoved('station', 'whale-demo', clock.toISOString());
     expect((await call('/api/admin/stations/whale-demo/restore')).status).toBe(200);
-    const reports = store.db.prepare("SELECT id FROM reports LIMIT 1").get() as { id: string } | undefined;
-    if (reports) expect((await call(`/api/admin/reports/${reports.id}/resolve`, { status: 'resolved' })).status).toBe(200);
+    // 新建厂商。
+    expect((await call('/api/admin/vendors', { slug: 'audit-vendor', name: '审计厂商' })).status).toBe(200);
+    // 举报处置：不能依赖种子里碰巧有举报——没有就整段跳过，等于这条审计没人验。
+    // 自己在用例里造一条：先发一篇社区文章、过审，再由另一个账号举报。
+    const author = await account('auditwriter');
+    const reporter = await account('auditreport');
+    const drafted = await author.call('POST', '/api/posts', { kind: 'community', title: '被举报的', summary: 's', body: 'b' });
+    const postId = ((await drafted.json()) as { id: string }).id;
+    expect((await call(`/api/admin/posts/${postId}/review`, { status: 'approved' })).status).toBe(200);
+    expect((await reporter.call('POST', '/api/reports', { targetType: 'post', targetId: postId, reason: '内容不实或夸大' })).status).toBe(200);
+    const report = store.db.prepare('SELECT id FROM reports ORDER BY createdAt DESC LIMIT 1').get() as { id: string };
+    expect((await call(`/api/admin/reports/${report.id}/resolve`, { status: 'resolved' })).status).toBe(200);
 
     const audit = await (await server.app.request('/api/admin/audit?pageSize=100', { headers: bearer })).json() as
       { items: Array<{ action: string; target: string; detail: unknown }> };
     const actions = audit.items.map(item => item.action);
-    for (const expected of ['submission.review', 'model.create', 'model.update', 'model.delete', 'invite.create', 'invite.revoke', 'station.restore']) {
+    for (const expected of [
+      'submission.review', 'model.create', 'model.update', 'model.delete',
+      'vendor.create', 'invite.create', 'invite.revoke', 'station.restore', 'report.resolve',
+    ]) {
       expect(actions, `缺少审计动作 ${expected}`).toContain(expected);
     }
     // 邀请码明文不能出现在任何一条 detail 里。
     expect(JSON.stringify(audit.items)).not.toContain(invite.code);
+    // 反过来要断言 detail 真带了前缀和额度：字段名写错时 JSON.stringify 会静默丢键，
+    // 只断言「明文不在」是抓不到的。
+    const inviteDetail = audit.items.find(item => item.action === 'invite.create')?.detail as { prefix?: string; maxUses?: number };
+    expect(inviteDetail.prefix).toBe(invite.code.slice(0, 10) + '\u2026');
+    expect(inviteDetail.maxUses).toBe(3);
+    // 删模型前抄下的身份也在。
+    const deleted = audit.items.find(item => item.action === 'model.delete')?.detail as { vendor?: string; name?: string };
+    expect(deleted.vendor).toBe(vendor);
+    expect(deleted.name).toBe('改名');
+  });
+
+  it('超长 detail 不会截成残缺 JSON 把整个审计列表打成 400', async () => {
+    // 原来写侧是 `JSON.stringify(...).slice(0, 2000)`，reason 允许 1000 字、
+    // 转义后很容易超，截断点落在字符串中间就留下非法 JSON；读侧无条件 JSON.parse，
+    // SyntaxError 又被 onError 当 INVALID_INPUT，于是整个列表 400——而且那一行常驻首页。
+    const store = openStore(server.db);
+    const from = store.all('vendor')[0]!.slug;
+    const origin = { ...bearer, 'x-operator': 'audit-json' };
+    const reason = '"'.repeat(1000);
+    const enqueued = await server.app.request('/api/admin/submissions', {
+      method: 'POST', headers: origin,
+      body: JSON.stringify({
+        kind: 'model', channel: 'web', originKey: 'audit-json',
+        payload: { slug: 'audit-json', vendor: from, name: '超长理由', description: '说明' },
+      }),
+    });
+    const id = ((await enqueued.json()) as { submission: { id: string } }).submission.id;
+    const rejected = await server.app.request(`/api/admin/submissions/${id}/review`, {
+      method: 'POST', headers: origin, body: JSON.stringify({ status: 'rejected', reason }),
+    });
+    expect(rejected.status).toBe(200);
+
+    const listed = await server.app.request('/api/admin/audit?pageSize=100', { headers: bearer });
+    expect(listed.status).toBe(200);
+    const detail = ((await listed.json()) as { items: Array<{ action: string; detail: unknown }> })
+      .items.find(item => item.action === 'submission.review')?.detail as { truncated?: boolean; size?: number; preview?: string };
+    expect(detail.truncated).toBe(true);
+    expect(detail.size).toBeGreaterThan(2000);
+    expect(detail.preview?.length).toBeGreaterThan(0);
+  });
+
+  it('审计写不进去时业务照样成功，不诱导重试', async () => {
+    // 审计是旁路记录。写失败就 5xx 的话，调用方以为业务没成功而去重试，而业务其实
+    // 已经提交了——吊销邀请码重试会多生成一张有效码，比少一条审计更糟。
+    const origin = { ...bearer, 'x-operator': 'audit-down' };
+    const store = openStore(server.db);
+    store.db.exec('ALTER TABLE admin_audit RENAME TO admin_audit_hidden');
+    try {
+      const created = await server.app.request('/api/admin/invite-codes', {
+        method: 'POST', headers: origin, body: JSON.stringify({ note: '审计坏了', maxUses: 1 }),
+      });
+      expect(created.status).toBe(200);
+      // 业务真的落了库：码在、审计不在。
+      const body = await created.json() as { inviteCode: { id: string } };
+      const row = store.db.prepare('SELECT id FROM invite_codes WHERE id = ?').get(body.inviteCode.id);
+      expect(row).toBeTruthy();
+    } finally {
+      store.db.exec('ALTER TABLE admin_audit_hidden RENAME TO admin_audit');
+    }
   });
 
   it('审核、加减 Token、下架、自动通过开关都会留下操作人与动作', async () => {
