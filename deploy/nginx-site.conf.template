@@ -48,11 +48,13 @@ server {
 }
 
 server {
-  # `listen 443 ssl http2` 在 nginx 1.25.1 起被弃用（`http2` 改写成独立指令），
-  # 老写法只是打一条 deprecated 警告、还能用，但一直留着会在将来版本里失效。
-  # 这里用新写法；1.25.1 之前的版本没有 `http2` 指令，需要改装在 listen 行上。
-  listen 443 ssl;
-  http2 on;
+  # HTTP/2 故意用老写法 `listen 443 ssl http2`。新写法（`listen 443 ssl` +
+  # `http2 on`）在 1.25.1 才引入：Debian 12 是 1.22、Ubuntu 22.04 是 1.18、
+  # Ubuntu 24.04 是 1.24，在这些 LTS 上不是警告而是直接 `unknown directive
+  # "http2"`，nginx -t 失败、站点起不来（1.24/1.25/1.27 实测过）。
+  # 老写法在 1.25.1+ 只打一条 deprecated 警告，功能照常——可兼容的弃用
+  # 好过一个装不上的模板。等发行版普遍 ≥1.25.1 再换，换的时候这里一起改。
+  listen 443 ssl http2;
   server_name __SERVER_NAME__;
 
   ssl_certificate __TLS_CERT__;

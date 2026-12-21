@@ -651,6 +651,11 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
     // 500 条时整条记录让响应体到 295KB，而前端只用到「哪些失败、失败原因」；
     // 单条详情本来就有 /api/admin/submissions 可查。
  const results: ({ id: string; status: string; reason: string | null } | { id: string; error: { status: number; code: string; message: string } })[] = [];
+    // 显式数「这个请求真的提交了几条」，不要靠 results 里有没有 status 反推：
+    // superseded 是纯读结果（本次一条都没提交），把它当进度会让撞锁时整体 503
+    // 变成 200；反过来一堆 NOT_FOUND/ALREADY_REVIEWED 都不是 status，会把
+    // 有用的逐条错误一起丢掉、改回整批 503。
+    let applied = 0;
     for (const [index, id] of ids.entries()) {
       // 无论按 ids 还是按 batchId，都跳过「已不是 pending」的行：ids模式下
       // 同站的新旧两版都常在列表里，先审新版会把旧版 supersede掉；这行若照实
@@ -667,6 +672,7 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
         // reason 一并回：审核员需要知道「为什么被写成这个状态」
         // （例如下架目标不存在时写的是「站点已不存在，视为已下架」）。
         const reviewed = reviewSubmission(store, now(), id, decision);
+        applied += 1;
         results.push({ id, status: reviewed.status, reason: reviewed.reason });
       } catch (error) {
         if (isDatabaseBusyError(error)) {
@@ -676,7 +682,7 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
           // 管理员看到一片红却无从修起，审计也一条都不落。改成把 BUSY 记进这
           // 一条、剩余未处理的一并标记，然后跳出循环：库已经锁上了，继续撞
           // 只会制造一串同样的错误。
-          if (!results.some(result => 'status' in result)) throw error;
+          if (applied === 0) throw error;
           const busy = { status: 503, code: 'BUSY', message: '数据库繁忙，请重试' };
           results.push({ id, error: busy });
           for (const rest of ids.slice(index + 1)) results.push({ id: rest, error: busy });
@@ -691,7 +697,11 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
     }
     audit(c, 'submission.batch-review', 'batchId' in input ? input.batchId : `${ids.length} 条`, {
       requested: ids.length, approved: results.filter(r => 'status' in r && r.status === 'approved').length,
-      rejected: results.filter(r => 'status' in r && r.status === 'rejected').length, status: input.status,
+      rejected: results.filter(r => 'status' in r && r.status === 'rejected').length,
+      // 撞锁中止时要留下痕迹：请求 100 条、只成了 1 条、其余 99 条 BUSY 的话，
+      // 只看 approved/rejected 会显示成「审了 100 条只成 1 条」，剩下的去哪了没法解释。
+      busy: results.filter(r => 'error' in r && r.error.code === 'BUSY').length,
+      status: input.status,
     });
     return c.json({ results });
   });

@@ -421,9 +421,13 @@ export default function Admin() {
       // 服务端 ids 模式一次最多 100 条，超过是整个请求 400（不是逐条失败）。
       // 飞书全量导入一次就可能推入几百条，所以这里必须分批。
       const results: Awaited<ReturnType<typeof admin.batchReview>>['results'] = [];
+      // 撞上 BUSY 就停：库已经锁上了，下一块大概率同样 503，继续发只会把
+      // 前面几块的结果埋掉。停在这里，下面把「还有多少没处理」说清楚。
+      let halted = false;
       for (let start = 0; start < ids.length; start += BATCH_REVIEW_LIMIT) {
         const chunk = await admin.batchReview(ids.slice(start, start + BATCH_REVIEW_LIMIT), 'approved');
         results.push(...chunk.results);
+        if (chunk.results.some(result => result.error?.code === 'BUSY')) { halted = true; break; }
       }
       const failed = results.filter(result => result.error);
       const ok = results.length - failed.length;
@@ -440,7 +444,17 @@ export default function Admin() {
         setMessage(parts.length > 0 ? parts.join('，') : undefined);
         // 逐条原因要露出来：后端会把 MODEL_EXISTS 这类不可自愈的失败
         // 直接写成 rejected，不说清楚审核员根本不知道发生了什么。
-        setError(`${failed.length} 条未通过：${failed.map(result => result.error!.message).join('；')}`);
+        // 同一个原因会重复很多次（撞锁时每条都是「数据库繁忙，请重试」），
+        // 逐条拼起来会变成一条几百字的长横幅。按原因合并计数，说人话。
+        const byReason = new Map<string, number>();
+        for (const result of failed) {
+          const message = result.error!.message;
+          byReason.set(message, (byReason.get(message) ?? 0) + 1);
+        }
+        const reasons = [...byReason].map(([message, count]) => count === 1 ? message : `${message}（${count} 条）`).join('；');
+        const unattempted = ids.length - results.length;
+        const tail = halted && unattempted > 0 ? `；还有 ${unattempted} 条未处理，请稍后重试` : '';
+        setError(`${failed.length} 条未通过：${reasons}${tail}`);
       }
       await load(tab);
       // 审核通过会让新站/新文章上线，目录缓存必须失效。

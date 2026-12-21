@@ -558,6 +558,41 @@ describe('writes and boundary validation', () => {
     expect((await ok('putFavorite', { targetType, targetId, favorited: false })).favoriteCount).toBe(base.favoriteCount);
   });
 
+  it('待审的新投稿作者能收藏并计入总数，改稿投稿收不了也不计数', async () => {
+    // 收藏可见性里「待审投稿只有作者本人看得到」那条 EXISTS 有两个口子要堵：
+    // 1) 改稿投稿（targetPostId 非空）不是一篇文章，它的 id 不该被收藏；
+    // 2) 那条分支要限定 targetType='post'，否则同 id 的站点收藏会被误算进总数。
+    const created = await ok('createPost', { kind: 'community', title: '待审也能收藏', summary: '摘要', body: '正文' });
+    const before = await ok('getMyFavorites', { pageSize: 100 });
+    const favorited = await ok('putFavorite', { targetType: 'post', targetId: created.id, favorited: true });
+    expect(favorited.favoriteCount).toBe(1);
+    const listed = await ok('getMyFavorites', { pageSize: 100 });
+    expect(listed.total).toBe(before.total + 1);
+    expect(listed.items.some(item => item.targetId === created.id)).toBe(true);
+
+    // 已上线文章交一次改稿：那条 submissions 的 id 不是文章 id。
+    await reviewSubmission(openStore(server.db), clock, created.id, { status: 'approved' });
+    const revision = await ok('submitRevision', {
+      id: created.id, kind: 'community', title: '改稿标题', summary: '摘要', body: '正文 v2', baseVersion: 1,
+    });
+    const rejected = await request('putFavorite', { targetType: 'post', targetId: revision.submissionId, favorited: true });
+    expect(rejected.status).toBe(404);
+    // 接口挡住了，但统计口径要防的是「库里本来就有这种行」——老数据、绕过接口
+    // 写进去的行、以后有人放宽校验。直接写两行脏数据，看计数会不会被带偏：
+    // 1) 指向改稿投稿的收藏（targetPostId 非空，不是一篇文章）
+    // 2) 指向同一个 id 的站点收藏（跨 kind 同 id）
+    const insert = server.db.prepare('INSERT INTO favorites (userHandle,targetType,targetId,createdAt) VALUES (?,?,?,?)');
+    insert.run('tester', 'post', revision.submissionId, clock.toISOString());
+    insert.run('tester', 'station', revision.submissionId, clock.toISOString());
+    // 3) 站点收藏指向一条**还在待审、尚未物化**的新投稿 id。这条只有
+    //    targetType='post' 能挡住：它在 EXISTS 里是匹配的，而物化前没有
+    //    entities 行，另一条「实体存在且可见」的分支根本不成立。
+    const pendingOnly = await ok('createPost', { kind: 'community', title: '只待审不通过', summary: '摘要', body: '正文' });
+    insert.run('tester', 'station', pendingOnly.id, clock.toISOString());
+    // 两条都不该算进可见收藏：总数还是「待审那篇」一条。
+    expect((await ok('getMyFavorites', { pageSize: 100 })).total).toBe(before.total + 1);
+  });
+
   it('creates comments and one-level replies scoped to their target', async () => {
     const target = { targetType: 'post' as const, targetId: 'post-1' };
     const comment = await ok('createComment', { ...target, content: '建议先验证流式响应' });

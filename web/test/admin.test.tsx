@@ -270,6 +270,25 @@ describe('审核台的批量语义', () => {
     expect(await screen.findByText('1 条未通过：模型 m 已存在')).toBeInTheDocument();
   });
 
+  it('撞上数据库繁忙时合并同因提示，并把未处理条数说清楚', async () => {
+    // 撞锁时每条错误都是同一句「数据库繁忙，请重试」。逐条拼起来会变成一条
+    // 几百字的长横幅；而且库已经锁上了，后面还能发下一块吗——不能，
+    // 继续发只会把前面几块的结果埋掉。
+    const second = { ...submission, id: 'sub-2', originKey: 'b.example.com', payload: { name: '第二站', url: 'https://b.example.com/' } };
+    stubApi({
+      'GET /api/admin/submissions': { items: [submission, second], total: 2 },
+      'POST /api/admin/submissions/batch-review': {
+        results: [
+          { id: 'sub-1', error: { status: 503, code: 'BUSY', message: '数据库繁忙，请重试' } },
+          { id: 'sub-2', error: { status: 503, code: 'BUSY', message: '数据库繁忙，请重试' } },
+        ],
+      },
+    });
+    await unlock();
+    await confirmApproveAll();
+    expect(await screen.findByText('2 条未通过：数据库繁忙，请重试（2 条）')).toBeInTheDocument();
+  });
+
   it('待审超过一页时翻页取全，而不是只看第一页 50 条', async () => {
     const page = (from: number) => Array.from({ length: 50 }, (_, index) => ({
       ...submission, id: `sub-${from + index}`, originKey: `s${from + index}.example.com`,

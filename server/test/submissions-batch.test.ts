@@ -209,8 +209,12 @@ describe('批次入队与审核', () => {
     let begins = 0;
     const exec = vi.spyOn(server.db, 'exec').mockImplementation((sql: string) => {
       if (typeof sql === 'string' && sql.startsWith('BEGIN IMMEDIATE') && ++begins === 2) {
-        const error = new Error('database is locked') as Error & { code: string };
-        error.code = 'SQLITE_BUSY';
+        // 用 node:sqlite 的真实形状（ERR_SQLITE_ERROR + errcode 5 + 这句 message），
+        // 不要自造 code:'SQLITE_BUSY'——那让用例靠 isDatabaseBusyError 的一个分支
+        // 就过，真正生效的那条（message 正则）反而没被验到。
+        const error = new Error('database is locked') as Error & { code: string; errcode: number };
+        error.code = 'ERR_SQLITE_ERROR';
+        error.errcode = 5;
         throw error;
       }
       return original(sql);
@@ -229,6 +233,12 @@ describe('批次入队与审核', () => {
       expect(Number(approved.count)).toBe(1);
       const pending = store.db.prepare("SELECT count(*) AS count FROM submissions WHERE status = 'pending'").get() as { count: number };
       expect(Number(pending.count)).toBe(1);
+      // 审计要能解释「剩下的去哪了」：只有 approved/rejected 的话，一条成、
+      // 九十九条撞锁会显示成「审了一百条只成一条」。
+      const audit = store.db.prepare(
+        "SELECT detail FROM admin_audit WHERE action = 'submission.batch-review' ORDER BY at DESC, rowid DESC LIMIT 1",
+      ).get() as { detail: string };
+      expect(JSON.parse(audit.detail)).toMatchObject({ requested: 2, approved: 1, busy: 1 });
     } finally {
       exec.mockRestore();
     }

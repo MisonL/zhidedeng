@@ -555,7 +555,10 @@ export class Service {
             SELECT 1 FROM submissions AS queued
             -- targetPostId 非空的是「改稿」投稿，它的 id 不是一篇文章的 id，
             -- 和 listSubmissions 一样按「不是一条新投稿」排除。
-            WHERE queued.id = favorite.targetId AND queued.kind = 'post' AND queued.channel = 'web'
+            -- favorite.targetType = 'post'：同 id 只在同 kind 内可比，站点收藏不该被
+            -- 这条投稿分支命中（虽然 id 撞上的概率极低，但口径要写全）。
+            WHERE favorite.targetType = 'post'
+              AND queued.id = favorite.targetId AND queued.kind = 'post' AND queued.channel = 'web'
               AND queued.targetPostId IS NULL
               AND queued.status IN ('pending','rejected') AND queued.actorHandle = ?
           )
