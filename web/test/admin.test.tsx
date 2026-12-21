@@ -289,6 +289,27 @@ describe('审核台的批量语义', () => {
     expect(await screen.findByText('2 条未通过：数据库繁忙，请重试（2 条）')).toBeInTheDocument();
   });
 
+  it('撞锁后停止后续分块，并把「未发出」的条数说清楚', async () => {
+    // 150 条要发两块（上限 100）。第一块整块撞锁：库已经锁上了，第二块不该再发，
+    // 而且要告诉审核员还剩 50 条没发出去——只报「100 条未通过」会让人以为都试过了。
+    const page = (from: number) => Array.from({ length: 50 }, (_, index) => ({
+      ...submission, id: `sub-${from + index}`, originKey: `s${from + index}.example.com`,
+      payload: { name: `站 ${from + index}`, url: `https://s${from + index}.example.com/` },
+    }));
+    const pages: Record<string, unknown> = {};
+    for (const [index, from] of [0, 50, 100].entries()) pages[`${index + 1}`] = { items: page(from), total: 150 };
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': ({ url }: StubRequest) => pages[url.searchParams.get('page') ?? '1'] ?? { items: [], total: 150 },
+      'POST /api/admin/submissions/batch-review': ({ body }: StubRequest) => ({
+        results: (body as { ids: string[] }).ids.map(id => ({ id, error: { status: 503, code: 'BUSY', message: '数据库繁忙，请重试' } })),
+      }),
+    });
+    await unlock();
+    await confirmApproveAll();
+    expect(await screen.findByText('100 条未通过：数据库繁忙，请重试（100 条）；另有 50 条未发出')).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'POST', '/api/admin/submissions/batch-review')).toHaveLength(1);
+  });
+
   it('待审超过一页时翻页取全，而不是只看第一页 50 条', async () => {
     const page = (from: number) => Array.from({ length: 50 }, (_, index) => ({
       ...submission, id: `sub-${from + index}`, originKey: `s${from + index}.example.com`,

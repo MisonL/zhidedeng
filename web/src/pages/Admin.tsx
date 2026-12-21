@@ -453,7 +453,9 @@ export default function Admin() {
         }
         const reasons = [...byReason].map(([message, count]) => count === 1 ? message : `${message}（${count} 条）`).join('；');
         const unattempted = ids.length - results.length;
-        const tail = halted && unattempted > 0 ? `；还有 ${unattempted} 条未处理，请稍后重试` : '';
+        // 说「未发出」而不是「未处理」：本块剩余的那些服务端已经补标了 BUSY
+        // （算在 failed 里），这里数的是连请求都没发出去的下一个分块。
+        const tail = halted && unattempted > 0 ? `；另有 ${unattempted} 条未发出` : '';
         setError(`${failed.length} 条未通过：${reasons}${tail}`);
       }
       await load(tab);

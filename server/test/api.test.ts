@@ -577,6 +577,9 @@ describe('writes and boundary validation', () => {
     });
     const rejected = await request('putFavorite', { targetType: 'post', targetId: revision.submissionId, favorited: true });
     expect(rejected.status).toBe(404);
+    // 待审时收藏的这篇，审批通过后仍要在列表和总数里——物化后走的是
+    // 「实体存在且可见」那条分支，不是待审分支。只认 pending 就会在过审那一刻消失。
+    expect((await ok('getMyFavorites', { pageSize: 100 })).items.some(item => item.targetId === created.id)).toBe(true);
     // 接口挡住了，但统计口径要防的是「库里本来就有这种行」——老数据、绕过接口
     // 写进去的行、以后有人放宽校验。直接写两行脏数据，看计数会不会被带偏：
     // 1) 指向改稿投稿的收藏（targetPostId 非空，不是一篇文章）

@@ -238,7 +238,27 @@ describe('批次入队与审核', () => {
       const audit = store.db.prepare(
         "SELECT detail FROM admin_audit WHERE action = 'submission.batch-review' ORDER BY at DESC, rowid DESC LIMIT 1",
       ).get() as { detail: string };
-      expect(JSON.parse(audit.detail)).toMatchObject({ requested: 2, approved: 1, busy: 1 });
+      const detail = JSON.parse(audit.detail) as Record<string, number>;
+      // attempted 是「真去写过库的条数」：撞锁那一条尝试过、失败了，算在里面；
+      // 被补标的剩余条目不算。
+      expect(detail).toMatchObject({ requested: 2, attempted: 2, approved: 1, busy: 1 });
+      // 每个 id 恰好落进一类，加总要能对上 requested——审计是事后追责用的，
+      // 「审了 2 条、成 1 条、另 1 条去哪了」必须能从这条记录里算出来。
+      const sum = ['approved', 'rejected', 'superseded', 'notFound', 'alreadyReviewed', 'busy', 'other']
+        .reduce((total, key) => total + (detail[key] ?? 0), 0);
+      expect(sum).toBe(detail.requested);
+      // 再跑一次「混合结果」确认 NOT_FOUND / ALREADY_REVIEWED 也计入加总：
+      // 只造 approved+busy 的话，少记这两类也能让上面那条加总通过。
+      const mixed = await send('/api/admin/submissions/batch-review', {
+        ids: ['ghost-not-exists', ids[0]!], status: 'approved', reason: '混合结果',
+      });
+      expect(mixed.status).toBe(200);
+      const mixedDetail = JSON.parse((store.db.prepare(
+        "SELECT detail FROM admin_audit WHERE action = 'submission.batch-review' ORDER BY at DESC, rowid DESC LIMIT 1",
+      ).get() as { detail: string }).detail) as Record<string, number>;
+      expect(mixedDetail).toMatchObject({ requested: 2, notFound: 1, alreadyReviewed: 1, approved: 0, busy: 0 });
+      expect(['approved', 'rejected', 'superseded', 'notFound', 'alreadyReviewed', 'busy', 'other']
+        .reduce((total, key) => total + (mixedDetail[key] ?? 0), 0)).toBe(mixedDetail.requested);
     } finally {
       exec.mockRestore();
     }

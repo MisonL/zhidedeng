@@ -653,9 +653,13 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
  const results: ({ id: string; status: string; reason: string | null } | { id: string; error: { status: number; code: string; message: string } })[] = [];
     // 显式数「这个请求真的提交了几条」，不要靠 results 里有没有 status 反推：
     // superseded 是纯读结果（本次一条都没提交），把它当进度会让撞锁时整体 503
-    // 变成 200；反过来一堆 NOT_FOUND/ALREADY_REVIEWED 都不是 status，会把
-    // 有用的逐条错误一起丢掉、改回整批 503。
+    // 变成 200；反过来一堆 NOT_FOUND/ALREADY_REVIEWED 都不是 status。所以数
+    // 真正提交了几条，只在 reviewSubmission 返回后自增。
+    //
+    // 一条都没成时仍然整体抛（下面 applied === 0 的 throw）：这时没有已提交的
+    // 结果可丢，调用方重试整批即可，逐条错误会重跑一遍重新拿到。
     let applied = 0;
+    let attempted = 0;
     for (const [index, id] of ids.entries()) {
       // 无论按 ids 还是按 batchId，都跳过「已不是 pending」的行：ids模式下
       // 同站的新旧两版都常在列表里，先审新版会把旧版 supersede掉；这行若照实
@@ -671,6 +675,7 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
       try {
         // reason 一并回：审核员需要知道「为什么被写成这个状态」
         // （例如下架目标不存在时写的是「站点已不存在，视为已下架」）。
+        attempted += 1;
         const reviewed = reviewSubmission(store, now(), id, decision);
         applied += 1;
         results.push({ id, status: reviewed.status, reason: reviewed.reason });
@@ -695,12 +700,24 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
         }
       }
     }
+    // 审计要能自己核对：每个 id 恰好落进下面某一类，所以
+    // approved + rejected + superseded + notFound + alreadyReviewed + busy + other
+    // 必须等于 requested。只记 approved/rejected 的话，请求 100 条成 1 条、
+    // 其余 99 条撞锁会显示成「审了 100 条只成 1 条」，剩下 99 条去哪了没法解释。
+    // superseded 和 NOT_FOUND/ALREADY_REVIEWED 原来也都不在这几个数里。
+    const errorCount = (code: string) => results.filter(r => 'error' in r && r.error.code === code).length;
     audit(c, 'submission.batch-review', 'batchId' in input ? input.batchId : `${ids.length} 条`, {
-      requested: ids.length, approved: results.filter(r => 'status' in r && r.status === 'approved').length,
+      requested: ids.length,
+      // attempted 与 busy 分开：busy 表达「还要重试多少条」，attempted 是这次
+      // 真去写过库的条数（撞锁那一条算 attempted，被补标的剩余条目不算）。
+      attempted,
+      approved: results.filter(r => 'status' in r && r.status === 'approved').length,
       rejected: results.filter(r => 'status' in r && r.status === 'rejected').length,
-      // 撞锁中止时要留下痕迹：请求 100 条、只成了 1 条、其余 99 条 BUSY 的话，
-      // 只看 approved/rejected 会显示成「审了 100 条只成 1 条」，剩下的去哪了没法解释。
-      busy: results.filter(r => 'error' in r && r.error.code === 'BUSY').length,
+      superseded: results.filter(r => 'status' in r && r.status === 'superseded').length,
+      notFound: errorCount('NOT_FOUND'),
+      alreadyReviewed: errorCount('ALREADY_REVIEWED'),
+      busy: errorCount('BUSY'),
+      other: results.filter(r => 'error' in r && !['BUSY', 'NOT_FOUND', 'ALREADY_REVIEWED'].includes(r.error.code)).length,
       status: input.status,
     });
     return c.json({ results });
