@@ -8,7 +8,10 @@ import type { AdminSubmissionStateResponse, Post, SubmissionRecord } from '@zhid
  * 不会像 localStorage 那样在公共机器上长期留存。
  */
 const KEY = 'zdd.adminToken';
-/** 翻页上限：500 条待审 / 每页 50 = 10 页，留一倍余量。 */
+/**
+ * 翻页页数：MAX_PAGES 是下限（服务端还没报 total 时的兜底），HARD_MAX_PAGES 是
+ * 绝对封顶（41 页 × 50 = 2050 条）——实际页数按服务端 total 在两者之间取。
+ */
 const MAX_PAGES = 20;
 const HARD_MAX_PAGES = 41;
 
@@ -210,10 +213,10 @@ export const admin = {
       const chunk = await request<PendingSubmissions>(
         `/api/admin/submissions?status=${encodeURIComponent(status)}&pageSize=${pageSize}&page=${page}`, { signal },
       );
-      // +1 是给「短页探针」留的位置：total 恰好是 pageSize 整数倍时（1000 条
-      // = 20 个满页），必须再发一页、拿到不满的那页才敢说取全了，否则会在
-      // 取满之后照样抛「超过 1000 条」，把一个正常的大批次拦下来。
-      if (page === 1) maxPages = Math.min(HARD_MAX_PAGES, Math.max(MAX_PAGES, Math.ceil(chunk.total / pageSize) + 1));
+      // total 恰好是 pageSize 整数倍时（1000 条 = 20 个满页）没有短页可探，
+      // 循环会在最后一页走完——循环外有 `all.length >= maxTotal` 兜底正常返回，
+      // 所以这里不需要再多留一页。
+      if (page === 1) maxPages = Math.min(HARD_MAX_PAGES, Math.max(MAX_PAGES, Math.ceil(chunk.total / pageSize)));
       // 取各页 total 的最大值来做「取没取满」的判断：用最后一页的 total 会和
       // all.length 不同口径——翻页期间 total 上涨（新投稿）会把真超量误判成
       // 停滞，total 下跌会把慢漂误判成「条数过多」。
@@ -232,7 +235,7 @@ export const admin = {
       // 去比「现在的待审数」，会在窗口回移时提前收工、静默漏掉整段还没读到的行。
       if (chunk.items.length < pageSize) return all;
       // 连续三页一条新记录都没带来，就是在原地打转（窗口被反复重置）。早点报错
-      // 让管理员重新加载，别空头发满 20 页再把压力压给服务端。
+      // 让管理员重新加载，别空转满页数上限再把压力压给服务端。
       stalePages = all.length === before ? stalePages + 1 : 0;
       if (stalePages >= 3) {
         // 同样把已取到的行带回去：停滞时不带 partial 的话，页面仍只剩错误和
@@ -244,9 +247,6 @@ export const admin = {
         );
       }
     }
-    // 到上限还没取完：宁可报错，也不能假装取全了。
-    // 如果连 total 都没取满，说明是窗口在漂移（每页只有零星新行），不是条数太多：
-    // 这时「请先分批处理」是误导——手里根本没有那么多条。
     // 走到这里是「翻到页数上限还没遇到短页」。先看一眼是不是已经取满了：
     // total 恰好等于上限（2050 = 41 个满页）时，每页都装满、没有短页可探，
     // 循环正常走完——这时候抛「条数过多」是冤枉的，数据其实一条不少。

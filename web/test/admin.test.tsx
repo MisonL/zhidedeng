@@ -475,7 +475,7 @@ describe('审核台的批量语义', () => {
       ...submission, id: `sub-${from + index}`, originKey: `s${from + index}.example.com`,
       payload: { name: `站 ${from + index}`, url: `https://s${from + index}.example.com/` },
     }));
-    stubApi({
+    const fetchMock = stubApi({
       'GET /api/admin/submissions': ({ url }: StubRequest) => {
         const number = Number(url.searchParams.get('page'));
         return number <= 20 ? { items: page((number - 1) * 50), total: 1000 } : { items: [], total: 1000 };
@@ -483,6 +483,8 @@ describe('审核台的批量语义', () => {
     });
     await unlock();
     expect(await screen.findByRole('tab', { name: '待审投稿 (1000)' })).toBeInTheDocument();
+    // 20 个满页就够：不再多发一页空页去探，取满由循环外的 all.length >= maxTotal 兜底。
+    expect(callsTo(fetchMock, 'GET', '/api/admin/submissions')).toHaveLength(20);
   });
 
   it('每页只挤出一条新行（窗口慢漂移）时翻到上限，报出已取与总数两个数', async () => {
@@ -505,8 +507,8 @@ describe('审核台的批量语义', () => {
     // 每页都有 1 条新行 → 不会触发「连续三页零新增」的停滞判定，会一路翻到
     // 页数上限；报的是「翻到页数上限，已取 N 条，服务端共 M 条」，不再拿
     // all.length 去猜是超量还是停滞（那个判断会随重叠量在 2049/2050 间抖动）。
-    // 21 页：首屏 50 条新 + 后 20 页各 1 条新 = 70 条。
-    expect(await screen.findByText(/翻到页数上限：已取 70 条，翻页时服务端最多报过 1000 条/)).toBeInTheDocument();
+    // 20 页：首屏 50 条新 + 后 19 页各 1 条新 = 69 条。
+    expect(await screen.findByText(/翻到页数上限：已取 69 条，翻页时服务端最多报过 1000 条/)).toBeInTheDocument();
   });
 
   it('待审恰好等于封顶条数（2050）时，41 页都装满也算取全，不能反过来报条数过多', async () => {
@@ -603,7 +605,11 @@ describe('审核台的批量语义', () => {
       { timeout: 15000 },
     );
     expect(screen.queryByText(/翻到页数上限/)).not.toBeInTheDocument();
-  });
+    // 切回待审页：这次 load 同样封顶，提示必须出现——证明上一轮那股数据里
+    // cappedNotice 确实被设过，上面那条「不出现」不是空断言。
+    fireEvent.click(screen.getByRole('tab', { name: /待审投稿/ }));
+    expect(await screen.findByText(/翻到页数上限/)).toBeInTheDocument();
+  }, 30_000);
 
   it('服务端翻页原地打转时报错，既不拿半截列表冒充取全也不空转到上限', async () => {
     // 每页都返回同样的 50 条、total 说 100：窗口卡住或服务端分页有 bug。
