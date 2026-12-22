@@ -9,7 +9,8 @@ import type { AdminSubmissionStateResponse, Post, SubmissionRecord } from '@zhid
  */
 const KEY = 'zdd.adminToken';
 /** 翻页上限：500 条待审 / 每页 50 = 10 页，留一倍余量。 */
-const MAX_PAGES = 20;
+export const MAX_PAGES = 20;
+export const HARD_MAX_PAGES = 41;
 
 export const adminToken = {
   get: () => sessionStorage.getItem(KEY) ?? '',
@@ -21,14 +22,17 @@ export class AdminError extends Error {
   readonly code?: string;
   /** 密钥被拒：调用方要退回输入态，而不是显示一条普通错误。 */
   readonly unauthorized: boolean;
-  /** 出错前已经拿到的那些行（目前只有翻页到上限时带）：调用方可以先用这批。 */
+  /** 出错前已经拿到的那些行：调用方可以先用这批。 */
   readonly partial?: SubmissionRecord[];
+  /** 出错时服务端报过的待审总数（partial 与之不等时，界面要说明只加载了前一批）。 */
+  readonly total?: number;
 
-  constructor(message: string, code?: string, unauthorized = false, partial?: SubmissionRecord[]) {
+  constructor(message: string, code?: string, unauthorized = false, partial?: SubmissionRecord[], total?: number) {
     super(message);
     this.code = code;
     this.unauthorized = unauthorized;
     this.partial = partial;
+    this.total = total;
   }
 }
 
@@ -197,8 +201,7 @@ export const admin = {
     let maxPages = MAX_PAGES;
     // 绝对上限：maxPages 会随 total 一起长，而 total 是服务端说的。真给一个
     // total=100000 的响应，光算页数就会串行发 2001 个请求、渲染 10 万行，
-    // 用户等死、服务端被打爆。超过这么多页宁可报错让管理员分批。
-    const HARD_MAX_PAGES = 41;
+    // 用户等死、服务端被打爆。超过这么多页就封顶。
     let maxTotal = 0;
     // 连续几页一个新 id 都没带来，就是在服务端游标里原地打转（见下面判定）。
     let stalePages = 0;
@@ -230,22 +233,23 @@ export const admin = {
       // 让管理员重新加载，别空头发满 20 页再把压力压给服务端。
       stalePages = all.length === before ? stalePages + 1 : 0;
       if (stalePages >= 3) {
-        throw new AdminError(`待审列表翻页停滞在 ${all.length} 条，请重新加载后再试`, 'STALLED');
+        // 同样把已取到的行带回去：停滞时不带 partial 的话，页面仍只剩错误和
+        // 骨架屏，管理员既看不到也审不了——那正是上一批修掉的死路。
+        throw new AdminError(
+          `待审列表翻页停滞在 ${all.length} 条，请重新加载后再试`, 'STALLED', false, all, maxTotal,
+        );
       }
     }
     // 到上限还没取完：宁可报错，也不能假装取全了。
     // 如果连 total 都没取满，说明是窗口在漂移（每页只有零星新行），不是条数太多：
     // 这时「请先分批处理」是误导——手里根本没有那么多条。
-    // 走到这里是「翻到页数上限还没遇到短页」：条数确实多，或者列表在翻页期间
-    // 一直变。不再按 all.length 猜是哪一种——那个判断会随重叠量抖动（2049 判成
-    // 停滞、2050 判成超量）。把两个数都报出来，让人自己判断要不要重试。
-    //
-    // 关键是把已经取到的行一并交回去：只抛错的话，2000 条以上待审会变成一页
-    // 只有错误和骨架屏的死路，管理员既看不到也审不了。带上 partial，调用方可以
-    // 先把这批审掉，再重新加载拿剩下的。
+    // 走到这里是「翻到页数上限还没遇到短页」——条数确实多。不再按 all.length
+    // 猜是超量还是停滞（那个判断会随重叠量在 2049/2050 间抖动）；停滞由循环里
+    // 「连续三页零新增」单独报。把两个数都报出来，并把取到的行经 partial 交回
+    // 调用方，管理员能先审这批再重载拿剩下的。
     throw new AdminError(
-      `待审列表翻到页数上限：已取 ${all.length} 条，服务端共 ${maxTotal} 条，请重新加载后再试`,
-      'TOO_MANY', false, all,
+      `待审列表翻到页数上限：已取 ${all.length} 条，翻页时服务端最多报过 ${maxTotal} 条，请重新加载后再试`,
+      'TOO_MANY', false, all, maxTotal,
     );
   },
   reviewSubmission: (id: string, status: 'approved' | 'rejected', reason?: string) =>

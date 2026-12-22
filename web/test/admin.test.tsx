@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { admin, adminToken } from '../src/admin';
+import { admin, adminToken, HARD_MAX_PAGES } from '../src/admin';
 import { apiError, callsTo, renderApp, stubApi } from './helpers';
 import type { StubRequest } from './helpers';
 
@@ -506,7 +506,7 @@ describe('审核台的批量语义', () => {
     // 页数上限；报的是「翻到页数上限，已取 N 条，服务端共 M 条」，不再拿
     // all.length 去猜是超量还是停滞（那个判断会随重叠量在 2049/2050 间抖动）。
     // 21 页：首屏 50 条新 + 后 20 页各 1 条新 = 70 条。
-    expect(await screen.findByText(/翻到页数上限：已取 70 条，服务端共 1000 条/)).toBeInTheDocument();
+    expect(await screen.findByText(/翻到页数上限：已取 70 条，翻页时服务端最多报过 1000 条/)).toBeInTheDocument();
   });
 
   it('服务端报出天文数字的 total 时按绝对页数封顶，不会串行发几千个请求', async () => {
@@ -526,9 +526,12 @@ describe('审核台的批量语义', () => {
     await unlock();
     // 报错要说清两个数，并且把已经取到的 2050 条摆出来——只报错的话管理员
     // 既看不到也审不了，2000 条以上直接变成死路。
-    expect(await screen.findByText(/已取 2050 条，服务端共 100000 条/)).toBeInTheDocument();
-    expect(await screen.findByRole('tab', { name: '待审投稿 (2050)' })).toBeInTheDocument();
-    expect(callsTo(fetchMock, 'GET', '/api/admin/submissions')).toHaveLength(41);
+    // 数字从导出的常量推：改封顶页数时这里跟着动，不用回来改魔法数。
+    const cap = HARD_MAX_PAGES * 50;
+    expect(await screen.findByText(new RegExp(`已取 ${cap} 条，翻页时服务端最多报过 100000 条`))).toBeInTheDocument();
+    // 页签要显示「已加载/总数」：只显示 (2050) 会被读成待审一共就这么多。
+    expect(await screen.findByRole('tab', { name: `待审投稿 (${cap}/100000)` })).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'GET', '/api/admin/submissions')).toHaveLength(HARD_MAX_PAGES);
   });
 
   it('服务端翻页原地打转时报错，既不拿半截列表冒充取全也不空转到上限', async () => {
@@ -549,6 +552,9 @@ describe('审核台的批量语义', () => {
     // 停滞判定要早于页数上限生效：否则每次都要空头发满 20 个请求才报错，
     // 既拖慢界面也把同一份列表反复压给服务端。
     expect(callsTo(fetchMock, 'GET', '/api/admin/submissions')).toHaveLength(4);
+    // 停滞也要把已取到的行摆出来（partial）：只报错就又回到「既看不到也审不了」
+    // 的死路，那是上一批刚修掉的东西。
+    expect(await screen.findByRole('tab', { name: '待审投稿 (50/100)' })).toBeInTheDocument();
   });
 
   it('待审超过一页时翻页取全，而不是只看第一页 50 条', async () => {

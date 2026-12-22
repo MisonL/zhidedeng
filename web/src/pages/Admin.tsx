@@ -214,6 +214,9 @@ export default function Admin() {
   const [draft, setDraft] = useState('');
   const [tab, setTab] = useState<Tab>('submissions');
   const [submissions, setSubmissions] = useState<SubmissionRecord[]>();
+  // 翻到页数上限时只加载了前一批：这里记住服务端报过的总数，页签上显示
+  // 「已加载/总数」——只显示 (2050) 会被读成「待审一共就 2050 条」。
+  const [pendingTotal, setPendingTotal] = useState<number>();
   const [posts, setPosts] = useState<AdminPostRow[]>();
   const [removed, setRemoved] = useState<RemovedStation[]>();
   const [revertible, setRevertible] = useState<RevertibleStation[]>();
@@ -277,13 +280,20 @@ export default function Admin() {
         admin.getSettings(signal).then(data => { if (!signal?.aborted) setAutoApprove(data.autoApprove); }).catch(() => { /* 开关读不到不影响审核 */ });
         try {
           const data = await admin.listAllSubmissions('pending', signal);
-          if (!signal?.aborted) setSubmissions(data);
+          if (!signal?.aborted) {
+            setSubmissions(data);
+            // 取全了就清掉上次封顶留下的总数，页签回到裸计数。
+            setPendingTotal(undefined);
+          }
         } catch (caught) {
           // 翻页到上限时把已经拿到的先摆出来：只报错的话 2000 条以上待审会变成
           // 一页只有错误和骨架屏的死路，管理员既看不到也审不了。横幅已经说明
           // 「已取 N 条、共 M 条」，这批能先审就先审。
           const partial = caught instanceof AdminError ? caught.partial : undefined;
-          if (!signal?.aborted && partial && partial.length > 0) setSubmissions(partial);
+          if (!signal?.aborted && partial && partial.length > 0) {
+            setSubmissions(partial);
+            setPendingTotal(caught instanceof AdminError ? caught.total : undefined);
+          }
           throw caught;
         }
       }
@@ -547,7 +557,11 @@ export default function Admin() {
           + (summary.unsent > 0 ? `，另有 ${summary.unsent} 条未发出` : '')
         : '';
       const reasons = summary.failed.length > 0 ? `。未通过原因：${summary.reasons}` : '';
-      setError(`${(caught as Error).message}${progress}${reasons}`);
+      // 只加载了前一批时别把「翻到页数上限」那句冲掉：这条横幅现在是在说
+      // 这一批的成败，管理员还得知道总数并没有全加载进来。
+      const loaded = submissions?.length ?? 0;
+      const capped = pendingTotal && pendingTotal > loaded ? `（当前只加载了前 ${loaded} 条，共 ${pendingTotal} 条）` : '';
+      setError(`${(caught as Error).message}${progress}${reasons}${capped}`);
     } finally {
       setBusy(false);
     }
@@ -772,7 +786,7 @@ export default function Admin() {
       <h1 className="page-title">审核台</h1>
 <div className="tags" role="tablist" aria-label="审核台">
         <button type="button" role="tab" aria-selected={tab === 'submissions'} className={`btn btn-small ${tab === 'submissions' ? 'btn-red' : 'btn-ghost'}`} onClick={() => setTab('submissions')}>
-          待审投稿 {submissions ? `(${pendingSubmissions.length})` : ''}
+          待审投稿 {submissions ? `(${pendingSubmissions.length}${pendingTotal && pendingTotal > pendingSubmissions.length ? `/${pendingTotal}` : ''})` : ''}
         </button>
         <button type="button" role="tab" aria-selected={tab === 'posts'} className={`btn btn-small ${tab === 'posts' ? 'btn-red' : 'btn-ghost'}`} onClick={() => setTab('posts')}>
           待审文章 {posts ? `(${pendingPosts.length})` : ''}
