@@ -417,15 +417,25 @@ export default function Admin() {
     setBusy(true);
     setError(undefined);
     setMessage(undefined);
+    // 这两个放在 try 外面：中途某一块直接抛 503 时，前面几块的结果还在手里，
+    // 下面 catch 里要用它们说清楚「已经做到哪了」。原来 results 声明在 try 里，
+    // catch 拿不到，失败信息只剩服务端那句，管理员不知道自己这几十条是成了
+    // 还是没成——只能整批重试，而重试又会把已通过的报成「已审核」。
+    const results: Awaited<ReturnType<typeof admin.batchReview>>['results'] = [];
+    // sent = 已经发出去的条数（含正在发的那一块）。不要用 results.length 反推：
+    // 那依赖服务端把没来得及处理的条目也补标回来，服务端哪天只回已处理的，
+    // 「还有多少没发」就会被算高。
+    let sent = 0;
     try {
       // 服务端 ids 模式一次最多 100 条，超过是整个请求 400（不是逐条失败）。
       // 飞书全量导入一次就可能推入几百条，所以这里必须分批。
-      const results: Awaited<ReturnType<typeof admin.batchReview>>['results'] = [];
       // 撞上 BUSY 就停：库已经锁上了，下一块大概率同样 503，继续发只会把
       // 前面几块的结果埋掉。停在这里，下面把「还有多少没处理」说清楚。
       let halted = false;
       for (let start = 0; start < ids.length; start += BATCH_REVIEW_LIMIT) {
-        const chunk = await admin.batchReview(ids.slice(start, start + BATCH_REVIEW_LIMIT), 'approved');
+        const slice = ids.slice(start, start + BATCH_REVIEW_LIMIT);
+        sent += slice.length;
+        const chunk = await admin.batchReview(slice, 'approved');
         results.push(...chunk.results);
         if (chunk.results.some(result => result.error?.code === 'BUSY')) { halted = true; break; }
       }
@@ -452,10 +462,10 @@ export default function Admin() {
           byReason.set(message, (byReason.get(message) ?? 0) + 1);
         }
         const reasons = [...byReason].map(([message, count]) => count === 1 ? message : `${message}（${count} 条）`).join('；');
-        const unattempted = ids.length - results.length;
+        const unsent = ids.length - sent;
         // 说「未发出」而不是「未处理」：本块剩余的那些服务端已经补标了 BUSY
         // （算在 failed 里），这里数的是连请求都没发出去的下一个分块。
-        const tail = halted && unattempted > 0 ? `；另有 ${unattempted} 条未发出` : '';
+        const tail = halted && unsent > 0 ? `；另有 ${unsent} 条未发出` : '';
         setError(`${failed.length} 条未通过：${reasons}${tail}`);
       }
       await load(tab);
@@ -471,7 +481,14 @@ export default function Admin() {
         setError('管理密钥无效，请重新输入');
         return;
       }
-      setError((caught as Error).message);
+      // 把已经拿到的进度说出来：哪一块炸的、前面成了几条、还剩多少没发。
+      // 不说的话管理员只能整批重试，而重试会把已通过的行报成「已审核」。
+      const done = results.filter(result => result.status && result.status !== 'superseded').length;
+      const unsent = ids.length - sent;
+      const progress = results.length > 0
+        ? `（已发出 ${sent} 条，其中已处理 ${results.length} 条、已通过 ${done} 条${unsent > 0 ? `，另有 ${unsent} 条未发出` : ''}）`
+        : '';
+      setError(`${(caught as Error).message}${progress}`);
     } finally {
       setBusy(false);
     }

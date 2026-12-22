@@ -201,9 +201,15 @@ describe('批次入队与审核', () => {
     // 每条是独立事务：站点先审完提交了，第二条撞锁。原来这里直接 throw，
     // 整个请求变 503——调用方以为整批没成，重试时第一条会报 ALREADY_REVIEWED，
     // 管理员看到「N 条失败」却无从修起，已做的工作和审计一起丢了。
-    const batch = await submit([stationItem(), postItem]);
+    // 三条：站点 + 两篇文章。这样第 2 条撞锁时第 3 条是被补标的（backfilled），
+    // 只放两条的话 backfilled 恒为 0，看不出「试过的」和「没来得及试的」之分。
+    const secondPost: Item = {
+      kind: 'post', originKey: 'rec-review-2',
+      payload: { title: '第二篇评价', summary: '评价摘要', body: '评价正文', authorName: '群友', hostname: 'batch.example.com' },
+    };
+    const batch = await submit([stationItem(), postItem, secondPost]);
     const ids = batch.results.map(result => result.id!);
-    expect(ids).toHaveLength(2);
+    expect(ids).toHaveLength(3);
     // 故障注入：第 2 次 BEGIN IMMEDIATE 抛 BUSY，模拟第一条已提交、第二条撞锁。
     const original = server.db.exec.bind(server.db);
     let begins = 0;
@@ -224,31 +230,38 @@ describe('批次入队与审核', () => {
       expect(response.status).toBe(200);
       const body = await response.json() as ReviewResponse;
       // 两条都要有回音：第一条真审过了，第二条明确标 BUSY 可重试。
-      expect(body.results).toHaveLength(2);
+      expect(body.results).toHaveLength(3);
       const busy = body.results.filter(result => result.error?.code === 'BUSY');
-      expect(busy).toHaveLength(1);
+      // 撞锁一条 + 被补标一条。
+      expect(busy).toHaveLength(2);
       expect(body.results.filter(result => result.status === 'approved')).toHaveLength(1);
       // 已提交的那条真落了库，不是嘴上说的。
       const approved = store.db.prepare("SELECT count(*) AS count FROM submissions WHERE status = 'approved'").get() as { count: number };
       expect(Number(approved.count)).toBe(1);
       const pending = store.db.prepare("SELECT count(*) AS count FROM submissions WHERE status = 'pending'").get() as { count: number };
-      expect(Number(pending.count)).toBe(1);
+      expect(Number(pending.count)).toBe(2);
       // 审计要能解释「剩下的去哪了」：只有 approved/rejected 的话，一条成、
       // 九十九条撞锁会显示成「审了一百条只成一条」。
       const audit = store.db.prepare(
         "SELECT detail FROM admin_audit WHERE action = 'submission.batch-review' ORDER BY at DESC, rowid DESC LIMIT 1",
       ).get() as { detail: string };
       const detail = JSON.parse(audit.detail) as Record<string, number>;
-      // attempted 是「真去写过库的条数」：撞锁那一条尝试过、失败了，算在里面；
-      // 被补标的剩余条目不算。
-      expect(detail).toMatchObject({ requested: 2, attempted: 2, approved: 1, busy: 1 });
+      // attempted 是「进入审核调用的条数」：撞锁那条试过、失败了，算在里面；
+      // 被补标的剩余条目算 backfilled，不算 attempted。busy 是两者之和，
+      // 所以 busy - backfilled 才是真撞锁的条数。
+      expect(detail).toMatchObject({ requested: 3, attempted: 2, approved: 1, busy: 2, backfilled: 1 });
+      expect(detail.busy! - detail.backfilled!).toBe(1);
       // 每个 id 恰好落进一类，加总要能对上 requested——审计是事后追责用的，
       // 「审了 2 条、成 1 条、另 1 条去哪了」必须能从这条记录里算出来。
-      const sum = ['approved', 'rejected', 'superseded', 'notFound', 'alreadyReviewed', 'busy', 'other']
+      const sum = ['approved', 'rejected', 'superseded', 'notFound', 'alreadyReviewed', 'busy', 'internal', 'other']
         .reduce((total, key) => total + (detail[key] ?? 0), 0);
       expect(sum).toBe(detail.requested);
       // 再跑一次「混合结果」确认 NOT_FOUND / ALREADY_REVIEWED 也计入加总：
       // 只造 approved+busy 的话，少记这两类也能让上面那条加总通过。
+      // ids[0] 是刚才审过的站点：先确认它真在库里是 approved，别把用例的前提
+      // 挂在「第 2 次 BEGIN 撞锁」这个位置假设上——假设一变，这里会以一条误导性
+      // 的断言失败。
+      expect((store.db.prepare('SELECT status FROM submissions WHERE id = ?').get(ids[0]!) as { status: string }).status).toBe('approved');
       const mixed = await send('/api/admin/submissions/batch-review', {
         ids: ['ghost-not-exists', ids[0]!], status: 'approved', reason: '混合结果',
       });
@@ -257,7 +270,7 @@ describe('批次入队与审核', () => {
         "SELECT detail FROM admin_audit WHERE action = 'submission.batch-review' ORDER BY at DESC, rowid DESC LIMIT 1",
       ).get() as { detail: string }).detail) as Record<string, number>;
       expect(mixedDetail).toMatchObject({ requested: 2, notFound: 1, alreadyReviewed: 1, approved: 0, busy: 0 });
-      expect(['approved', 'rejected', 'superseded', 'notFound', 'alreadyReviewed', 'busy', 'other']
+      expect(['approved', 'rejected', 'superseded', 'notFound', 'alreadyReviewed', 'busy', 'internal', 'other']
         .reduce((total, key) => total + (mixedDetail[key] ?? 0), 0)).toBe(mixedDetail.requested);
     } finally {
       exec.mockRestore();

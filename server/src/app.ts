@@ -659,7 +659,12 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
     // 一条都没成时仍然整体抛（下面 applied === 0 的 throw）：这时没有已提交的
     // 结果可丢，调用方重试整批即可，逐条错误会重跑一遍重新拿到。
     let applied = 0;
+    // attempted 是「进入审核调用的条数」：撞锁那条确实试过（失败）；被补标的
+    // 剩余条目不算调用，单独记 backfilled。两者别混在一起——100 条里成 1 条、
+    // 99 条被补标时，if attempted 也把 99 算进去，attempted - busy 会变成负数，
+    // 事后没法解释。
     let attempted = 0;
+    let backfilled = 0;
     for (const [index, id] of ids.entries()) {
       // 无论按 ids 还是按 batchId，都跳过「已不是 pending」的行：ids模式下
       // 同站的新旧两版都常在列表里，先审新版会把旧版 supersede掉；这行若照实
@@ -691,6 +696,7 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
           const busy = { status: 503, code: 'BUSY', message: '数据库繁忙，请重试' };
           results.push({ id, error: busy });
           for (const rest of ids.slice(index + 1)) results.push({ id: rest, error: busy });
+          backfilled = ids.length - index - 1;
           break;
         }
  if (error instanceof ApiError) results.push({ id, error: { status: error.status, code: error.code, message: error.message, ...error.details } });
@@ -717,7 +723,14 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
       notFound: errorCount('NOT_FOUND'),
       alreadyReviewed: errorCount('ALREADY_REVIEWED'),
       busy: errorCount('BUSY'),
-      other: results.filter(r => 'error' in r && !['BUSY', 'NOT_FOUND', 'ALREADY_REVIEWED'].includes(r.error.code)).length,
+      // busy 里有多少是被补标的（没试过、只是没来得及处理）：busy - backfilled
+      // 才是真撞锁的条数。
+      backfilled,
+      // 500 与其他业务错误分开：基础设施故障和 MODEL_EXISTS 这类「审核结果本身
+      // 写成了 rejected」不是一回事，混在一起事后看不出是系统问题还是内容问题。
+      internal: errorCount('INTERNAL_ERROR'),
+      other: results.filter(r => 'error' in r
+        && !['BUSY', 'NOT_FOUND', 'ALREADY_REVIEWED', 'INTERNAL_ERROR'].includes(r.error.code)).length,
       status: input.status,
     });
     return c.json({ results });

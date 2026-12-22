@@ -310,6 +310,35 @@ describe('审核台的批量语义', () => {
     expect(callsTo(fetchMock, 'POST', '/api/admin/submissions/batch-review')).toHaveLength(1);
   });
 
+  it('第二块直接 503 时，说出前一块已经做到哪了', async () => {
+    // 第一块正常（100 条已通过），第二块整个请求 503。原来 catch 里只剩服务端
+    // 那句「数据库繁忙」，results 声明在 try 里拿不到，管理员不知道自己这几十条
+    // 是成了还是没成，只能整批重试——而重试会把已通过的报成「已审核」。
+    const page = (from: number) => Array.from({ length: 50 }, (_, index) => ({
+      ...submission, id: `sub-${from + index}`, originKey: `s${from + index}.example.com`,
+      payload: { name: `站 ${from + index}`, url: `https://s${from + index}.example.com/` },
+    }));
+    const pages: Record<string, unknown> = {};
+    for (const [index, from] of [0, 50, 100].entries()) pages[`${index + 1}`] = { items: page(from), total: 150 };
+    let call = 0;
+    stubApi({
+      'GET /api/admin/submissions': ({ url }: StubRequest) => pages[url.searchParams.get('page') ?? '1'] ?? { items: [], total: 150 },
+      'POST /api/admin/submissions/batch-review': ({ body }: StubRequest) => {
+        call += 1;
+        // 服务端对每个收到的 id 都回一条，第一块就是 100 条。
+        if (call === 1) return { results: (body as { ids: string[] }).ids.map(id => ({ id, status: 'approved' })) };
+        return apiError(503, 'BUSY', '数据库繁忙，请重试');
+      },
+    });
+    await unlock();
+    await confirmApproveAll();
+    // 第一块 100 条都算已通过（不含被替代的），第二块 50 条发出去了但没拿到结果。
+    // 文本可能被拆成多个文本节点，用 textContent 匹配整个容器。
+    const alert = await screen.findByText((_, node) => node?.tagName === 'P' && (node.textContent ?? '').includes('已发出 150 条'));
+    expect(alert.textContent).toContain('数据库繁忙，请重试');
+    expect(alert.textContent).toContain('其中已处理 100 条、已通过 100 条');
+  });
+
   it('待审超过一页时翻页取全，而不是只看第一页 50 条', async () => {
     const page = (from: number) => Array.from({ length: 50 }, (_, index) => ({
       ...submission, id: `sub-${from + index}`, originKey: `s${from + index}.example.com`,
