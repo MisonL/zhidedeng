@@ -217,6 +217,9 @@ export default function Admin() {
   // 翻到页数上限时只加载了前一批：这里记住服务端报过的总数，页签上显示
   // 「已加载/总数」——只显示 (2050) 会被读成「待审一共就 2050 条」。
   const [pendingTotal, setPendingTotal] = useState<number>();
+  // 封顶提示单独一条：放进 error 会被后续的批量审核结果覆盖掉（load 在
+  // approveAll 之后还会再跑一次），用户就再也看不到「只加载了前一批」。
+  const [cappedNotice, setCappedNotice] = useState<string>();
   const [posts, setPosts] = useState<AdminPostRow[]>();
   const [removed, setRemoved] = useState<RemovedStation[]>();
   const [revertible, setRevertible] = useState<RevertibleStation[]>();
@@ -282,19 +285,22 @@ export default function Admin() {
           const data = await admin.listAllSubmissions('pending', signal);
           if (!signal?.aborted) {
             setSubmissions(data);
-            // 取全了就清掉上次封顶留下的总数，页签回到裸计数。
+            // 取全了就清掉上次封顶留下的总数与提示，页签回到裸计数。
             setPendingTotal(undefined);
+            setCappedNotice(undefined);
           }
         } catch (caught) {
           // 翻页到上限时把已经拿到的先摆出来：只报错的话 2000 条以上待审会变成
-          // 一页只有错误和骨架屏的死路，管理员既看不到也审不了。横幅已经说明
-          // 「已取 N 条、共 M 条」，这批能先审就先审。
+          // 一页只有错误和骨架屏的死路，管理员既看不到也审不了。提示走独立一条，
+          // 不上抛——上抛会被外层 catch 写进 error，随后又被批量审核的结果盖掉。
           const partial = caught instanceof AdminError ? caught.partial : undefined;
           if (!signal?.aborted && partial && partial.length > 0) {
             setSubmissions(partial);
             setPendingTotal(caught instanceof AdminError ? caught.total : undefined);
+            setCappedNotice((caught as Error).message);
+          } else {
+            throw caught;
           }
-          throw caught;
         }
       }
       if (active === 'posts') {
@@ -362,6 +368,7 @@ export default function Admin() {
     const controller = new AbortController();
     setSubmissions(undefined);
     setPendingTotal(undefined);
+    setCappedNotice(undefined);
     setPosts(undefined);
     setRemoved(undefined);
  setRemovedPosts(undefined);
@@ -385,6 +392,7 @@ export default function Admin() {
     setToken('');
     setSubmissions(undefined);
     setPendingTotal(undefined);
+    setCappedNotice(undefined);
     setPosts(undefined);
     setRemoved(undefined);
  setRemovedPosts(undefined);
@@ -562,10 +570,8 @@ export default function Admin() {
       // 只加载了前一批时别把「翻到页数上限」那句冲掉：这条横幅现在是在说
       // 这一批的成败，管理员还得知道总数并没有全加载进来。
       const loaded = submissions?.length ?? 0;
-      // 用「本次处理前」而不是「当前」：load(tab) 已经把这批刷新成下一批了，
-      // 闭包里的 loaded 是操作前的快照，写成「当前」会和页签上刚刷新的数字打架。
-      const capped = pendingTotal && pendingTotal > loaded ? `（本次处理前只加载了前 ${loaded} 条，共 ${pendingTotal} 条）` : '';
-      setError(`${(caught as Error).message}${progress}${reasons}${capped}`);
+      // 封顶提示有独立一条横幅（见 cappedNotice），这里不再重复拼。
+      setError(`${(caught as Error).message}${progress}${reasons}`);
     } finally {
       setBusy(false);
     }
@@ -849,6 +855,7 @@ export default function Admin() {
 
       {error && <p className="form-error">{error}</p>}
       {message && <p className="form-success">{message}</p>}
+      {cappedNotice && <p className="form-error" role="status">{cappedNotice}</p>}
 
       {tab === 'submissions' && (
         submissions === undefined ? <Skeleton /> : pendingSubmissions.length === 0
@@ -871,7 +878,7 @@ export default function Admin() {
                     label={`全部通过（${pendingUpserts.length} 条新增/更新）`} busy={busy} tone="red"
                     description={`确认通过 ${pendingUpserts.length} 条新增/更新投稿？${
                       pendingTotal && pendingTotal > pendingSubmissions.length
-                        ? `注意此刻只加载了前 ${pendingSubmissions.length} 条（翻页时服务端报过的待审总数为 ${pendingTotal} 条；其中新增/更新 ${pendingUpserts.length}、下架 ${pendingRemovals.length}），另有 ${pendingTotal - pendingSubmissions.length} 条未加载，审完这批后重新加载再处理。`
+                        ? `注意此刻只加载了前 ${pendingSubmissions.length} 条（服务端报过待审共 ${pendingTotal} 条；新增/更新 ${pendingUpserts.length}、下架 ${pendingRemovals.length}），另有 ${pendingTotal - pendingSubmissions.length} 条未加载。`
                         : ''
                     }此操作不可撤销。`}
                     confirmLabel="确认全部通过"
@@ -883,7 +890,7 @@ export default function Admin() {
                     label={`批准下架（${pendingRemovals.length} 条）`} busy={busy} tone="red"
                     description={`确认批准 ${pendingRemovals.length} 条下架请求？站点会立刻从线上消失，可在「已下架」里恢复。${
                       pendingTotal && pendingTotal > pendingSubmissions.length
-                        ? `注意此刻只加载了前 ${pendingSubmissions.length} 条（翻页时服务端报过的待审总数为 ${pendingTotal} 条；其中新增/更新 ${pendingUpserts.length}、下架 ${pendingRemovals.length}），另有 ${pendingTotal - pendingSubmissions.length} 条未加载，审完这批后重新加载再处理。`
+                        ? `注意此刻只加载了前 ${pendingSubmissions.length} 条（服务端报过待审共 ${pendingTotal} 条；新增/更新 ${pendingUpserts.length}、下架 ${pendingRemovals.length}），另有 ${pendingTotal - pendingSubmissions.length} 条未加载。`
                         : ''
                     }`}
                     confirmLabel="确认批准下架"

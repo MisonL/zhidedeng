@@ -509,6 +509,24 @@ describe('审核台的批量语义', () => {
     expect(await screen.findByText(/翻到页数上限：已取 70 条，翻页时服务端最多报过 1000 条/)).toBeInTheDocument();
   });
 
+  it('待审恰好等于封顶条数（2050）时，41 页都装满也算取全，不能反过来报条数过多', async () => {
+    // 2050 = 41 个满页：没有短页可探，循环会正常走完。此时 all.length 已经
+    // 等于 maxTotal，必须正常返回；否则会把一个刚好 2050 条的队列判成超量。
+    const page = (from: number) => Array.from({ length: 50 }, (_, index) => ({
+      ...submission, id: `sub-${from + index}`, originKey: `s${from + index}.example.com`,
+      payload: { name: `站 ${from + index}`, url: `https://s${from + index}.example.com/` },
+    }));
+    stubApi({
+      'GET /api/admin/submissions': ({ url }: StubRequest) => {
+        const number = Number(url.searchParams.get('page'));
+        return { items: page((number - 1) * 50), total: 2050 };
+      },
+    });
+    await unlock();
+    expect(await screen.findByRole('tab', { name: '待审投稿 (2050)' })).toBeInTheDocument();
+    expect(screen.queryByText(/翻到页数上限/)).not.toBeInTheDocument();
+  });
+
   it('服务端报出天文数字的 total 时按绝对页数封顶，不会串行发几千个请求', async () => {
     // maxPages 会跟着 total 长，而 total 是服务端说的。真给一个 100000 的
     // 响应，光算页数就会发 2001 个串行请求、渲染 10 万行——用户等死、服务端
@@ -518,7 +536,11 @@ describe('审核台的批量语义', () => {
     const page = (from: number) => Array.from({ length: 50 }, (_, index) => ({
       ...submission, id: `sub-${from + index}`, originKey: `s${from + index}.example.com`,
       action: from === 0 && index === 0 ? 'remove' : 'upsert',
-      payload: { name: `站 ${from + index}`, url: `https://s${from + index}.example.com/` },
+      // 下架投稿的真实 payload 长这样（summarize 读 payload.slug），别拿站点
+      // 新增的 {name,url} 凑数——那样「下架 」后面是空的，用例却照样绿。
+      payload: from === 0 && index === 0
+        ? { slug: 's0-example-com', submissionId: 'sub-0' }
+        : { name: `站 ${from + index}`, url: `https://s${from + index}.example.com/` },
     }));
     const fetchMock = stubApi({
       'GET /api/admin/submissions': ({ url }: StubRequest) => {
@@ -538,12 +560,14 @@ describe('审核台的批量语义', () => {
     expect(callsTo(fetchMock, 'GET', '/api/admin/submissions')).toHaveLength(41);
     // 「全部通过」四个字容易被读成「把全部待审都审掉」，确认弹窗必须写明只处理
     // 已加载的这批、还有多少没加载，分项（新增/更新 2049、下架 1）还要能加回 2050。
-    const capped = `注意此刻只加载了前 ${cap} 条（翻页时服务端报过的待审总数为 100000 条；其中新增/更新 ${cap - 1}、下架 1），另有 ${100000 - cap} 条未加载，审完这批后重新加载再处理。`;
+    const capped = `注意此刻只加载了前 ${cap} 条（服务端报过待审共 100000 条；新增/更新 ${cap - 1}、下架 1），另有 ${100000 - cap} 条未加载。`;
     fireEvent.click(await screen.findByRole('button', { name: /^全部通过/ }));
     expect(await screen.findByText(new RegExp(`确认通过 ${cap - 1} 条新增/更新投稿？${capped}此操作不可撤销。`))).toBeInTheDocument();
     // 下架弹窗也要同一句边界说明：删掉它的话下面这条断言会红。
     fireEvent.click(await screen.findByRole('button', { name: /^批准下架/ }));
     expect(await screen.findByText(new RegExp(`确认批准 1 条下架请求？站点会立刻从线上消失，可在「已下架」里恢复。${capped}`))).toBeInTheDocument();
+    // 下架条目的摘要按 slug 显示，fixture 得用真实 payload 才测得到。
+    expect(screen.getAllByText('下架 s0-example-com').length).toBeGreaterThan(0);
   });
 
   it('服务端翻页原地打转时报错，既不拿半截列表冒充取全也不空转到上限', async () => {
