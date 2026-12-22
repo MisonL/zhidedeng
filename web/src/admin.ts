@@ -194,11 +194,16 @@ export const admin = {
     let maxPages = MAX_PAGES;
     // 连续几页一个新 id 都没带来，就是在服务端游标里原地打转（见下面判定）。
     let stalePages = 0;
+    let lastTotal = 0;
     for (let page = 1; page <= maxPages; page += 1) {
       const chunk = await request<PendingSubmissions>(
         `/api/admin/submissions?status=${encodeURIComponent(status)}&pageSize=${pageSize}&page=${page}`, { signal },
       );
-      if (page === 1) maxPages = Math.max(maxPages, Math.ceil(chunk.total / pageSize));
+      lastTotal = chunk.total;
+      // +1 是给「短页探针」留的位置：total 恰好是 pageSize 整数倍时（1000 条
+      // = 20 个满页），必须再发一页、拿到不满的那页才敢说取全了，否则会在
+      // 取满之后照样抛「超过 1000 条」，把一个正常的大批次拦下来。
+      if (page === 1) maxPages = Math.max(maxPages, Math.ceil(chunk.total / pageSize) + 1);
       // 翻页之间有人在审核（或有人撤稿），后一页可能重发上一条、也可能把后面
       // 的行往前挤。不去重这里既会多出重复项（按钮和横幅按行数计，管理员看到
       // 「(103)」其实只有 100 条），也会让判停被重复条目凑满而提前收工。
@@ -219,7 +224,11 @@ export const admin = {
       }
     }
     // 到上限还没取完：宁可报错，也不能假装取全了。
-    throw new AdminError(`待审条目过多（超过 ${all.length} 条），请先分批处理`, 'TOO_MANY');
+    // 如果连 total 都没取满，说明是窗口在漂移（每页只有零星新行），不是条数太多：
+    // 这时「请先分批处理」是误导——手里根本没有那么多条。
+    throw all.length < lastTotal
+      ? new AdminError(`待审列表翻页停滞在 ${all.length} 条，请重新加载后再试`, 'STALLED')
+      : new AdminError(`待审条目过多（超过 ${all.length} 条），请先分批处理`, 'TOO_MANY');
   },
   reviewSubmission: (id: string, status: 'approved' | 'rejected', reason?: string) =>
     request<SubmissionRecord>(`/api/admin/submissions/${encodeURIComponent(id)}/review`, {

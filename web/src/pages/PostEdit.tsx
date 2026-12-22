@@ -49,7 +49,7 @@ export default function PostEdit() {
   // 用户已经动过的字段。请求慢的时候表单就能填（下面不禁用），而预填是无条件
   // setForm——先到先填会把人家刚写的那段正文整个盖掉，一个字都不剩。这是真会
   // 丢数据的：移动端弱网下打开编辑页、赶在响应回来前开始写，几乎必然撞上。
-  const touched = useRef<Set<keyof PostFormValue>>(new Set());
+  const touched = useRef<Set<keyof PostFormValue | 'kind'>>(new Set());
   useEffect(() => {
     // 必须等**两个**请求都回来再灌值。只等 post 的话，文章详情先返回（正常网络
     // 顺序就是这样）就会拿线上版填表并标记 loaded，随后被拒那一版到了也进不来——
@@ -65,7 +65,8 @@ export default function PostEdit() {
       stationSlug: touched.current.has('stationSlug') ? current.stationSlug : source.stationSlug ?? '',
       modelSlug: touched.current.has('modelSlug') ? current.modelSlug : source.modelSlug ?? '',
     }));
-    setKind((revision.data?.revision?.payload.kind ?? post.data.kind) as PostKind);
+    // 类型同理：用户先点过的类型不该被预填改回去。
+    if (!touched.current.has('kind')) setKind((revision.data?.revision?.payload.kind ?? post.data.kind) as PostKind);
     setLoaded(true);
   }, [loaded, post.data, revision.data, revision.error]);
 
@@ -187,7 +188,7 @@ export default function PostEdit() {
                   <legend className="field-label">类型</legend>
                   {KINDS.map(({ value, label }) => (
                     <label key={value} className="kind-option">
-                      <input type="radio" name="kind" value={value} checked={kind === value} onChange={() => setKind(value)} />
+                      <input type="radio" name="kind" value={value} checked={kind === value} onChange={() => { touched.current.add('kind'); setKind(value); }} />
                       <span>{label}</span>
                     </label>
                   ))}

@@ -401,11 +401,13 @@ describe('审核台的批量语义', () => {
     await unlock();
     await confirmApproveAll();
     const banner = await screen.findByText(/已拒绝 1 条（/);
-    // 长句要截，但句尾的结论词不能丢：只砍尾巴等于把「为什么被拒」截掉，
-    // 而截断本身正是本批立论要披露的东西。
-    expect(banner.textContent).toContain('作废');
+    // 59 字的长因要截：横幅里应该头尾都在、中间用省略号，总长度压住。
+    // （真实的服务端作废文案是 27 字，在阈值内整句保留——那条由下面
+    // 「多条同因」用例断言「已作废」完整出现。）
     expect((banner.textContent ?? '').length).toBeLessThan(70);
     expect(banner.textContent).toContain('…');
+    expect(banner.textContent).toContain('文章已更新到第 9 版');
+    expect(banner.textContent).not.toContain('审核期间又连续改了七次');
   });
 
   it('翻页之间有人在审核时，重叠的那条不数两遍也不提前收工', async () => {
@@ -463,6 +465,44 @@ describe('审核台的批量语义', () => {
     await unlock();
     await confirmApproveAll();
     expect(await screen.findByText(`已拒绝 3 条（${stale}×2，另 1 条未给原因）`)).toBeInTheDocument();
+  });
+
+  it('1000 条整页的边界：取满 20 页后还要再探一页空页才算完，不能反过来报错', async () => {
+    // total 恰好是 pageSize 的整数倍时（1000 = 20 个满页），第 20 页仍是满的，
+    // 必须再发一次第 21 页拿到空页才敢说取全。maxPages 没给这页留位置的话，
+    // 会在取满之后照样抛「超过 1000 条」，把正常的大批次拦下来。
+    const page = (from: number) => Array.from({ length: 50 }, (_, index) => ({
+      ...submission, id: `sub-${from + index}`, originKey: `s${from + index}.example.com`,
+      payload: { name: `站 ${from + index}`, url: `https://s${from + index}.example.com/` },
+    }));
+    stubApi({
+      'GET /api/admin/submissions': ({ url }: StubRequest) => {
+        const number = Number(url.searchParams.get('page'));
+        return number <= 20 ? { items: page((number - 1) * 50), total: 1000 } : { items: [], total: 1000 };
+      },
+    });
+    await unlock();
+    expect(await screen.findByRole('tab', { name: '待审投稿 (1000)' })).toBeInTheDocument();
+  });
+
+  it('每页只挤出一条新行（窗口慢漂移）时，到上限报停滞而不是「请先分批处理」', async () => {
+    // 每页 49 条旧行 + 1 条新行：stalePages 永远归零，会一路翻到上限。这时
+    // 手里的条数远没到 total，「待审条目过多（超过 70 条），请先分批处理」
+    // 是误导——真因是窗口在漂，重新加载才对。
+    const first = Array.from({ length: 50 }, (_, index) => ({
+      ...submission, id: `sub-${index}`, originKey: `s${index}.example.com`,
+      payload: { name: `站 ${index}`, url: `https://s${index}.example.com/` },
+    }));
+    stubApi({
+      'GET /api/admin/submissions': ({ url }: StubRequest) => {
+        const number = Number(url.searchParams.get('page'));
+        const fresh = { ...submission, id: `fresh-${number}`, originKey: `fresh-${number}.example.com`,
+          payload: { name: `新站 ${number}`, url: `https://fresh-${number}.example.com/` } };
+        return { items: [fresh, ...first.slice(1)], total: 1000 };
+      },
+    });
+    await unlock();
+    expect(await screen.findByText(/待审列表翻页停滞/)).toBeInTheDocument();
   });
 
   it('服务端翻页原地打转时报错，既不拿半截列表冒充取全也不空转到上限', async () => {

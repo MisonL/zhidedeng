@@ -123,10 +123,14 @@ describe('编辑已发布文章页', () => {
     });
     renderApp('/posts/p1/edit');
     fireEvent.change(await screen.findByLabelText('标题'), { target: { value: '我先写的标题' } });
+    // 类型也先点一个：它不在 PostFields 的字段里，走的是单独的 setKind，
+    // 之前这里没记 touched，预填会把用户选的类型改回线上版那个。
+    fireEvent.click(screen.getByRole('radio', { name: '评测' }));
     slowRevision.resolve({ revision: null });
     // 没动过的字段仍按线上版预填；动过的保持用户输入。
     await waitFor(() => expect(screen.getByLabelText('摘要')).toHaveValue('线上摘要'));
     expect(screen.getByLabelText('标题')).toHaveValue('我先写的标题');
+    expect(screen.getByRole('radio', { name: '评测' })).toBeChecked();
   });
 
   it('别人的文章不给编辑入口', async () => {
