@@ -361,6 +361,7 @@ export default function Admin() {
     if (!token) return;
     const controller = new AbortController();
     setSubmissions(undefined);
+    setPendingTotal(undefined);
     setPosts(undefined);
     setRemoved(undefined);
  setRemovedPosts(undefined);
@@ -560,7 +561,9 @@ export default function Admin() {
       // 只加载了前一批时别把「翻到页数上限」那句冲掉：这条横幅现在是在说
       // 这一批的成败，管理员还得知道总数并没有全加载进来。
       const loaded = submissions?.length ?? 0;
-      const capped = pendingTotal && pendingTotal > loaded ? `（当前只加载了前 ${loaded} 条，共 ${pendingTotal} 条）` : '';
+      // 用「本次处理前」而不是「当前」：load(tab) 已经把这批刷新成下一批了，
+      // 闭包里的 loaded 是操作前的快照，写成「当前」会和页签上刚刷新的数字打架。
+      const capped = pendingTotal && pendingTotal > loaded ? `（本次处理前只加载了前 ${loaded} 条，共 ${pendingTotal} 条）` : '';
       setError(`${(caught as Error).message}${progress}${reasons}${capped}`);
     } finally {
       setBusy(false);
@@ -785,7 +788,8 @@ export default function Admin() {
     <section className="page">
       <h1 className="page-title">审核台</h1>
 <div className="tags" role="tablist" aria-label="审核台">
-        <button type="button" role="tab" aria-selected={tab === 'submissions'} className={`btn btn-small ${tab === 'submissions' ? 'btn-red' : 'btn-ghost'}`} onClick={() => setTab('submissions')}>
+        <button type="button" role="tab" aria-selected={tab === 'submissions'} className={`btn btn-small ${tab === 'submissions' ? 'btn-red' : 'btn-ghost'}`} onClick={() => setTab('submissions')}
+          title={pendingTotal && pendingTotal > pendingSubmissions.length ? `已加载 ${pendingSubmissions.length} 条；翻页期间服务端最多报过 ${pendingTotal} 条待审` : undefined}>
           待审投稿 {submissions ? `(${pendingSubmissions.length}${pendingTotal && pendingTotal > pendingSubmissions.length ? `/${pendingTotal}` : ''})` : ''}
         </button>
         <button type="button" role="tab" aria-selected={tab === 'posts'} className={`btn btn-small ${tab === 'posts' ? 'btn-red' : 'btn-ghost'}`} onClick={() => setTab('posts')}>
@@ -859,7 +863,11 @@ export default function Admin() {
                 {pendingUpserts.length > 0 && (
                   <ConfirmButton
                     label={`全部通过（${pendingUpserts.length} 条新增/更新）`} busy={busy} tone="red"
-                    description={`确认通过 ${pendingUpserts.length} 条新增/更新投稿？此操作不可撤销。`}
+                    // 封顶时只加载了前一批，「全部通过」四个字很容易被读成「把全部
+                    // 待审都审掉」。确认弹窗里把边界写死：只处理已加载的这批。
+                    description={pendingTotal && pendingTotal > pendingSubmissions.length
+                      ? `确认通过已加载的 ${pendingUpserts.length} 条新增/更新投稿？还有 ${pendingTotal - pendingSubmissions.length} 条未加载，审完这批后重新加载再处理。此操作不可撤销。`
+                      : `确认通过 ${pendingUpserts.length} 条新增/更新投稿？此操作不可撤销。`}
                     confirmLabel="确认全部通过"
                     onConfirm={() => approveAll('upsert')}
                   />

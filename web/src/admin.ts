@@ -9,8 +9,8 @@ import type { AdminSubmissionStateResponse, Post, SubmissionRecord } from '@zhid
  */
 const KEY = 'zdd.adminToken';
 /** 翻页上限：500 条待审 / 每页 50 = 10 页，留一倍余量。 */
-export const MAX_PAGES = 20;
-export const HARD_MAX_PAGES = 41;
+const MAX_PAGES = 20;
+const HARD_MAX_PAGES = 41;
 
 export const adminToken = {
   get: () => sessionStorage.getItem(KEY) ?? '',
@@ -203,6 +203,7 @@ export const admin = {
     // total=100000 的响应，光算页数就会串行发 2001 个请求、渲染 10 万行，
     // 用户等死、服务端被打爆。超过这么多页就封顶。
     let maxTotal = 0;
+    let lastTotal = 0;
     // 连续几页一个新 id 都没带来，就是在服务端游标里原地打转（见下面判定）。
     let stalePages = 0;
     for (let page = 1; page <= maxPages; page += 1) {
@@ -217,6 +218,7 @@ export const admin = {
       // all.length 不同口径——翻页期间 total 上涨（新投稿）会把真超量误判成
       // 停滞，total 下跌会把慢漂误判成「条数过多」。
       maxTotal = Math.max(maxTotal, chunk.total);
+      lastTotal = chunk.total;
       // 翻页之间有人在审核（或有人撤稿），后一页可能重发上一条、也可能把后面
       // 的行往前挤。不去重这里既会多出重复项（按钮和横幅按行数计，管理员看到
       // 「(103)」其实只有 100 条），也会让判停被重复条目凑满而提前收工。
@@ -235,8 +237,10 @@ export const admin = {
       if (stalePages >= 3) {
         // 同样把已取到的行带回去：停滞时不带 partial 的话，页面仍只剩错误和
         // 骨架屏，管理员既看不到也审不了——那正是上一批修掉的死路。
+        // 停滞时带最后一页的 total：那是服务端最近一次报的待审数，比翻页期间
+        // 出现过的最大值更接近「现在还剩多少」。
         throw new AdminError(
-          `待审列表翻页停滞在 ${all.length} 条，请重新加载后再试`, 'STALLED', false, all, maxTotal,
+          `待审列表翻页停滞在 ${all.length} 条，请重新加载后再试`, 'STALLED', false, all, lastTotal,
         );
       }
     }

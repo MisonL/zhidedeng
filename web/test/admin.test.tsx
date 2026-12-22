@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { admin, adminToken, HARD_MAX_PAGES } from '../src/admin';
+import { admin, adminToken } from '../src/admin';
 import { apiError, callsTo, renderApp, stubApi } from './helpers';
 import type { StubRequest } from './helpers';
 
@@ -526,12 +526,17 @@ describe('审核台的批量语义', () => {
     await unlock();
     // 报错要说清两个数，并且把已经取到的 2050 条摆出来——只报错的话管理员
     // 既看不到也审不了，2000 条以上直接变成死路。
-    // 数字从导出的常量推：改封顶页数时这里跟着动，不用回来改魔法数。
-    const cap = HARD_MAX_PAGES * 50;
+    // 写死 41：这是产品上的封顶值（admin.ts 里 MAX_PAGES 不含它），导出常量来
+    // 推数字的话，有人把封顶改成 400 用例也照样绿——那正是这条用例要拦的。
+    const cap = 2050;
     expect(await screen.findByText(new RegExp(`已取 ${cap} 条，翻页时服务端最多报过 100000 条`))).toBeInTheDocument();
     // 页签要显示「已加载/总数」：只显示 (2050) 会被读成待审一共就这么多。
     expect(await screen.findByRole('tab', { name: `待审投稿 (${cap}/100000)` })).toBeInTheDocument();
-    expect(callsTo(fetchMock, 'GET', '/api/admin/submissions')).toHaveLength(HARD_MAX_PAGES);
+    expect(callsTo(fetchMock, 'GET', '/api/admin/submissions')).toHaveLength(41);
+    // 「全部通过」四个字容易被读成「把全部待审都审掉」，确认弹窗必须写明只处理
+    // 已加载的这批、还有多少没加载。
+    fireEvent.click(await screen.findByRole('button', { name: /^全部通过/ }));
+    expect(await screen.findByText(new RegExp(`还有 ${100000 - cap} 条未加载`))).toBeInTheDocument();
   });
 
   it('服务端翻页原地打转时报错，既不拿半截列表冒充取全也不空转到上限', async () => {

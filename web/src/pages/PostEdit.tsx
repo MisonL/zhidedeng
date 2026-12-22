@@ -197,7 +197,7 @@ export default function PostEdit() {
                     onKeyDown={(event) => {
                       // 只认裸空格：带修饰键的组合（Alt+空格等在部分平台会打开菜单）
                       // 不该被当成「确认了这个类型」。
-                      if (event.key === ' ' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+                      if (event.key === ' ' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
                         touched.current.add('kind');
                       }
                     }}
