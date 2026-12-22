@@ -576,6 +576,12 @@ describe('批次入队与审核', () => {
     const batch = await submit(Array.from({ length: 101 }, (_, index) => stationItem(`station-${index}.example.com`)));
     const result = await batchReview(batch.batchId);
     expect(result.results).toHaveLength(101);
+    // batchId 模式的 id 来自主键查询，天然无重复：deduped 恒为 0。钉住它，
+    // 免得以后有人以为这个字段只在 ids 模式有意义。
+    const detail = JSON.parse((store.db.prepare(
+      "SELECT detail FROM admin_audit WHERE action = 'submission.batch-review' ORDER BY at DESC, rowid DESC LIMIT 1",
+    ).get() as { detail: string }).detail) as Record<string, number>;
+    expect(detail).toMatchObject({ requested: 101, deduped: 0, approved: 101 });
     expect(result.results.every(item => item.status === 'approved')).toBe(true);
     expect(listSubmissions(store, { batchId: batch.batchId, status: 'pending' }).total).toBe(0);
   }, 60_000);

@@ -111,6 +111,24 @@ describe('编辑已发布文章页', () => {
     });
   });
 
+  it('响应还没回来时用户先写的字不被预填盖掉', async () => {
+    // 弱网下打开编辑页、赶在请求回来前开始写——预填是无条件 setForm，
+    // 先写的那段正文会被整段盖掉，一个字不剩。这是真的会丢数据，不只是难看。
+    // 表单在文章详情回来时就渲染了，而预填要等 revision 也回来（两条请求都到）。
+    // 这个窗口里用户已经能打字——挂住 revision 就能稳定复现。
+    const slowRevision = deferred<unknown>();
+    stubApi({
+      'GET /api/posts/p1': live,
+      'GET /api/posts/p1/revision': () => slowRevision.promise,
+    });
+    renderApp('/posts/p1/edit');
+    fireEvent.change(await screen.findByLabelText('标题'), { target: { value: '我先写的标题' } });
+    slowRevision.resolve({ revision: null });
+    // 没动过的字段仍按线上版预填；动过的保持用户输入。
+    await waitFor(() => expect(screen.getByLabelText('摘要')).toHaveValue('线上摘要'));
+    expect(screen.getByLabelText('标题')).toHaveValue('我先写的标题');
+  });
+
   it('别人的文章不给编辑入口', async () => {
     // 作者是别人（不是当前登录的 demo-pedal）。
     fetchMock = stubApi({ 'GET /api/posts/p1': makePost('p1', { source: 'user', author: { handle: 'someone-else', nickname: '别人', avatar: '' } }), 'GET /api/posts/p1/revision': { revision: null } });

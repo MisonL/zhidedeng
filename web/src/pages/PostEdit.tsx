@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import type { PostKind } from '@zhidedeng/shared';
@@ -46,6 +46,10 @@ export default function PostEdit() {
   // 预填优先级：待审/被拒的那一版 > 线上版。只在首次加载时灌一次，
   // 之后用户正在输入的内容不能被后台刷新覆盖。
   const [loaded, setLoaded] = useState(false);
+  // 用户已经动过的字段。请求慢的时候表单就能填（下面不禁用），而预填是无条件
+  // setForm——先到先填会把人家刚写的那段正文整个盖掉，一个字都不剩。这是真会
+  // 丢数据的：移动端弱网下打开编辑页、赶在响应回来前开始写，几乎必然撞上。
+  const touched = useRef<Set<keyof PostFormValue>>(new Set());
   useEffect(() => {
     // 必须等**两个**请求都回来再灌值。只等 post 的话，文章详情先返回（正常网络
     // 顺序就是这样）就会拿线上版填表并标记 loaded，随后被拒那一版到了也进不来——
@@ -53,15 +57,22 @@ export default function PostEdit() {
     // revision.error 也算「回来了」：那一版读不到时退回线上版，总比一直空着强。
     if (loaded || !post.data || (revision.data === undefined && revision.error === undefined)) return;
     const source = revision.data?.revision?.payload ?? post.data;
-    setForm({
-      title: source.title, summary: source.summary, body: source.body,
-      stationSlug: source.stationSlug ?? '', modelSlug: source.modelSlug ?? '',
-    });
+    setForm(current => ({
+      // 只灌没动过的字段：动过的以用户写的为准。
+      title: touched.current.has('title') ? current.title : source.title,
+      summary: touched.current.has('summary') ? current.summary : source.summary,
+      body: touched.current.has('body') ? current.body : source.body,
+      stationSlug: touched.current.has('stationSlug') ? current.stationSlug : source.stationSlug ?? '',
+      modelSlug: touched.current.has('modelSlug') ? current.modelSlug : source.modelSlug ?? '',
+    }));
     setKind((revision.data?.revision?.payload.kind ?? post.data.kind) as PostKind);
     setLoaded(true);
   }, [loaded, post.data, revision.data, revision.error]);
 
-  const change = (field: keyof PostFormValue, value: string) => setForm((current) => ({ ...current, [field]: value }));
+  const change = (field: keyof PostFormValue, value: string) => {
+    touched.current.add(field);
+    setForm((current) => ({ ...current, [field]: value }));
+  };
   const pending = revision.data?.revision?.status === 'pending' ? revision.data.revision : null;
   const rejected = revision.data?.revision?.status === 'rejected' ? revision.data.revision : null;
 

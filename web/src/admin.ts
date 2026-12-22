@@ -186,28 +186,37 @@ export const admin = {
   listSubmissions: (status: string, signal?: AbortSignal) =>
     request<PendingSubmissions>(`/api/admin/submissions?status=${encodeURIComponent(status)}&pageSize=50`, { signal }),
   listAllSubmissions: async (status: string, signal?: AbortSignal): Promise<SubmissionRecord[]> => {
+    const pageSize = 50;
     const all: SubmissionRecord[] = [];
     const seen = new Set<string>();
     // 页数上限按 total 动态算：写死 20 页（1000 条）时，超出部分被静默丢掉，
     // 「全部通过」会漏条目而界面上完全看不出来。
     let maxPages = MAX_PAGES;
+    // 连续几页一个新 id 都没带来，就是在服务端游标里原地打转（见下面判定）。
+    let stalePages = 0;
     for (let page = 1; page <= maxPages; page += 1) {
       const chunk = await request<PendingSubmissions>(
-        `/api/admin/submissions?status=${encodeURIComponent(status)}&pageSize=50&page=${page}`, { signal },
+        `/api/admin/submissions?status=${encodeURIComponent(status)}&pageSize=${pageSize}&page=${page}`, { signal },
       );
-      if (page === 1) maxPages = Math.max(maxPages, Math.ceil(chunk.total / 50));
-      // 按 id 去重：翻页之间有人在审核（或有人撤稿），服务端同一页可能重发
-      // 上一条、也可能把后面的行往前挤。不去重这里既会多出重复项（按钮和横幅
-      // 按行数计，管理员看到「(103)」其实只有 100 条），也会让 all.length 提前
-      // 够到 total 而提前停手、漏掉真正没取到的那一页。
+      if (page === 1) maxPages = Math.max(maxPages, Math.ceil(chunk.total / pageSize));
+      // 翻页之间有人在审核（或有人撤稿），后一页可能重发上一条、也可能把后面
+      // 的行往前挤。不去重这里既会多出重复项（按钮和横幅按行数计，管理员看到
+      // 「(103)」其实只有 100 条），也会让判停被重复条目凑满而提前收工。
+      const before = all.length;
       for (const item of chunk.items) {
         if (!seen.has(item.id)) { seen.add(item.id); all.push(item); }
       }
-      // 判停只看去重后的条数：拿满 total，或者这一页空了。
-      // 不要加「整页都是重复就收工」这种条件——那等于 total 没取满也返回半截
-      // 列表，管理员点了「全部通过」只过了前 50 条，而这正是下面那句宁可报错
-      // 也不能假装取全了要防的事。
-      if (seen.size >= chunk.total || chunk.items.length === 0) return all;
+      // 判停只认「这一页没装满」：这是这一页之后确实没有行了的唯一可靠信号。
+      // 不要用 seen.size >= chunk.total——total 是服务端每页现算的待审数，翻页
+      // 期间别人审核就会让它变小，于是拿「已经取到的（含刚被别人审掉的陈旧行）」
+      // 去比「现在的待审数」，会在窗口回移时提前收工、静默漏掉整段还没读到的行。
+      if (chunk.items.length < pageSize) return all;
+      // 连续三页一条新记录都没带来，就是在原地打转（窗口被反复重置）。早点报错
+      // 让管理员重新加载，别空头发满 20 页再把压力压给服务端。
+      stalePages = all.length === before ? stalePages + 1 : 0;
+      if (stalePages >= 3) {
+        throw new AdminError(`待审列表翻页停滞在 ${all.length} 条，请重新加载后再试`, 'STALLED');
+      }
     }
     // 到上限还没取完：宁可报错，也不能假装取全了。
     throw new AdminError(`待审条目过多（超过 ${all.length} 条），请先分批处理`, 'TOO_MANY');

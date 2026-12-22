@@ -401,11 +401,11 @@ describe('审核台的批量语义', () => {
     await unlock();
     await confirmApproveAll();
     const banner = await screen.findByText(/已拒绝 1 条（/);
-    // 长句要截，但尾巴上的结论词不能丢：截到 40 字加省略号，整条横幅仍是短句。
+    // 长句要截，但句尾的结论词不能丢：只砍尾巴等于把「为什么被拒」截掉，
+    // 而截断本身正是本批立论要披露的东西。
+    expect(banner.textContent).toContain('作废');
     expect((banner.textContent ?? '').length).toBeLessThan(70);
-    expect(banner.textContent).toContain('…）');
-    // 27 字那句服务端原文（作废原因）长度在阈值内，必须整句留下。
-    expect(banner.textContent).not.toContain('已作废…');
+    expect(banner.textContent).toContain('…');
   });
 
   it('翻页之间有人在审核时，重叠的那条不数两遍也不提前收工', async () => {
@@ -417,30 +417,55 @@ describe('审核台的批量语义', () => {
       payload: { name: `站 ${from + index}`, url: `https://s${from + index}.example.com/` },
     }));
     const first = page(0);
-    // 取完第 1 页后有人通过了一条（sub-99 下线），后面的行整体前移：第 2 页
-    // 首条是第 1 页的末条，末尾少一条，total 也从 100 变成 99。
-    const second = [...first.slice(-1), ...page(50).slice(0, 49)];
+    // 取完第 1 页后有人通过了一条，后面的行整体前移：第 2 页首条与第 1 页末条
+    // 重复，且只剩 49 条（没装满 = 到页尾了）。
+    const second = [...first.slice(-1), ...page(50).slice(0, 48)];
     const fetchMock = stubApi({
       'GET /api/admin/submissions': ({ url }: StubRequest) => (url.searchParams.get('page') === '2'
         ? { items: second, total: 99 }
         : { items: first, total: 100 }),
-      // 第 3 页起返回空：窗口已经回移完，没有更多行。
       'POST /api/admin/submissions/batch-review': ({ body }: StubRequest) => ({
         results: (body as { ids: string[] }).ids.map(id => ({ id, status: 'approved', reason: null })),
       }),
     });
     await unlock();
     // 99 条而不是 100：重复那条只数一遍。
-    expect(await screen.findByRole('tab', { name: '待审投稿 (99)' })).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: '待审投稿 (98)' })).toBeInTheDocument();
     await confirmApproveAll();
     const sent = callsTo(fetchMock, 'POST', '/api/admin/submissions/batch-review')[0].body as { ids: string[] };
-    expect(sent.ids).toHaveLength(99);
-    expect(new Set(sent.ids).size).toBe(99);
+    // 98 = 50 + 48：重复那条只数一遍，页尾按「没装满」判定而不是凑 total。
+    expect(sent.ids).toHaveLength(98);
+    expect(new Set(sent.ids).size).toBe(98);
     expect(sent.ids).toContain('sub-49');
-    expect(sent.ids).toContain('sub-98');
+    expect(sent.ids).toContain('sub-97');
+    // 第 3 页不该再发：第 2 页只有 49 条，已经说明后面没有行了。
+    expect(callsTo(fetchMock, 'GET', '/api/admin/submissions')).toHaveLength(2);
   });
 
-  it('服务端翻页取不满 total 时宁可报错，不能拿半截列表冒充取全', async () => {
+  it('多条同因与被拒但没给原因的条目分别说清', async () => {
+    // rejected 里允许有条目没有 reason（驳回不填理由），不点明就会被读成
+    // 「三条同一个原因」；同因重复时要合并计数，别把横幅写成三遍同样的话。
+    const stale = '文章已更新到第 3 版，这次修改基于第 2 版，已作废';
+    const rows = [0, 1, 2].map(index => ({
+      ...submission, id: `sub-${index + 1}`, originKey: `s${index}.example.com`,
+      payload: { name: `站 ${index}`, url: `https://s${index}.example.com/` },
+    }));
+    stubApi({
+      'GET /api/admin/submissions': { items: rows, total: 3 },
+      'POST /api/admin/submissions/batch-review': {
+        results: [
+          { id: 'sub-1', status: 'rejected', reason: stale },
+          { id: 'sub-2', status: 'rejected', reason: stale },
+          { id: 'sub-3', status: 'rejected', reason: null },
+        ],
+      },
+    });
+    await unlock();
+    await confirmApproveAll();
+    expect(await screen.findByText(`已拒绝 3 条（${stale}×2，另 1 条未给原因）`)).toBeInTheDocument();
+  });
+
+  it('服务端翻页原地打转时报错，既不拿半截列表冒充取全也不空转到上限', async () => {
     // 每页都返回同样的 50 条、total 说 100：窗口卡住或服务端分页有 bug。
     // 这时静默返回 50 条的话，管理员点「全部通过」只过了 50 条，界面还显示
     // 「已通过 50 条」像一切正常——漏掉的那 50 条没人知道。
@@ -453,8 +478,11 @@ describe('审核台的批量语义', () => {
       'POST /api/admin/submissions/batch-review': { results: [] },
     });
     await unlock();
-    expect(await screen.findByText(/待审条目过多/)).toBeInTheDocument();
+    expect(await screen.findByText(/待审列表翻页停滞/)).toBeInTheDocument();
     expect(callsTo(fetchMock, 'POST', '/api/admin/submissions/batch-review')).toHaveLength(0);
+    // 停滞判定要早于页数上限生效：否则每次都要空头发满 20 个请求才报错，
+    // 既拖慢界面也把同一份列表反复压给服务端。
+    expect(callsTo(fetchMock, 'GET', '/api/admin/submissions')).toHaveLength(4);
   });
 
   it('待审超过一页时翻页取全，而不是只看第一页 50 条', async () => {
@@ -465,9 +493,12 @@ describe('审核台的批量语义', () => {
     const first = page(0);
     const second = page(50);
     const fetchMock = stubApi({
+      // 第 3 页越界返回空：判停认的是「这一页没装满」，不是「凑够了 total」。
       'GET /api/admin/submissions': ({ url }: StubRequest) => (url.searchParams.get('page') === '2'
         ? { items: second, total: 100 }
-        : { items: first, total: 100 }),
+        : url.searchParams.get('page') === '3'
+          ? { items: [], total: 100 }
+          : { items: first, total: 100 }),
     });
     await unlock();
     expect(await screen.findByRole('tab', { name: '待审投稿 (100)' })).toBeInTheDocument();

@@ -451,12 +451,11 @@ export default function Admin() {
       const unanswered = sentCount - collected.length;
       // rejected 是后端写下的结论，reason 说明为什么被拒（例如改稿基线已作废）。
       // 只报「已拒绝 N 条」等于把话说到一半——管理员分不清是内容问题还是版本冲突。
-      // 原因要截断：后端写的是整句话（「文章已更新到第 N 版，这次修改基于第 M 版，
-      // 已作废」），多条拼起来能把横幅撑成一段论文。取前两条、每条限长。
-      // 阈值要留足：服务端那句作废文案是 27 字，结论词「已作废」正好在尾巴上，
-      // 截到 24 字等于把本批想披露的东西截掉。另外「截了 1 个字加个省略号」是
-      // 纯亏——只有真省下 4 字以上才截。
-      const clip = (text: string) => (text.length > 44 ? `${text.slice(0, 40)}…` : text);
+      // 原因要截断：后端写的是整句话，多条拼起来能把横幅撑成一段论文。
+      // 截法要保尾不保中——「已作废」这类结论词通常在句尾，只砍尾巴等于把
+      // 本批想披露的东西截掉；所以截断时保留头尾两段，中间用省略号。
+      // 另外「截 1 个字加个省略号」是纯亏，只有真省下 8 字以上才截。
+      const clip = (text: string) => (text.length > 52 ? `${text.slice(0, 20)}…${text.slice(-20)}` : text);
       // 按截断后的文案计数：两条原文只在前 40 字相同时会并成一条并带 ×N，
       // 这是有意的显示简化——条数照样对得上（rejected 单独数），不假装区分。
       const reasonCounts = new Map<string, number>();
@@ -466,9 +465,13 @@ export default function Admin() {
         reasonCounts.set(reason, (reasonCounts.get(reason) ?? 0) + 1);
       }
       const shown = [...reasonCounts].slice(0, 2);
+      // 后端允许不填驳回理由（作者那边只显示「已驳回」），这类条目没有 reason
+      // 可披露。不点明的话「已拒绝 3 条（原因A）」会被读成三条同一个原因。
+      const unexplained = rejected - [...reasonCounts.values()].reduce((total, count) => total + count, 0);
       const rejectedText = rejected === 0 ? null
         : shown.length > 0
-          ? `已拒绝 ${rejected} 条（${shown.map(([reason, count]) => (count > 1 ? `${reason}×${count}` : reason)).join('；')}${reasonCounts.size > 2 ? ' 等' : ''}）`
+          ? `已拒绝 ${rejected} 条（${shown.map(([reason, count]) => (count > 1 ? `${reason}×${count}` : reason)).join('；')}`
+            + `${reasonCounts.size > 2 ? ' 等' : ''}${unexplained > 0 ? `，另 ${unexplained} 条未给原因` : ''}）`
           : `已拒绝 ${rejected} 条`;
       return { failed, approved, rejected, superseded, reasons, unsent: ids.length - sentCount, unanswered, rejectedText };
     };
