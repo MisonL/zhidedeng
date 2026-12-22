@@ -96,6 +96,10 @@ describe('编辑已发布文章页', () => {
       'PUT /api/posts/p1/revision': { postId: 'p1', submissionId: 's9', status: 'pending', submittedAt: '2026-11-09T00:00:00.000Z' },
     });
     await edit();
+    // 等编辑器把线上版预填完再改：prefill 是异步的（edit() 只等输入框出现），
+    // 抢在它前面打字会被随后到的一版盖掉，PUT 里带的是旧标题。单跑时响应快
+    // 碰不上，整套件负载高时才现——本文件另外两条用例本来就是这么等的。
+    await waitFor(() => expect(screen.getByLabelText('标题')).toHaveValue('线上标题'));
     fireEvent.change(screen.getByLabelText('标题'), { target: { value: '改过的标题' } });
     fireEvent.click(screen.getByRole('button', { name: '提交修改' }));
 

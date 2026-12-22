@@ -645,11 +645,12 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
     // 去重：ids 里同一个 id 出现两次时，第二次会被算成「已不是 pending」报
     // ALREADY_REVIEWED（纯噪音），审计里 requested 和补标的条数也会对不上。
     // 按条目处理一次就够。
-    const ids = [...new Set('ids' in input ? orderByMaterializeDependency(store, input.ids) : store.db.prepare(
+    const rawIds = 'ids' in input ? orderByMaterializeDependency(store, input.ids) : store.db.prepare(
       "SELECT id FROM submissions WHERE batchId = ? AND status = 'pending' "
       + "ORDER BY CASE kind WHEN 'post' THEN 1 ELSE 0 END, createdAt DESC, rowid DESC",
     )
-      .all(input.batchId).map(row => row.id as string))];
+      .all(input.batchId).map(row => row.id as string);
+    const ids = [...new Set(rawIds)];
     // 只回 {id, status}，不回整条 SubmissionRecord。
     // 500 条时整条记录让响应体到 295KB，而前端只用到「哪些失败、失败原因」；
     // 单条详情本来就有 /api/admin/submissions 可查。
@@ -717,6 +718,9 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
     const errorCount = (code: string) => results.filter(r => 'error' in r && r.error.code === code).length;
     audit(c, 'submission.batch-review', 'batchId' in input ? input.batchId : `${ids.length} 条`, {
       requested: ids.length,
+      // 去重丢掉的条数：第三方客户端发来重复 id 时，光看 requested（去重后的）
+      // 对不上它自己数的条数，审计里要能看出「你发的 N 条里有 M 条是重复的」。
+      deduped: rawIds.length - ids.length,
       // attempted 与 busy 分开：busy 表达「还要重试多少条」，attempted 是这次
       // 进入审核调用的条数（撞锁那一条算 attempted，被补标的剩余条目不算）。
       // 注意不是「写进库的条数」：REASON_REQUIRED 在写之前就抛、竞态下的

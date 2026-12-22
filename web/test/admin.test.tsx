@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { admin, adminToken } from '../src/admin';
 import { apiError, callsTo, renderApp, stubApi } from './helpers';
 import type { StubRequest } from './helpers';
@@ -31,14 +31,6 @@ async function unlock() {
 
 beforeEach(() => {
   sessionStorage.clear();
-});
-
-afterEach(() => {
-  // stubApi 用 vi.stubGlobal 换掉 fetch，不回收就会漏到下一个用例（甚至别的文件，
-  // 因为 web 套件跑在同一个 worker 里）：漏出去的那份不认识新接口，后面的用例
-  // 会拿到「未桩接口」404，看起来像是被测代码坏了。
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
 });
 
 /**
@@ -359,16 +351,21 @@ describe('审核台的批量语义', () => {
     // reason 用真实的作废文案：「站点已不存在，视为已下架」其实是 approved+reason
     // （submissions.ts 的 materialize 分支），拿它当 rejected 的 fixture 是假的。
     const stale = '文章已更新到第 3 版，这次修改基于第 2 版，已作废';
-    stubApi({
-      'GET /api/admin/submissions': { items: [submission], total: 1 },
+    const second = { ...submission, id: 'sub-2', originKey: 'b.example.com', payload: { name: '第二站', url: 'https://b.example.com/' } };
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: [submission, second], total: 2 },
       'POST /api/admin/submissions/batch-review': {
         results: [{ id: 'sub-1', status: 'approved', reason: null }, { id: 'sub-2', status: 'rejected', reason: stale }],
       },
     });
     await unlock();
     await confirmApproveAll();
-    // 原因按 24 字截断（长句会把横幅撑成论文），这里断言截断后的文案。
-    expect(await screen.findByText('已通过 1 条，已拒绝 1 条（文章已更新到第 3 版，这次修改基于第 2 版，…）')).toBeInTheDocument();
+    // 桩要与请求自洽：列表里两条，发出去就得是这两个 id，否则「已拒绝 1 条」
+    // 是凭空造的响应，ids↔results 的映射根本没验到。
+    expect(callsTo(fetchMock, 'POST', '/api/admin/submissions/batch-review')[0].body)
+      .toMatchObject({ ids: ['sub-1', 'sub-2'] });
+    // 结论词「已作废」必须在横幅里——本批的立论就是说清为什么被拒。
+    expect(await screen.findByText(`已通过 1 条，已拒绝 1 条（${stale}）`)).toBeInTheDocument();
   });
 
   it('第一块就 503 时也报得出已发出，不因结果空着而闭口', async () => {
@@ -404,10 +401,43 @@ describe('审核台的批量语义', () => {
     await unlock();
     await confirmApproveAll();
     const banner = await screen.findByText(/已拒绝 1 条（/);
-    expect(banner.textContent).toContain('已拒绝 1 条（');
-    // 截断到 24 字加省略号，整条横幅不该出现原文那样的长句。
-    expect((banner.textContent ?? '').length).toBeLessThan(60);
+    // 长句要截，但尾巴上的结论词不能丢：截到 40 字加省略号，整条横幅仍是短句。
+    expect((banner.textContent ?? '').length).toBeLessThan(70);
     expect(banner.textContent).toContain('…）');
+    // 27 字那句服务端原文（作废原因）长度在阈值内，必须整句留下。
+    expect(banner.textContent).not.toContain('已作废…');
+  });
+
+  it('翻页之间有人在审核时，重叠的那条不数两遍也不提前收工', async () => {
+    // 页与页重叠是真实会发生的：第 1 页取完之后有人通过了一条，后面的行往前挤，
+    // 第 2 页的首条就是第 1 页的末条。原来直接 concat：按钮显示「(101)」，
+    // 而 all.length 也比真实条数先够到 total，可能提前停手漏掉最后一页。
+    const page = (from: number) => Array.from({ length: 50 }, (_, index) => ({
+      ...submission, id: `sub-${from + index}`, originKey: `s${from + index}.example.com`,
+      payload: { name: `站 ${from + index}`, url: `https://s${from + index}.example.com/` },
+    }));
+    const first = page(0);
+    // 取完第 1 页后有人通过了一条（sub-99 下线），后面的行整体前移：第 2 页
+    // 首条是第 1 页的末条，末尾少一条，total 也从 100 变成 99。
+    const second = [...first.slice(-1), ...page(50).slice(0, 49)];
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': ({ url }: StubRequest) => (url.searchParams.get('page') === '2'
+        ? { items: second, total: 99 }
+        : { items: first, total: 100 }),
+      // 第 3 页起返回空：窗口已经回移完，没有更多行。
+      'POST /api/admin/submissions/batch-review': ({ body }: StubRequest) => ({
+        results: (body as { ids: string[] }).ids.map(id => ({ id, status: 'approved', reason: null })),
+      }),
+    });
+    await unlock();
+    // 99 条而不是 100：重复那条只数一遍。
+    expect(await screen.findByRole('tab', { name: '待审投稿 (99)' })).toBeInTheDocument();
+    await confirmApproveAll();
+    const sent = callsTo(fetchMock, 'POST', '/api/admin/submissions/batch-review')[0].body as { ids: string[] };
+    expect(sent.ids).toHaveLength(99);
+    expect(new Set(sent.ids).size).toBe(99);
+    expect(sent.ids).toContain('sub-49');
+    expect(sent.ids).toContain('sub-98');
   });
 
   it('待审超过一页时翻页取全，而不是只看第一页 50 条', async () => {

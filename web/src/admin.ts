@@ -187,6 +187,7 @@ export const admin = {
     request<PendingSubmissions>(`/api/admin/submissions?status=${encodeURIComponent(status)}&pageSize=50`, { signal }),
   listAllSubmissions: async (status: string, signal?: AbortSignal): Promise<SubmissionRecord[]> => {
     const all: SubmissionRecord[] = [];
+    const seen = new Set<string>();
     // 页数上限按 total 动态算：写死 20 页（1000 条）时，超出部分被静默丢掉，
     // 「全部通过」会漏条目而界面上完全看不出来。
     let maxPages = MAX_PAGES;
@@ -195,8 +196,18 @@ export const admin = {
         `/api/admin/submissions?status=${encodeURIComponent(status)}&pageSize=50&page=${page}`, { signal },
       );
       if (page === 1) maxPages = Math.max(maxPages, Math.ceil(chunk.total / 50));
-      all.push(...chunk.items);
-      if (all.length >= chunk.total || chunk.items.length === 0) return all;
+      // 按 id 去重：翻页之间有人在审核（或有人撤稿），服务端同一页可能重发
+      // 上一条、也可能把后面的行往前挤。不去重这里既会多出重复项（按钮和横幅
+      // 按行数计，管理员看到「(103)」其实只有 100 条），也会让 all.length 提前
+      // 够到 total 而提前停手、漏掉真正没取到的那一页。
+      const before = seen.size;
+      for (const item of chunk.items) {
+        if (!seen.has(item.id)) { seen.add(item.id); all.push(item); }
+      }
+      // 三条停止条件：拿满 total、这一页空、或者整页都是已经见过的行。
+      // 第三种是翻页期间有人审核造成的窗口回移——不判它就会一路翻到页数上限
+      // 然后抛「待审条目过多」，把一次正常的审核卡死。
+      if (seen.size >= chunk.total || chunk.items.length === 0 || seen.size === before) return all;
     }
     // 到上限还没取完：宁可报错，也不能假装取全了。
     throw new AdminError(`待审条目过多（超过 ${all.length} 条），请先分批处理`, 'TOO_MANY');

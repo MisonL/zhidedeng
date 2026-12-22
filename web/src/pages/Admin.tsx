@@ -453,11 +453,21 @@ export default function Admin() {
       // 只报「已拒绝 N 条」等于把话说到一半——管理员分不清是内容问题还是版本冲突。
       // 原因要截断：后端写的是整句话（「文章已更新到第 N 版，这次修改基于第 M 版，
       // 已作废」），多条拼起来能把横幅撑成一段论文。取前两条、每条限长。
-      const clip = (text: string) => (text.length > 24 ? `${text.slice(0, 24)}…` : text);
-      const rejectedReasons = [...new Set(collected.filter(result => result.status === 'rejected' && result.reason).map(result => clip(result.reason!)))];
+      // 阈值要留足：服务端那句作废文案是 27 字，结论词「已作废」正好在尾巴上,
+      // 截到 24 字等于把本批想披露的东西截掉。另外「截了 1 个字加个省略号」是
+      // 纯亏——只有真省下 4 字以上才截。
+      const clip = (text: string) => (text.length > 44 ? `${text.slice(0, 40)}…` : text);
+      // 先按原文去重、再截断，顺序反了会把前 40 字相同的两条并成一条。
+      const reasonCounts = new Map<string, number>();
+      for (const result of collected) {
+        if (result.status !== 'rejected' || !result.reason) continue;
+        const reason = clip(result.reason);
+        reasonCounts.set(reason, (reasonCounts.get(reason) ?? 0) + 1);
+      }
+      const shown = [...reasonCounts].slice(0, 2);
       const rejectedText = rejected === 0 ? null
-        : rejectedReasons.length > 0
-          ? `已拒绝 ${rejected} 条（${rejectedReasons.slice(0, 2).join('；')}${rejectedReasons.length > 2 ? ' 等' : ''}）`
+        : shown.length > 0
+          ? `已拒绝 ${rejected} 条（${shown.map(([reason, count]) => (count > 1 ? `${reason}×${count}` : reason)).join('；')}${reasonCounts.size > 2 ? ' 等' : ''}）`
           : `已拒绝 ${rejected} 条`;
       return { failed, approved, rejected, superseded, reasons, unsent: ids.length - sentCount, unanswered, rejectedText };
     };

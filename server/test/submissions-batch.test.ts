@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AdminBatchSubmitRequest, AdminBatchSubmitResponse, AdminSubmissionStateResponse } from '@zhidedeng/shared';
 import type { StationRecord, Store } from '../src/database.ts';
 import { createApp, openDatabase, openStore } from '../src/node-app.ts';
-import { enqueueBatch as enqueueSubmissionBatch, enqueueSubmission, listSubmissions, reviewSubmission, setAutoApprove } from '../src/submissions.ts';
+import { enqueueBatch as enqueueSubmissionBatch, enqueueSubmission, listSubmissions, materializedPostId, reviewSubmission, setAutoApprove } from '../src/submissions.ts';
 import { buildBatch, planBatch } from '../../scripts/sync-feishu.ts';
 
 const TOKEN = 'batch-admin-tests-0123456789abcdef';
@@ -204,9 +204,10 @@ describe('批次入队与审核', () => {
     // 这条同时把那个文案钉住（admin 横幅会把它披露出来）。
     const first = await submit([postItem]);
     await batchReview(first.batchId);
-    // 物化后的文章 id 是 sub-<submissionId>。不要用 store.all('post')[0]：
-    // 种子数据里几十篇 post-1…post-48 排在前面，拿到的是无关的种子文章。
-    const postId = `sub-${first.results[0].id}`;
+    // 物化 id 有四种形态（投稿 id / sub-<id> / feishu-<originKey> / 改稿目标本身），
+    // 用服务端的同一个函数算，别把 `sub-` 写死在测试里。
+    // 也不要用 store.all('post')[0]：种子数据里几十篇 post-1…post-48 排在前面。
+    const postId = materializedPostId(store, listSubmissions(store, { batchId: first.batchId }).items[0] as never);
     // 先把线上版本推到第 2 版。
     const firstRevision = enqueueSubmission(store, {
       kind: 'post', channel: 'web', originKey: 'web:stale:first', actorHandle: 'tester',
@@ -250,7 +251,7 @@ describe('批次入队与审核', () => {
     const detail = JSON.parse((store.db.prepare(
       "SELECT detail FROM admin_audit WHERE action = 'submission.batch-review' ORDER BY at DESC, rowid DESC LIMIT 1",
     ).get() as { detail: string }).detail) as Record<string, number>;
-    expect(detail).toMatchObject({ requested: 1, approved: 1, alreadyReviewed: 0 });
+    expect(detail).toMatchObject({ requested: 1, approved: 1, alreadyReviewed: 0, deduped: 2 });
   });
 
   it('审核写入失败记成逐条 INTERNAL_ERROR 并单独计入审计，不混进 other', async () => {
@@ -577,7 +578,7 @@ describe('批次入队与审核', () => {
     expect(result.results).toHaveLength(101);
     expect(result.results.every(item => item.status === 'approved')).toBe(true);
     expect(listSubmissions(store, { batchId: batch.batchId, status: 'pending' }).total).toBe(0);
-  });
+  }, 60_000);
 
   // 600 条各自入队和审核，多文件并行时可能超过默认 5 秒。
   it('同 batchId 的 500 与 100 条分块仍可一次审核完整 600 条', async () => {
