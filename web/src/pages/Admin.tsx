@@ -567,10 +567,7 @@ export default function Admin() {
           + (summary.unsent > 0 ? `，另有 ${summary.unsent} 条未发出` : '')
         : '';
       const reasons = summary.failed.length > 0 ? `。未通过原因：${summary.reasons}` : '';
-      // 只加载了前一批时别把「翻到页数上限」那句冲掉：这条横幅现在是在说
-      // 这一批的成败，管理员还得知道总数并没有全加载进来。
-      const loaded = submissions?.length ?? 0;
-      // 封顶提示有独立一条横幅（见 cappedNotice），这里不再重复拼。
+      // 封顶提示有独立一条横幅（见 cappedNotice），这里只报这一批的成败。
       setError(`${(caught as Error).message}${progress}${reasons}`);
     } finally {
       setBusy(false);
@@ -855,7 +852,10 @@ export default function Admin() {
 
       {error && <p className="form-error">{error}</p>}
       {message && <p className="form-success">{message}</p>}
-      {cappedNotice && <p className="form-error" role="status">{cappedNotice}</p>}
+      {/* 封顶提示只在待审页显示：批量审核期间用户能切到别的页签，而那次
+          load 用的是点击时的旧 tab 值，返回后仍会把 cappedNotice 设上——
+          不加这一层，别的页签会挂着一条「待审列表翻到页数上限」。 */}
+      {tab === 'submissions' && cappedNotice && <p className="form-error" role="status">{cappedNotice}</p>}
 
       {tab === 'submissions' && (
         submissions === undefined ? <Skeleton /> : pendingSubmissions.length === 0
@@ -878,7 +878,7 @@ export default function Admin() {
                     label={`全部通过（${pendingUpserts.length} 条新增/更新）`} busy={busy} tone="red"
                     description={`确认通过 ${pendingUpserts.length} 条新增/更新投稿？${
                       pendingTotal && pendingTotal > pendingSubmissions.length
-                        ? `注意此刻只加载了前 ${pendingSubmissions.length} 条（服务端报过待审共 ${pendingTotal} 条；新增/更新 ${pendingUpserts.length}、下架 ${pendingRemovals.length}），另有 ${pendingTotal - pendingSubmissions.length} 条未加载。`
+                        ? `注意：目前只加载了前 ${pendingSubmissions.length} 条（服务端报过待审共 ${pendingTotal} 条；新增/更新 ${pendingUpserts.length}、下架 ${pendingRemovals.length}），其余 ${pendingTotal - pendingSubmissions.length} 条未加载。`
                         : ''
                     }此操作不可撤销。`}
                     confirmLabel="确认全部通过"
@@ -890,7 +890,7 @@ export default function Admin() {
                     label={`批准下架（${pendingRemovals.length} 条）`} busy={busy} tone="red"
                     description={`确认批准 ${pendingRemovals.length} 条下架请求？站点会立刻从线上消失，可在「已下架」里恢复。${
                       pendingTotal && pendingTotal > pendingSubmissions.length
-                        ? `注意此刻只加载了前 ${pendingSubmissions.length} 条（服务端报过待审共 ${pendingTotal} 条；新增/更新 ${pendingUpserts.length}、下架 ${pendingRemovals.length}），另有 ${pendingTotal - pendingSubmissions.length} 条未加载。`
+                        ? `注意：目前只加载了前 ${pendingSubmissions.length} 条（服务端报过待审共 ${pendingTotal} 条；新增/更新 ${pendingUpserts.length}、下架 ${pendingRemovals.length}），其余 ${pendingTotal - pendingSubmissions.length} 条未加载。`
                         : ''
                     }`}
                     confirmLabel="确认批准下架"

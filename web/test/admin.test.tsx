@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { admin, adminToken } from '../src/admin';
-import { apiError, callsTo, renderApp, stubApi } from './helpers';
+import { apiError, callsTo, deferred, renderApp, stubApi } from './helpers';
 import type { StubRequest } from './helpers';
 
 const submission = {
@@ -560,14 +560,44 @@ describe('审核台的批量语义', () => {
     expect(callsTo(fetchMock, 'GET', '/api/admin/submissions')).toHaveLength(41);
     // 「全部通过」四个字容易被读成「把全部待审都审掉」，确认弹窗必须写明只处理
     // 已加载的这批、还有多少没加载，分项（新增/更新 2049、下架 1）还要能加回 2050。
-    const capped = `注意此刻只加载了前 ${cap} 条（服务端报过待审共 100000 条；新增/更新 ${cap - 1}、下架 1），另有 ${100000 - cap} 条未加载。`;
+    const capped = `注意：目前只加载了前 ${cap} 条（服务端报过待审共 100000 条；新增/更新 ${cap - 1}、下架 1），其余 ${100000 - cap} 条未加载。`;
     fireEvent.click(await screen.findByRole('button', { name: /^全部通过/ }));
     expect(await screen.findByText(new RegExp(`确认通过 ${cap - 1} 条新增/更新投稿？${capped}此操作不可撤销。`))).toBeInTheDocument();
     // 下架弹窗也要同一句边界说明：删掉它的话下面这条断言会红。
     fireEvent.click(await screen.findByRole('button', { name: /^批准下架/ }));
     expect(await screen.findByText(new RegExp(`确认批准 1 条下架请求？站点会立刻从线上消失，可在「已下架」里恢复。${capped}`))).toBeInTheDocument();
     // 下架条目的摘要按 slug 显示，fixture 得用真实 payload 才测得到。
-    expect(screen.getAllByText('下架 s0-example-com').length).toBeGreaterThan(0);
+    expect(screen.getByText('下架 s0-example-com')).toBeInTheDocument();
+  });
+
+  it('审核进行中切到别的页签，返回的封顶提示不会挂在别的页签上', async () => {
+    // 批量审核期间页签没被禁用，用户能切走；approveAll 随后调用的 load 用的是
+    // 点击时的旧 tab 值，等它返回并设上 cappedNotice 时，切页的 effect 早已跑完，
+    // 于是「待审列表翻到页数上限」会挂在待审文章页签上。提示只在待审页渲染。
+    const page = (from: number) => Array.from({ length: 50 }, (_, index) => ({
+      ...submission, id: `sub-${from + index}`, originKey: `s${from + index}.example.com`,
+      payload: { name: `站 ${from + index}`, url: `https://s${from + index}.example.com/` },
+    }));
+    const review = deferred<unknown>();
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': ({ url }: StubRequest) => {
+        const number = Number(url.searchParams.get('page'));
+        return { items: page((number - 1) * 50), total: 100000 };
+      },
+      'GET /api/admin/posts': { items: [] },
+      'POST /api/admin/submissions/batch-review': () => review.promise,
+    });
+    await unlock();
+    await screen.findByRole('tab', { name: '待审投稿 (2050/100000)' });
+    fireEvent.click(screen.getByRole('button', { name: /^全部通过/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认全部通过' }));
+    // 请求还挂着，先切走。
+    fireEvent.click(await screen.findByRole('tab', { name: /待审文章/ }));
+    await screen.findByText('没有待审文章');
+    review.resolve({ results: [] });
+    // 等旧 tab 的那次 load 跑完：第一次 41 页之后，审核完又发了下一轮。
+    await waitFor(() => expect(callsTo(fetchMock, 'GET', '/api/admin/submissions').length).toBeGreaterThan(41));
+    expect(screen.queryByText(/翻到页数上限/)).not.toBeInTheDocument();
   });
 
   it('服务端翻页原地打转时报错，既不拿半截列表冒充取全也不空转到上限', async () => {
