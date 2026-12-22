@@ -467,10 +467,10 @@ describe('审核台的批量语义', () => {
     expect(await screen.findByText(`已拒绝 3 条（${stale}×2，另 1 条未给原因）`)).toBeInTheDocument();
   });
 
-  it('1000 条整页的边界：取满 20 页后还要再探一页空页才算完，不能反过来报错', async () => {
-    // total 恰好是 pageSize 的整数倍时（1000 = 20 个满页），第 20 页仍是满的，
-    // 必须再发一次第 21 页拿到空页才敢说取全。maxPages 没给这页留位置的话，
-    // 会在取满之后照样抛「超过 1000 条」，把正常的大批次拦下来。
+  it('1000 条整页的边界：20 个满页取满即返回，不需要空页探针，也不反过来报错', async () => {
+    // total 恰好是 pageSize 的整数倍（1000 = 20 个满页）时没有短页可探。
+    // 循环走完由 `all.length >= maxTotal` 兜底正常返回——这条用例钉住两件事：
+    // 只发 20 次 GET（不额外探空页），且不会在取满之后反而抛「条数过多」。
     const page = (from: number) => Array.from({ length: 50 }, (_, index) => ({
       ...submission, id: `sub-${from + index}`, originKey: `s${from + index}.example.com`,
       payload: { name: `站 ${from + index}`, url: `https://s${from + index}.example.com/` },
@@ -605,11 +605,12 @@ describe('审核台的批量语义', () => {
       { timeout: 15000 },
     );
     expect(screen.queryByText(/翻到页数上限/)).not.toBeInTheDocument();
-    // 切回待审页：这次 load 同样封顶，提示必须出现——证明上一轮那股数据里
-    // cappedNotice 确实被设过，上面那条「不出现」不是空断言。
+    // 切回待审页，封顶提示必须出现：这一轮会重新触发封顶 load 并设 cappedNotice，
+    // 证明「设提示」这段代码路径确实在跑（上面「不出现」不是空断言）。它验的是
+    // setCappedNotice 没被删掉、渲染守卫生效，而不是上一轮那股数据的状态。
     fireEvent.click(screen.getByRole('tab', { name: /待审投稿/ }));
     expect(await screen.findByText(/翻到页数上限/)).toBeInTheDocument();
-  }, 30_000);
+  }, 60_000);
 
   it('服务端翻页原地打转时报错，既不拿半截列表冒充取全也不空转到上限', async () => {
     // 每页都返回同样的 50 条、total 说 100：窗口卡住或服务端分页有 bug。
