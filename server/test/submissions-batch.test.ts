@@ -197,6 +197,41 @@ describe('批次入队与审核', () => {
     }
   });
 
+  it('ids 里重复的 id 只处理一次，不制造 ALREADY_REVIEWED 噪音', async () => {
+    // 前端理论上不该发重复 id，但接口是公开契约：重复项会让第二次处理报
+    // 「已审核或被新版本替代」，管理员看到一条莫名其妙的失败，审计里
+    // requested 和实际处理条数也对不上。
+    const batch = await submit([stationItem()]);
+    const id = batch.results[0].id!;
+    const response = await send('/api/admin/submissions/batch-review', { ids: [id, id, id], status: 'approved', reason: '去重' });
+    expect(response.status).toBe(200);
+    const body = await response.json() as ReviewResponse;
+    expect(body.results).toHaveLength(1);
+    expect(body.results[0]).toMatchObject({ id, status: 'approved' });
+    const detail = JSON.parse((store.db.prepare(
+      "SELECT detail FROM admin_audit WHERE action = 'submission.batch-review' ORDER BY at DESC, rowid DESC LIMIT 1",
+    ).get() as { detail: string }).detail) as Record<string, number>;
+    expect(detail).toMatchObject({ requested: 1, approved: 1, alreadyReviewed: 0 });
+  });
+
+  it('审核写入失败记成逐条 INTERNAL_ERROR 并单独计入审计，不混进 other', async () => {
+    // 审计里的 internal 字段要是没用例覆盖，就等于写了个装饰：加总断言里它恒为
+    // 0，删掉也不会红。这里用触发器造一次真实的写失败（不是业务拒绝）。
+    const batch = await submit([stationItem()]);
+    const id = batch.results[0].id!;
+    server.db.exec("CREATE TRIGGER fail_batch_review BEFORE UPDATE OF status ON submissions WHEN NEW.status = 'approved' BEGIN SELECT RAISE(ABORT, '审核写入失败'); END;");
+    const response = await send('/api/admin/submissions/batch-review', { ids: [id], status: 'approved', reason: '写入失败' });
+    expect(response.status).toBe(200);
+    const body = await response.json() as ReviewResponse;
+    expect(body.results[0]?.error?.code).toBe('INTERNAL_ERROR');
+    // 事务回滚干净：这条还在待审，不是「报错了但状态改了」。
+    expect((store.db.prepare('SELECT status FROM submissions WHERE id = ?').get(id) as { status: string }).status).toBe('pending');
+    const detail = JSON.parse((store.db.prepare(
+      "SELECT detail FROM admin_audit WHERE action = 'submission.batch-review' ORDER BY at DESC, rowid DESC LIMIT 1",
+    ).get() as { detail: string }).detail) as Record<string, number>;
+    expect(detail).toMatchObject({ requested: 1, internal: 1, other: 0, approved: 0, busy: 0 });
+  });
+
   it('批量审核中途撞 BUSY 时保留已提交的结果，不再整体 503', async () => {
     // 每条是独立事务：站点先审完提交了，第二条撞锁。原来这里直接 throw，
     // 整个请求变 503——调用方以为整批没成，重试时第一条会报 ALREADY_REVIEWED，

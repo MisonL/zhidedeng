@@ -133,7 +133,9 @@ describe('投稿全链路（HTTP 层）', () => {
 
   it('批量审核单条失败不影响其他', async () => {
     const good = queue('agent').submission;
-    const bad = queue('feishu').submission;
+    // 换一个 url，否则命中入队去重（幂等键里没有 channel），bad 会和 good
+    // 是同一条记录——那样这个用例其实只发了两个 id。
+    const bad = queue('feishu', { url: 'https://other.example.com/' }).submission;
     const body = { ids: [good.id, 'does-not-exist', bad.id], status: 'approved' };
     const response = await server.app.request('/api/admin/submissions/batch-review', {
       method: 'POST', headers: admin, body: JSON.stringify(body),

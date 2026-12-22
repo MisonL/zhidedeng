@@ -642,11 +642,14 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
     // 2. 同类型内最新优先——同一站点常有多个待审版本，先审旧的会让新版本被
     //    supersedePending 标成 superseded，站点停在旧数据上（界面上看不出来）。
     // 所以按「站点/模型 → 文章」分组，组内 createdAt 倒序。
-    const ids = 'ids' in input ? orderByMaterializeDependency(store, input.ids) : store.db.prepare(
+    // 去重：ids 里同一个 id 出现两次时，第二次会被算成「已不是 pending」报
+    // ALREADY_REVIEWED（纯噪音），审计里 requested 和补标的条数也会对不上。
+    // 按条目处理一次就够。
+    const ids = [...new Set('ids' in input ? orderByMaterializeDependency(store, input.ids) : store.db.prepare(
       "SELECT id FROM submissions WHERE batchId = ? AND status = 'pending' "
       + "ORDER BY CASE kind WHEN 'post' THEN 1 ELSE 0 END, createdAt DESC, rowid DESC",
     )
-      .all(input.batchId).map(row => row.id as string);
+      .all(input.batchId).map(row => row.id as string))];
     // 只回 {id, status}，不回整条 SubmissionRecord。
     // 500 条时整条记录让响应体到 295KB，而前端只用到「哪些失败、失败原因」；
     // 单条详情本来就有 /api/admin/submissions 可查。
@@ -715,7 +718,9 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
     audit(c, 'submission.batch-review', 'batchId' in input ? input.batchId : `${ids.length} 条`, {
       requested: ids.length,
       // attempted 与 busy 分开：busy 表达「还要重试多少条」，attempted 是这次
-      // 真去写过库的条数（撞锁那一条算 attempted，被补标的剩余条目不算）。
+      // 进入审核调用的条数（撞锁那一条算 attempted，被补标的剩余条目不算）。
+      // 注意不是「写进库的条数」：REASON_REQUIRED 在写之前就抛、竞态下的
+      // NOT_FOUND 也不写库，但都算一次调用。
       attempted,
       approved: results.filter(r => 'status' in r && r.status === 'approved').length,
       rejected: results.filter(r => 'status' in r && r.status === 'rejected').length,

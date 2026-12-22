@@ -426,46 +426,53 @@ export default function Admin() {
     // 那依赖服务端把没来得及处理的条目也补标回来，服务端哪天只回已处理的，
     // 「还有多少没发」就会被算高。
     let sent = 0;
+    // 成功和失败两条路径都要说清同一件事：成了几条、被拒几条、失败几条、
+    // 还有多少没发、失败原因是什么。原来两处各写一遍，catch 那边还把
+    // rejected 算进了「已通过」、把 BUSY 条目算进了「已处理」。
+    const summarize = (collected: typeof results, sentCount: number) => {
+      const failed = collected.filter(result => result.error);
+      const approved = collected.filter(result => result.status === 'approved').length;
+      const rejected = collected.filter(result => result.status === 'rejected').length;
+      const superseded = collected.filter(result => result.status === 'superseded').length;
+      // 同一个原因会重复很多次（撞锁时每条都是「数据库繁忙，请重试」），
+      // 逐条拼起来会变成一条几百字的长横幅。按原因合并计数，说人话。
+      const byReason = new Map<string, number>();
+      for (const result of failed) {
+        const message = result.error!.message;
+        byReason.set(message, (byReason.get(message) ?? 0) + 1);
+      }
+      const reasons = [...byReason].map(([message, count]) => count === 1 ? message : `${message}（${count} 条）`).join('；');
+      return { failed, approved, rejected, superseded, reasons, unsent: ids.length - sentCount };
+    };
     try {
       // 服务端 ids 模式一次最多 100 条，超过是整个请求 400（不是逐条失败）。
       // 飞书全量导入一次就可能推入几百条，所以这里必须分批。
       // 撞上 BUSY 就停：库已经锁上了，下一块大概率同样 503，继续发只会把
-      // 前面几块的结果埋掉。停在这里，下面把「还有多少没处理」说清楚。
-      let halted = false;
+      // 前面几块的结果埋掉。停在这里，下面按 sent 说清还剩多少没发。
       for (let start = 0; start < ids.length; start += BATCH_REVIEW_LIMIT) {
         const slice = ids.slice(start, start + BATCH_REVIEW_LIMIT);
         sent += slice.length;
         const chunk = await admin.batchReview(slice, 'approved');
         results.push(...chunk.results);
-        if (chunk.results.some(result => result.error?.code === 'BUSY')) { halted = true; break; }
+        if (chunk.results.some(result => result.error?.code === 'BUSY')) break;
       }
-      const failed = results.filter(result => result.error);
-      const ok = results.length - failed.length;
+      const { failed, approved, rejected, superseded, reasons, unsent } = summarize(results, sent);
       // superseded 不是失败——它表示这条已被同站的新版本替代，线上是另一版。
       // 但也不能笼统算进「已通过」：审核员会以为这批内容都按自己看到的版本
       // 上线了。单独报出来，两者的差别对被替代的那几条是实质性的。
-      const superseded = results.filter(result => result.status === 'superseded').length;
-      const through = ok - superseded;
+      // rejected 同理：那是后端写下的「已拒绝」，不是审核员点通过的。
       const parts: string[] = [];
-      if (through > 0) parts.push(`已通过 ${through} 条`);
+      if (approved > 0) parts.push(`已通过 ${approved} 条`);
+      if (rejected > 0) parts.push(`已拒绝 ${rejected} 条`);
       if (superseded > 0) parts.push(`另有 ${superseded} 条已被同站新版本替代`);
-      if (failed.length === 0) setMessage(parts.join('，'));
+      if (failed.length === 0) setMessage(parts.join('，') || undefined);
       else {
         setMessage(parts.length > 0 ? parts.join('，') : undefined);
         // 逐条原因要露出来：后端会把 MODEL_EXISTS 这类不可自愈的失败
         // 直接写成 rejected，不说清楚审核员根本不知道发生了什么。
-        // 同一个原因会重复很多次（撞锁时每条都是「数据库繁忙，请重试」），
-        // 逐条拼起来会变成一条几百字的长横幅。按原因合并计数，说人话。
-        const byReason = new Map<string, number>();
-        for (const result of failed) {
-          const message = result.error!.message;
-          byReason.set(message, (byReason.get(message) ?? 0) + 1);
-        }
-        const reasons = [...byReason].map(([message, count]) => count === 1 ? message : `${message}（${count} 条）`).join('；');
-        const unsent = ids.length - sent;
         // 说「未发出」而不是「未处理」：本块剩余的那些服务端已经补标了 BUSY
         // （算在 failed 里），这里数的是连请求都没发出去的下一个分块。
-        const tail = halted && unsent > 0 ? `；另有 ${unsent} 条未发出` : '';
+        const tail = unsent > 0 ? `；另有 ${unsent} 条未发出` : '';
         setError(`${failed.length} 条未通过：${reasons}${tail}`);
       }
       await load(tab);
@@ -481,14 +488,19 @@ export default function Admin() {
         setError('管理密钥无效，请重新输入');
         return;
       }
-      // 把已经拿到的进度说出来：哪一块炸的、前面成了几条、还剩多少没发。
-      // 不说的话管理员只能整批重试，而重试会把已通过的行报成「已审核」。
-      const done = results.filter(result => result.status && result.status !== 'superseded').length;
-      const unsent = ids.length - sent;
+      // 把已经拿到的进度说出来：哪一块炸的、前面成了几条、还剩多少没发、
+      // 已经失败的那些原因是什么。不说的话管理员只能整批重试，而重试会把
+      // 已通过的行报成「已审核」。失败原因也要带上——halt 之后 load() 再抛
+      // 错就走到这里，原来那条「N 条未通过：…」会被这句覆盖掉。
+      const summary = summarize(results, sent);
       const progress = results.length > 0
-        ? `（已发出 ${sent} 条，其中已处理 ${results.length} 条、已通过 ${done} 条${unsent > 0 ? `，另有 ${unsent} 条未发出` : ''}）`
+        ? `（已发出 ${sent} 条，其中已通过 ${summary.approved} 条`
+          + `${summary.rejected > 0 ? `、已拒绝 ${summary.rejected} 条` : ''}`
+          + `、未通过 ${summary.failed.length} 条`
+          + `${summary.unsent > 0 ? `，另有 ${summary.unsent} 条未发出` : ''}）`
         : '';
-      setError(`${(caught as Error).message}${progress}`);
+      const reasons = summary.failed.length > 0 ? `；未通过原因：${summary.reasons}` : '';
+      setError(`${(caught as Error).message}${progress}${reasons}`);
     } finally {
       setBusy(false);
     }

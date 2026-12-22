@@ -86,8 +86,9 @@ describe('审核台', () => {
       'GET /api/admin/submissions': { items: [submission, second], total: 2 },
       // 真实后端每条一个结果，成功项带 submission、失败项带 error。
       'POST /api/admin/submissions/batch-review': {
-        results: [{ id: 'sub-1', submission: { ...submission, status: 'approved' } },
-          { id: 'sub-2', submission: { ...second, status: 'approved' } }],
+        // 契约只回 {id, status, reason}，不回整条记录（500 条时是 295KB 无用载荷）。
+        results: [{ id: 'sub-1', status: 'approved', reason: null },
+          { id: 'sub-2', status: 'approved', reason: null }],
       },
     });
     await unlock();
@@ -261,7 +262,7 @@ describe('审核台的批量语义', () => {
       'GET /api/admin/submissions': { items: [submission, second], total: 2 },
       // 后端逐条独立事务：单条失败仍是 HTTP 200，错误只在 results[].error 里。
       'POST /api/admin/submissions/batch-review': {
-        results: [{ id: 'sub-1', submission: { ...submission, status: 'approved' } },
+        results: [{ id: 'sub-1', status: 'approved', reason: null },
           { id: 'sub-2', error: { status: 409, code: 'MODEL_EXISTS', message: '模型 m 已存在' } }],
       },
     });
@@ -336,7 +337,24 @@ describe('审核台的批量语义', () => {
     // 文本可能被拆成多个文本节点，用 textContent 匹配整个容器。
     const alert = await screen.findByText((_, node) => node?.tagName === 'P' && (node.textContent ?? '').includes('已发出 150 条'));
     expect(alert.textContent).toContain('数据库繁忙，请重试');
-    expect(alert.textContent).toContain('其中已处理 100 条、已通过 100 条');
+    // 分两条断言，不要整串匹配：横幅里还有拒绝数等可变片段。
+    expect(alert.textContent).toContain('其中已通过 100 条');
+    expect(alert.textContent).toContain('未通过 0 条');
+  });
+
+  it('被后端自动拒绝的行不混进「已通过」', async () => {
+    // rejected 是后端写下的结论（例如「站点已不存在，视为已下架」），不是审核员
+    // 点通过的那几条。原来「已通过」= 无错误条目数 − superseded，把 rejected
+    // 一并算成通过，管理员以为内容上线了，其实被拒了。
+    stubApi({
+      'GET /api/admin/submissions': { items: [submission], total: 1 },
+      'POST /api/admin/submissions/batch-review': {
+        results: [{ id: 'sub-1', status: 'approved', reason: null }, { id: 'sub-2', status: 'rejected', reason: '站点已不存在，视为已下架' }],
+      },
+    });
+    await unlock();
+    await confirmApproveAll();
+    expect(await screen.findByText('已通过 1 条，已拒绝 1 条')).toBeInTheDocument();
   });
 
   it('待审超过一页时翻页取全，而不是只看第一页 50 条', async () => {
