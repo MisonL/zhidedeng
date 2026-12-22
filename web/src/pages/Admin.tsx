@@ -384,6 +384,7 @@ export default function Admin() {
     sessionRef.current += 1;
     setToken('');
     setSubmissions(undefined);
+    setPendingTotal(undefined);
     setPosts(undefined);
     setRemoved(undefined);
  setRemovedPosts(undefined);
@@ -789,7 +790,7 @@ export default function Admin() {
       <h1 className="page-title">审核台</h1>
 <div className="tags" role="tablist" aria-label="审核台">
         <button type="button" role="tab" aria-selected={tab === 'submissions'} className={`btn btn-small ${tab === 'submissions' ? 'btn-red' : 'btn-ghost'}`} onClick={() => setTab('submissions')}
-          title={pendingTotal && pendingTotal > pendingSubmissions.length ? `已加载 ${pendingSubmissions.length} 条；翻页期间服务端最多报过 ${pendingTotal} 条待审` : undefined}>
+          title={pendingTotal && pendingTotal > pendingSubmissions.length ? `已加载 ${pendingSubmissions.length} 条；翻页期间服务端报过的待审总数为 ${pendingTotal} 条` : undefined}>
           待审投稿 {submissions ? `(${pendingSubmissions.length}${pendingTotal && pendingTotal > pendingSubmissions.length ? `/${pendingTotal}` : ''})` : ''}
         </button>
         <button type="button" role="tab" aria-selected={tab === 'posts'} className={`btn btn-small ${tab === 'posts' ? 'btn-red' : 'btn-ghost'}`} onClick={() => setTab('posts')}>
@@ -860,14 +861,19 @@ export default function Admin() {
                     所以这里必须二次确认，且和其它破坏性操作共用同一个组件。 */}
                 {/* 下架请求和新增/更新分开批：前者一通过站点就从线上消失，
                     后者是放内容上线。混在一个按钮里，一次误点就是不可逆的删除。 */}
+                {/* 封顶时只加载了前一批，「全部通过」四个字很容易被读成「把全部
+                    待审都审掉」。两个弹窗共用同一句边界说明：总数、已加载的分项
+                    （新增/更新几条、下架几条）、还差多少没加载——分项必须能加回
+                    已加载数，别把「X 条新增/更新」和「M-N 未加载」直接凑 M。
+                    下架弹窗同样要说明：混合批里下架请求也可能在后面没加载的那段。 */}
                 {pendingUpserts.length > 0 && (
                   <ConfirmButton
                     label={`全部通过（${pendingUpserts.length} 条新增/更新）`} busy={busy} tone="red"
-                    // 封顶时只加载了前一批，「全部通过」四个字很容易被读成「把全部
-                    // 待审都审掉」。确认弹窗里把边界写死：只处理已加载的这批。
-                    description={pendingTotal && pendingTotal > pendingSubmissions.length
-                      ? `确认通过已加载的 ${pendingUpserts.length} 条新增/更新投稿？还有 ${pendingTotal - pendingSubmissions.length} 条未加载，审完这批后重新加载再处理。此操作不可撤销。`
-                      : `确认通过 ${pendingUpserts.length} 条新增/更新投稿？此操作不可撤销。`}
+                    description={`确认通过 ${pendingUpserts.length} 条新增/更新投稿？${
+                      pendingTotal && pendingTotal > pendingSubmissions.length
+                        ? `注意此刻只加载了待审共 ${pendingTotal} 条中的 ${pendingSubmissions.length} 条（新增/更新 ${pendingUpserts.length}、下架 ${pendingRemovals.length}），另有 ${pendingTotal - pendingSubmissions.length} 条未加载，审完这批后重新加载再处理。`
+                        : ''
+                    }此操作不可撤销。`}
                     confirmLabel="确认全部通过"
                     onConfirm={() => approveAll('upsert')}
                   />
@@ -875,7 +881,11 @@ export default function Admin() {
                 {pendingRemovals.length > 0 && (
                   <ConfirmButton
                     label={`批准下架（${pendingRemovals.length} 条）`} busy={busy} tone="red"
-                    description={`确认批准 ${pendingRemovals.length} 条下架请求？站点会立刻从线上消失，可在「已下架」里恢复。`}
+                    description={`确认批准 ${pendingRemovals.length} 条下架请求？站点会立刻从线上消失，可在「已下架」里恢复。${
+                      pendingTotal && pendingTotal > pendingSubmissions.length
+                        ? `注意此刻只加载了待审共 ${pendingTotal} 条中的 ${pendingSubmissions.length} 条（新增/更新 ${pendingUpserts.length}、下架 ${pendingRemovals.length}），另有 ${pendingTotal - pendingSubmissions.length} 条未加载，审完这批后重新加载再处理。`
+                        : ''
+                    }`}
                     confirmLabel="确认批准下架"
                     onConfirm={() => approveAll('remove')}
                   />

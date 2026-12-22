@@ -536,7 +536,7 @@ describe('审核台的批量语义', () => {
     // 「全部通过」四个字容易被读成「把全部待审都审掉」，确认弹窗必须写明只处理
     // 已加载的这批、还有多少没加载。
     fireEvent.click(await screen.findByRole('button', { name: /^全部通过/ }));
-    expect(await screen.findByText(new RegExp(`还有 ${100000 - cap} 条未加载`))).toBeInTheDocument();
+    expect(await screen.findByText(new RegExp(`待审共 100000 条中的 ${cap} 条（新增/更新 ${cap}、下架 0），另有 ${100000 - cap} 条未加载`))).toBeInTheDocument();
   });
 
   it('服务端翻页原地打转时报错，既不拿半截列表冒充取全也不空转到上限', async () => {
