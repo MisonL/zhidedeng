@@ -871,7 +871,7 @@ export default function Admin() {
                     label={`全部通过（${pendingUpserts.length} 条新增/更新）`} busy={busy} tone="red"
                     description={`确认通过 ${pendingUpserts.length} 条新增/更新投稿？${
                       pendingTotal && pendingTotal > pendingSubmissions.length
-                        ? `注意此刻只加载了待审共 ${pendingTotal} 条中的 ${pendingSubmissions.length} 条（新增/更新 ${pendingUpserts.length}、下架 ${pendingRemovals.length}），另有 ${pendingTotal - pendingSubmissions.length} 条未加载，审完这批后重新加载再处理。`
+                        ? `注意此刻只加载了前 ${pendingSubmissions.length} 条（翻页时服务端报过的待审总数为 ${pendingTotal} 条；其中新增/更新 ${pendingUpserts.length}、下架 ${pendingRemovals.length}），另有 ${pendingTotal - pendingSubmissions.length} 条未加载，审完这批后重新加载再处理。`
                         : ''
                     }此操作不可撤销。`}
                     confirmLabel="确认全部通过"
@@ -883,7 +883,7 @@ export default function Admin() {
                     label={`批准下架（${pendingRemovals.length} 条）`} busy={busy} tone="red"
                     description={`确认批准 ${pendingRemovals.length} 条下架请求？站点会立刻从线上消失，可在「已下架」里恢复。${
                       pendingTotal && pendingTotal > pendingSubmissions.length
-                        ? `注意此刻只加载了待审共 ${pendingTotal} 条中的 ${pendingSubmissions.length} 条（新增/更新 ${pendingUpserts.length}、下架 ${pendingRemovals.length}），另有 ${pendingTotal - pendingSubmissions.length} 条未加载，审完这批后重新加载再处理。`
+                        ? `注意此刻只加载了前 ${pendingSubmissions.length} 条（翻页时服务端报过的待审总数为 ${pendingTotal} 条；其中新增/更新 ${pendingUpserts.length}、下架 ${pendingRemovals.length}），另有 ${pendingTotal - pendingSubmissions.length} 条未加载，审完这批后重新加载再处理。`
                         : ''
                     }`}
                     confirmLabel="确认批准下架"

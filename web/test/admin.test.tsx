@@ -513,8 +513,11 @@ describe('审核台的批量语义', () => {
     // maxPages 会跟着 total 长，而 total 是服务端说的。真给一个 100000 的
     // 响应，光算页数就会发 2001 个串行请求、渲染 10 万行——用户等死、服务端
     // 被打爆。封顶到 41 页后直接报「条数过多」，让管理员走分批。
+    // 混合批：2050 条里掺 1 条下架请求。两个弹窗的分项都要能加回已加载数，
+    // 下架弹窗同样得带封顶说明——下架请求也可能在后面没加载的那段。
     const page = (from: number) => Array.from({ length: 50 }, (_, index) => ({
       ...submission, id: `sub-${from + index}`, originKey: `s${from + index}.example.com`,
+      action: from === 0 && index === 0 ? 'remove' : 'upsert',
       payload: { name: `站 ${from + index}`, url: `https://s${from + index}.example.com/` },
     }));
     const fetchMock = stubApi({
@@ -534,9 +537,13 @@ describe('审核台的批量语义', () => {
     expect(await screen.findByRole('tab', { name: `待审投稿 (${cap}/100000)` })).toBeInTheDocument();
     expect(callsTo(fetchMock, 'GET', '/api/admin/submissions')).toHaveLength(41);
     // 「全部通过」四个字容易被读成「把全部待审都审掉」，确认弹窗必须写明只处理
-    // 已加载的这批、还有多少没加载。
+    // 已加载的这批、还有多少没加载，分项（新增/更新 2049、下架 1）还要能加回 2050。
+    const capped = `注意此刻只加载了前 ${cap} 条（翻页时服务端报过的待审总数为 100000 条；其中新增/更新 ${cap - 1}、下架 1），另有 ${100000 - cap} 条未加载，审完这批后重新加载再处理。`;
     fireEvent.click(await screen.findByRole('button', { name: /^全部通过/ }));
-    expect(await screen.findByText(new RegExp(`待审共 100000 条中的 ${cap} 条（新增/更新 ${cap}、下架 0），另有 ${100000 - cap} 条未加载`))).toBeInTheDocument();
+    expect(await screen.findByText(new RegExp(`确认通过 ${cap - 1} 条新增/更新投稿？${capped}此操作不可撤销。`))).toBeInTheDocument();
+    // 下架弹窗也要同一句边界说明：删掉它的话下面这条断言会红。
+    fireEvent.click(await screen.findByRole('button', { name: /^批准下架/ }));
+    expect(await screen.findByText(new RegExp(`确认批准 1 条下架请求？站点会立刻从线上消失，可在「已下架」里恢复。${capped}`))).toBeInTheDocument();
   });
 
   it('服务端翻页原地打转时报错，既不拿半截列表冒充取全也不空转到上限', async () => {
