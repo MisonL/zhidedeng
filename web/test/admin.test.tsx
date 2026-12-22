@@ -595,8 +595,13 @@ describe('审核台的批量语义', () => {
     fireEvent.click(await screen.findByRole('tab', { name: /待审文章/ }));
     await screen.findByText('没有待审文章');
     review.resolve({ results: [] });
-    // 等旧 tab 的那次 load 跑完：第一次 41 页之后，审核完又发了下一轮。
-    await waitFor(() => expect(callsTo(fetchMock, 'GET', '/api/admin/submissions').length).toBeGreaterThan(41));
+    // 等旧 tab 的那次 load 整个跑完：第一次 41 页，审核完又发一轮 41 页，共 82 次。
+    // 只等「> 41」会在第二轮第 1 页发出时就通过——那时 cappedNotice 还没设，
+    // 断言「不出现」必然成立，去掉守卫的变异也就测不出来了。
+    await waitFor(
+      () => expect(callsTo(fetchMock, 'GET', '/api/admin/submissions')).toHaveLength(82),
+      { timeout: 15000 },
+    );
     expect(screen.queryByText(/翻到页数上限/)).not.toBeInTheDocument();
   });
 
