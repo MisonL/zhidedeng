@@ -446,18 +446,19 @@ export default function Admin() {
       }
       const reasons = [...byReason].map(([message, count]) => count === 1 ? message : `${message}（${count} 条）`).join('；');
       // 已发出但一个结果都没拿回来的条目：整块抛 503 时 sent 已经加上这一块，
-      // results 里却没有它们——既不在「已通过」也不在「未发出」，不说就是
+      // results 里却没有它们——既不在「已通过」也不在「未发出」，不说出来就是
       // 凭空少了 50 条。这批是可重试的。
       const unanswered = sentCount - collected.length;
       // rejected 是后端写下的结论，reason 说明为什么被拒（例如改稿基线已作废）。
       // 只报「已拒绝 N 条」等于把话说到一半——管理员分不清是内容问题还是版本冲突。
       // 原因要截断：后端写的是整句话（「文章已更新到第 N 版，这次修改基于第 M 版，
       // 已作废」），多条拼起来能把横幅撑成一段论文。取前两条、每条限长。
-      // 阈值要留足：服务端那句作废文案是 27 字，结论词「已作废」正好在尾巴上,
+      // 阈值要留足：服务端那句作废文案是 27 字，结论词「已作废」正好在尾巴上，
       // 截到 24 字等于把本批想披露的东西截掉。另外「截了 1 个字加个省略号」是
       // 纯亏——只有真省下 4 字以上才截。
       const clip = (text: string) => (text.length > 44 ? `${text.slice(0, 40)}…` : text);
-      // 先按原文去重、再截断，顺序反了会把前 40 字相同的两条并成一条。
+      // 按截断后的文案计数：两条原文只在前 40 字相同时会并成一条并带 ×N，
+      // 这是有意的显示简化——条数照样对得上（rejected 单独数），不假装区分。
       const reasonCounts = new Map<string, number>();
       for (const result of collected) {
         if (result.status !== 'rejected' || !result.reason) continue;

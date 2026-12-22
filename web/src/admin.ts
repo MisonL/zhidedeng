@@ -200,14 +200,14 @@ export const admin = {
       // 上一条、也可能把后面的行往前挤。不去重这里既会多出重复项（按钮和横幅
       // 按行数计，管理员看到「(103)」其实只有 100 条），也会让 all.length 提前
       // 够到 total 而提前停手、漏掉真正没取到的那一页。
-      const before = seen.size;
       for (const item of chunk.items) {
         if (!seen.has(item.id)) { seen.add(item.id); all.push(item); }
       }
-      // 三条停止条件：拿满 total、这一页空、或者整页都是已经见过的行。
-      // 第三种是翻页期间有人审核造成的窗口回移——不判它就会一路翻到页数上限
-      // 然后抛「待审条目过多」，把一次正常的审核卡死。
-      if (seen.size >= chunk.total || chunk.items.length === 0 || seen.size === before) return all;
+      // 判停只看去重后的条数：拿满 total，或者这一页空了。
+      // 不要加「整页都是重复就收工」这种条件——那等于 total 没取满也返回半截
+      // 列表，管理员点了「全部通过」只过了前 50 条，而这正是下面那句宁可报错
+      // 也不能假装取全了要防的事。
+      if (seen.size >= chunk.total || chunk.items.length === 0) return all;
     }
     // 到上限还没取完：宁可报错，也不能假装取全了。
     throw new AdminError(`待审条目过多（超过 ${all.length} 条），请先分批处理`, 'TOO_MANY');

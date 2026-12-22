@@ -440,6 +440,23 @@ describe('审核台的批量语义', () => {
     expect(sent.ids).toContain('sub-98');
   });
 
+  it('服务端翻页取不满 total 时宁可报错，不能拿半截列表冒充取全', async () => {
+    // 每页都返回同样的 50 条、total 说 100：窗口卡住或服务端分页有 bug。
+    // 这时静默返回 50 条的话，管理员点「全部通过」只过了 50 条，界面还显示
+    // 「已通过 50 条」像一切正常——漏掉的那 50 条没人知道。
+    const first = Array.from({ length: 50 }, (_, index) => ({
+      ...submission, id: `sub-${index}`, originKey: `s${index}.example.com`,
+      payload: { name: `站 ${index}`, url: `https://s${index}.example.com/` },
+    }));
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: first, total: 100 },
+      'POST /api/admin/submissions/batch-review': { results: [] },
+    });
+    await unlock();
+    expect(await screen.findByText(/待审条目过多/)).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'POST', '/api/admin/submissions/batch-review')).toHaveLength(0);
+  });
+
   it('待审超过一页时翻页取全，而不是只看第一页 50 条', async () => {
     const page = (from: number) => Array.from({ length: 50 }, (_, index) => ({
       ...submission, id: `sub-${from + index}`, originKey: `s${from + index}.example.com`,

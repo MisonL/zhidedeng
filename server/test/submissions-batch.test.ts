@@ -207,7 +207,7 @@ describe('批次入队与审核', () => {
     // 物化 id 有四种形态（投稿 id / sub-<id> / feishu-<originKey> / 改稿目标本身），
     // 用服务端的同一个函数算，别把 `sub-` 写死在测试里。
     // 也不要用 store.all('post')[0]：种子数据里几十篇 post-1…post-48 排在前面。
-    const postId = materializedPostId(store, listSubmissions(store, { batchId: first.batchId }).items[0] as never);
+    const postId = materializedPostId(store, listSubmissions(store, { batchId: first.batchId }).items[0]!);
     // 先把线上版本推到第 2 版。
     const firstRevision = enqueueSubmission(store, {
       kind: 'post', channel: 'web', originKey: 'web:stale:first', actorHandle: 'tester',
