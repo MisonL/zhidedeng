@@ -131,7 +131,7 @@ describe('投稿全链路（HTTP 层）', () => {
     expect((await review(submission.id, { status: 'rejected' })).status).toBe(409);
   });
 
-  it('批量审核单条失败不影响其他', async () => {
+  it('批量审核逐条独立：夹一条不存在的 id 报 NOT_FOUND，其余照常通过', async () => {
     const good = queue('agent').submission;
     // 换一个 url，否则命中入队去重（幂等键里没有 channel），bad 会和 good
     // 是同一条记录——那样这个用例其实只发了两个 id。
@@ -140,9 +140,11 @@ describe('投稿全链路（HTTP 层）', () => {
     const response = await server.app.request('/api/admin/submissions/batch-review', {
       method: 'POST', headers: admin, body: JSON.stringify(body),
     });
-    const result = await response.json() as { results: { id: string; submission?: unknown; error?: { code: string } }[] };
+    const result = await response.json() as { results: { id: string; status?: string; error?: { code: string } }[] };
     expect(result.results).toHaveLength(3);
     expect(result.results[1].error?.code).toBe('NOT_FOUND');
+    expect(result.results[0]?.status).toBe('approved');
+    expect(result.results[2]?.status).toBe('approved');
   });
 
   it('agent 来源的文章可以直接下架，这是队列之外唯一的下架路径', async () => {

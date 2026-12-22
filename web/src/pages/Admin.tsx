@@ -412,7 +412,10 @@ export default function Admin() {
     const ordered = (submissions ?? []).filter(item => !only || item.action === only).sort(
       (a, b) => Number(a.kind === 'post') - Number(b.kind === 'post'),
     );
-    const ids = ordered.map(item => item.id);
+    // 去重后再发：服务端也会去重，但这里的 unsent 是按 ids.length 算的，留着
+    // 重复项就会一边少报结果、一边多报「未发出」，两边对不上。列表理论上不含
+    // 重复 id，这里是把契约写死而不是指望上游。
+    const ids = [...new Set(ordered.map(item => item.id))];
     if (ids.length === 0) return;
     setBusy(true);
     setError(undefined);
@@ -442,7 +445,21 @@ export default function Admin() {
         byReason.set(message, (byReason.get(message) ?? 0) + 1);
       }
       const reasons = [...byReason].map(([message, count]) => count === 1 ? message : `${message}（${count} 条）`).join('；');
-      return { failed, approved, rejected, superseded, reasons, unsent: ids.length - sentCount };
+      // 已发出但一个结果都没拿回来的条目：整块抛 503 时 sent 已经加上这一块，
+      // results 里却没有它们——既不在「已通过」也不在「未发出」，不说就是
+      // 凭空少了 50 条。这批是可重试的。
+      const unanswered = sentCount - collected.length;
+      // rejected 是后端写下的结论，reason 说明为什么被拒（例如改稿基线已作废）。
+      // 只报「已拒绝 N 条」等于把话说到一半——管理员分不清是内容问题还是版本冲突。
+      // 原因要截断：后端写的是整句话（「文章已更新到第 N 版，这次修改基于第 M 版，
+      // 已作废」），多条拼起来能把横幅撑成一段论文。取前两条、每条限长。
+      const clip = (text: string) => (text.length > 24 ? `${text.slice(0, 24)}…` : text);
+      const rejectedReasons = [...new Set(collected.filter(result => result.status === 'rejected' && result.reason).map(result => clip(result.reason!)))];
+      const rejectedText = rejected === 0 ? null
+        : rejectedReasons.length > 0
+          ? `已拒绝 ${rejected} 条（${rejectedReasons.slice(0, 2).join('；')}${rejectedReasons.length > 2 ? ' 等' : ''}）`
+          : `已拒绝 ${rejected} 条`;
+      return { failed, approved, rejected, superseded, reasons, unsent: ids.length - sentCount, unanswered, rejectedText };
     };
     try {
       // 服务端 ids 模式一次最多 100 条，超过是整个请求 400（不是逐条失败）。
@@ -456,20 +473,22 @@ export default function Admin() {
         results.push(...chunk.results);
         if (chunk.results.some(result => result.error?.code === 'BUSY')) break;
       }
-      const { failed, approved, rejected, superseded, reasons, unsent } = summarize(results, sent);
+      const { failed, approved, superseded, reasons, unsent, rejectedText } = summarize(results, sent);
       // superseded 不是失败——它表示这条已被同站的新版本替代，线上是另一版。
       // 但也不能笼统算进「已通过」：审核员会以为这批内容都按自己看到的版本
       // 上线了。单独报出来，两者的差别对被替代的那几条是实质性的。
       // rejected 同理：那是后端写下的「已拒绝」，不是审核员点通过的。
       const parts: string[] = [];
       if (approved > 0) parts.push(`已通过 ${approved} 条`);
-      if (rejected > 0) parts.push(`已拒绝 ${rejected} 条`);
+      if (rejectedText) parts.push(rejectedText);
       if (superseded > 0) parts.push(`另有 ${superseded} 条已被同站新版本替代`);
       if (failed.length === 0) setMessage(parts.join('，') || undefined);
       else {
         setMessage(parts.length > 0 ? parts.join('，') : undefined);
-        // 逐条原因要露出来：后端会把 MODEL_EXISTS 这类不可自愈的失败
-        // 直接写成 rejected，不说清楚审核员根本不知道发生了什么。
+        // 逐条原因要露出来：后端会把 MODEL_EXISTS 这类不可自愈的失败在库里写成
+        // rejected 并带上原因，但接口对这类条目回的是 error（不是 status），所以
+        // 它们计入这里的「未通过」而不是上面的「已拒绝」——两个口径别混。
+        // 不披露原因的话，审核员根本不知道发生了什么。
         // 说「未发出」而不是「未处理」：本块剩余的那些服务端已经补标了 BUSY
         // （算在 failed 里），这里数的是连请求都没发出去的下一个分块。
         const tail = unsent > 0 ? `；另有 ${unsent} 条未发出` : '';
@@ -493,13 +512,17 @@ export default function Admin() {
       // 已通过的行报成「已审核」。失败原因也要带上——halt 之后 load() 再抛
       // 错就走到这里，原来那条「N 条未通过：…」会被这句覆盖掉。
       const summary = summarize(results, sent);
-      const progress = results.length > 0
-        ? `（已发出 ${sent} 条，其中已通过 ${summary.approved} 条`
-          + `${summary.rejected > 0 ? `、已拒绝 ${summary.rejected} 条` : ''}`
+      // 判「有没有进度」要看 sent，不是 results.length：第一块就整块 503 时
+      // results 是空的，但 100 条确实发出去了。用 results.length 判断会把这段
+      // 整个省掉，「一条都没落地」被读成「还没开始发」。
+      const progress = sent > 0
+        ? `。已发出 ${sent} 条，其中已通过 ${summary.approved} 条`
+          + (summary.rejectedText ? `、${summary.rejectedText}` : '')
           + `、未通过 ${summary.failed.length} 条`
-          + `${summary.unsent > 0 ? `，另有 ${summary.unsent} 条未发出` : ''}）`
+          + (summary.unanswered > 0 ? `、${summary.unanswered} 条未拿到结果（可重试）` : '')
+          + (summary.unsent > 0 ? `，另有 ${summary.unsent} 条未发出` : '')
         : '';
-      const reasons = summary.failed.length > 0 ? `；未通过原因：${summary.reasons}` : '';
+      const reasons = summary.failed.length > 0 ? `。未通过原因：${summary.reasons}` : '';
       setError(`${(caught as Error).message}${progress}${reasons}`);
     } finally {
       setBusy(false);

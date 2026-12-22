@@ -197,6 +197,43 @@ describe('批次入队与审核', () => {
     }
   });
 
+  it('审核时才发现改稿基线作废：落 rejected 写明原因，审计计入 rejected 而不是 error', async () => {
+    // 入队那道 STALE_REVISION 校验挡不住两种行：校验上线之前就在队列里的
+    // 历史改稿，以及入队之后线上版本被别的路径推走的改稿。审核时必须自己
+    // 再判一次，否则会把过期版本盖到线上。前端依赖 reason 说清「为什么被拒」，
+    // 这条同时把那个文案钉住（admin 横幅会把它披露出来）。
+    const first = await submit([postItem]);
+    await batchReview(first.batchId);
+    // 物化后的文章 id 是 sub-<submissionId>。不要用 store.all('post')[0]：
+    // 种子数据里几十篇 post-1…post-48 排在前面，拿到的是无关的种子文章。
+    const postId = `sub-${first.results[0].id}`;
+    // 先把线上版本推到第 2 版。
+    const firstRevision = enqueueSubmission(store, {
+      kind: 'post', channel: 'web', originKey: 'web:stale:first', actorHandle: 'tester',
+      payload: { kind: 'community', title: '第一次改', summary: 's', body: 'b' },
+      targetPostId: postId, baseVersion: 1, ip: 'session', now: clock(),
+    });
+    reviewSubmission(store, clock(), firstRevision.submission.id, { status: 'approved' });
+    // 再来一条基于第 1 版的：入队校验是服务层的事，这里直接入队，模拟历史行。
+    const stale = enqueueSubmission(store, {
+      kind: 'post', channel: 'web', originKey: 'web:stale:second', actorHandle: 'tester',
+      payload: { kind: 'community', title: '过期改稿', summary: 's', body: 'b' },
+      targetPostId: postId, baseVersion: 1, ip: 'session', now: clock(),
+    });
+    const response = await send('/api/admin/submissions/batch-review', { ids: [stale.submission.id], status: 'approved', reason: '整批核实' });
+    expect(response.status).toBe(200);
+    const body = await response.json() as ReviewResponse;
+    expect(body.results[0]).toMatchObject({ status: 'rejected' });
+    expect(body.results[0]!.reason).toContain('已作废');
+    const detail = JSON.parse((store.db.prepare(
+      "SELECT detail FROM admin_audit WHERE action = 'submission.batch-review' ORDER BY at DESC, rowid DESC LIMIT 1",
+    ).get() as { detail: string }).detail) as Record<string, number>;
+    // 计入 rejected，不是 notFound/alreadyReviewed/other。
+    expect(detail).toMatchObject({ requested: 1, rejected: 1, other: 0 });
+    // 线上正文还是第一次改的结果，没被过期版本盖掉。
+    expect((store.get('post', postId) as { title: string }).title).toBe('第一次改');
+  });
+
   it('ids 里重复的 id 只处理一次，不制造 ALREADY_REVIEWED 噪音', async () => {
     // 前端理论上不该发重复 id，但接口是公开契约：重复项会让第二次处理报
     // 「已审核或被新版本替代」，管理员看到一条莫名其妙的失败，审计里
@@ -206,6 +243,8 @@ describe('批次入队与审核', () => {
     const response = await send('/api/admin/submissions/batch-review', { ids: [id, id, id], status: 'approved', reason: '去重' });
     expect(response.status).toBe(200);
     const body = await response.json() as ReviewResponse;
+    // 本用例锁的是「重复 id 不重复处理」这条新语义：响应条数不保证与入参等长，
+    // 别把它读成位置契约。将来若改成逐 id 回显，审计里 requested 的定义要同步改。
     expect(body.results).toHaveLength(1);
     expect(body.results[0]).toMatchObject({ id, status: 'approved' });
     const detail = JSON.parse((store.db.prepare(
@@ -219,17 +258,23 @@ describe('批次入队与审核', () => {
     // 0，删掉也不会红。这里用触发器造一次真实的写失败（不是业务拒绝）。
     const batch = await submit([stationItem()]);
     const id = batch.results[0].id!;
+    // 触发器靠 beforeEach 整库重建隔离（每次新建 :memory: 连接），这里仍显式
+    // DROP：将来这个文件换成文件库或共享连接时，不留下一只暗中作乱的触发器。
     server.db.exec("CREATE TRIGGER fail_batch_review BEFORE UPDATE OF status ON submissions WHEN NEW.status = 'approved' BEGIN SELECT RAISE(ABORT, '审核写入失败'); END;");
-    const response = await send('/api/admin/submissions/batch-review', { ids: [id], status: 'approved', reason: '写入失败' });
-    expect(response.status).toBe(200);
-    const body = await response.json() as ReviewResponse;
-    expect(body.results[0]?.error?.code).toBe('INTERNAL_ERROR');
-    // 事务回滚干净：这条还在待审，不是「报错了但状态改了」。
-    expect((store.db.prepare('SELECT status FROM submissions WHERE id = ?').get(id) as { status: string }).status).toBe('pending');
-    const detail = JSON.parse((store.db.prepare(
-      "SELECT detail FROM admin_audit WHERE action = 'submission.batch-review' ORDER BY at DESC, rowid DESC LIMIT 1",
-    ).get() as { detail: string }).detail) as Record<string, number>;
-    expect(detail).toMatchObject({ requested: 1, internal: 1, other: 0, approved: 0, busy: 0 });
+    try {
+      const response = await send('/api/admin/submissions/batch-review', { ids: [id], status: 'approved', reason: '写入失败' });
+      expect(response.status).toBe(200);
+      const body = await response.json() as ReviewResponse;
+      expect(body.results[0]?.error?.code).toBe('INTERNAL_ERROR');
+      // 事务回滚干净：这条还在待审，不是「报错了但状态改了」。
+      expect((store.db.prepare('SELECT status FROM submissions WHERE id = ?').get(id) as { status: string }).status).toBe('pending');
+      const detail = JSON.parse((store.db.prepare(
+        "SELECT detail FROM admin_audit WHERE action = 'submission.batch-review' ORDER BY at DESC, rowid DESC LIMIT 1",
+      ).get() as { detail: string }).detail) as Record<string, number>;
+      expect(detail).toMatchObject({ requested: 1, internal: 1, other: 0, approved: 0, busy: 0 });
+    } finally {
+      server.db.exec('DROP TRIGGER IF EXISTS fail_batch_review');
+    }
   });
 
   it('批量审核中途撞 BUSY 时保留已提交的结果，不再整体 503', async () => {
@@ -269,6 +314,10 @@ describe('批次入队与审核', () => {
       const busy = body.results.filter(result => result.error?.code === 'BUSY');
       // 撞锁一条 + 被补标一条。
       expect(busy).toHaveLength(2);
+      // 顺序也钉住：第一条真审过、第二条撞锁、第三条是被补标的。位置一变说明
+      // 排序或补标逻辑变了，光看条数看不出来。
+      expect(body.results.map(result => 'status' in result ? result.status : result.error!.code))
+        .toEqual(['approved', 'BUSY', 'BUSY']);
       expect(body.results.filter(result => result.status === 'approved')).toHaveLength(1);
       // 已提交的那条真落了库，不是嘴上说的。
       const approved = store.db.prepare("SELECT count(*) AS count FROM submissions WHERE status = 'approved'").get() as { count: number };
@@ -340,10 +389,16 @@ describe('批次入队与审核', () => {
 
   it('批次中的其他数据库异常向上抛出，不伪装成逐条业务错误', async () => {
     server.db.exec("CREATE TRIGGER fail_submission_insert BEFORE INSERT ON submissions BEGIN SELECT RAISE(ABORT, '入队写入失败'); END;");
-    const response = await send('/api/admin/submissions/batch', { channel: 'feishu', items: [stationItem(), postItem] });
-    expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({ error: { code: 'INTERNAL_ERROR', message: '服务暂时不可用' } });
-    expect(listSubmissions(store, {}).total).toBe(0);
+    try {
+      const response = await send('/api/admin/submissions/batch', { channel: 'feishu', items: [stationItem(), postItem] });
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual({ error: { code: 'INTERNAL_ERROR', message: '服务暂时不可用' } });
+      expect(listSubmissions(store, {}).total).toBe(0);
+    } finally {
+      // 每个用例都重建 :memory: 库，本可以靠它隔离；显式 DROP 是防这个文件将来
+      // 换成文件库或共享连接时，这只触发器留在库里暗中让后面的用例全挂。
+      server.db.exec('DROP TRIGGER IF EXISTS fail_submission_insert');
+    }
   });
 
   it.each(['approved', 'rejected'] as const)('同渠道不能向全部 %s 的 batchId 追加条目', async status => {
@@ -925,7 +980,11 @@ describe('下架请求', () => {
     const batch = await submit([removalItem(station)]);
     const id = batch.results[0].id!;
     server.db.exec("CREATE TRIGGER fail_removal_review BEFORE UPDATE OF status ON submissions WHEN NEW.status = 'approved' BEGIN SELECT RAISE(ABORT, '审核写入失败'); END;");
-    expect(() => reviewSubmission(store, clock(), id, { status: 'approved' })).toThrow('审核写入失败');
+    try {
+      expect(() => reviewSubmission(store, clock(), id, { status: 'approved' })).toThrow('审核写入失败');
+    } finally {
+      server.db.exec('DROP TRIGGER IF EXISTS fail_removal_review');
+    }
     expect(store.get('station', station.slug)).toEqual(station);
     expect(server.db.prepare('SELECT rate FROM offers WHERE stationSlug = ?').get(station.slug)).toEqual({ rate: 0.5 });
     expect(listSubmissions(store, { batchId: batch.batchId }).items[0].status).toBe('pending');

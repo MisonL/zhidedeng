@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { admin, adminToken } from '../src/admin';
 import { apiError, callsTo, renderApp, stubApi } from './helpers';
 import type { StubRequest } from './helpers';
@@ -31,6 +31,14 @@ async function unlock() {
 
 beforeEach(() => {
   sessionStorage.clear();
+});
+
+afterEach(() => {
+  // stubApi 用 vi.stubGlobal 换掉 fetch，不回收就会漏到下一个用例（甚至别的文件，
+  // 因为 web 套件跑在同一个 worker 里）：漏出去的那份不认识新接口，后面的用例
+  // 会拿到「未桩接口」404，看起来像是被测代码坏了。
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 /**
@@ -84,7 +92,6 @@ describe('审核台', () => {
     const second = { ...submission, id: 'sub-2', originKey: 'b.example.com', payload: { name: '第二站', url: 'https://b.example.com/' } };
     const fetchMock = stubApi({
       'GET /api/admin/submissions': { items: [submission, second], total: 2 },
-      // 真实后端每条一个结果，成功项带 submission、失败项带 error。
       'POST /api/admin/submissions/batch-review': {
         // 契约只回 {id, status, reason}，不回整条记录（500 条时是 295KB 无用载荷）。
         results: [{ id: 'sub-1', status: 'approved', reason: null },
@@ -337,24 +344,70 @@ describe('审核台的批量语义', () => {
     // 文本可能被拆成多个文本节点，用 textContent 匹配整个容器。
     const alert = await screen.findByText((_, node) => node?.tagName === 'P' && (node.textContent ?? '').includes('已发出 150 条'));
     expect(alert.textContent).toContain('数据库繁忙，请重试');
-    // 分两条断言，不要整串匹配：横幅里还有拒绝数等可变片段。
-    expect(alert.textContent).toContain('其中已通过 100 条');
+    // 分多条断言，不要整串匹配：横幅里还有拒绝数等可变片段。
+    expect(alert.textContent).toContain('已发出 150 条，其中已通过 100 条');
     expect(alert.textContent).toContain('未通过 0 条');
+    // 第二块 50 条已经发出、一个结果都没拿回来。既不在「已通过」也不在
+    // 「未发出」，不报出来就是凭空少了 50 条。
+    expect(alert.textContent).toContain('50 条未拿到结果（可重试）');
   });
 
-  it('被后端自动拒绝的行不混进「已通过」', async () => {
-    // rejected 是后端写下的结论（例如「站点已不存在，视为已下架」），不是审核员
-    // 点通过的那几条。原来「已通过」= 无错误条目数 − superseded，把 rejected
-    // 一并算成通过，管理员以为内容上线了，其实被拒了。
+  it('被后端自动拒绝的行不混进「已通过」，并带上拒绝原因', async () => {
+    // rejected 是后端写下的结论（这里是改稿基线已作废），不是审核员点通过的
+    // 那几条。原来「已通过」= 无错误条目数 − superseded，把 rejected 一并算成
+    // 通过，管理员以为内容上线了，其实被拒了。
+    // reason 用真实的作废文案：「站点已不存在，视为已下架」其实是 approved+reason
+    // （submissions.ts 的 materialize 分支），拿它当 rejected 的 fixture 是假的。
+    const stale = '文章已更新到第 3 版，这次修改基于第 2 版，已作废';
     stubApi({
       'GET /api/admin/submissions': { items: [submission], total: 1 },
       'POST /api/admin/submissions/batch-review': {
-        results: [{ id: 'sub-1', status: 'approved', reason: null }, { id: 'sub-2', status: 'rejected', reason: '站点已不存在，视为已下架' }],
+        results: [{ id: 'sub-1', status: 'approved', reason: null }, { id: 'sub-2', status: 'rejected', reason: stale }],
       },
     });
     await unlock();
     await confirmApproveAll();
-    expect(await screen.findByText('已通过 1 条，已拒绝 1 条')).toBeInTheDocument();
+    // 原因按 24 字截断（长句会把横幅撑成论文），这里断言截断后的文案。
+    expect(await screen.findByText('已通过 1 条，已拒绝 1 条（文章已更新到第 3 版，这次修改基于第 2 版，…）')).toBeInTheDocument();
+  });
+
+  it('第一块就 503 时也报得出已发出，不因结果空着而闭口', async () => {
+    // 进度原来按 results.length > 0 判断：第一块整个请求 503 时 results 是空的，
+    // 这句就被整个省掉，「一条都没落地」被读成「还没开始发」。
+    // 「未拿到结果」那段同理不能按「前一块有结果」算。
+    const items = Array.from({ length: 120 }, (_, index) => ({
+      ...submission, id: `sub-${index}`, originKey: `s${index}.example.com`,
+      payload: { name: `站 ${index}`, url: `https://s${index}.example.com/` },
+    }));
+    stubApi({
+      'GET /api/admin/submissions': ({ url }: StubRequest) => (url.searchParams.get('page') === '2'
+        ? { items: items.slice(100, 120), total: 120 }
+        : { items: items.slice(0, 100), total: 120 }),
+      'POST /api/admin/submissions/batch-review': () => apiError(503, 'BUSY', '数据库繁忙，请重试'),
+    });
+    await unlock();
+    await confirmApproveAll();
+    const alert = await screen.findByText((_, node) => node?.tagName === 'P' && (node.textContent ?? '').includes('已发出 100 条'));
+    expect(alert.textContent).toContain('已通过 0 条');
+    expect(alert.textContent).toContain('100 条未拿到结果（可重试）');
+    expect(alert.textContent).toContain('另有 20 条未发出');
+  });
+
+  it('拒绝原因过长时截断，不把横幅撑成一段论文', async () => {
+    const long = '文章已更新到第 9 版，这次修改基于第 1 版，审核期间又连续改了七次所以这一版整体作废，请重新对照最新正文再提交一次';
+    stubApi({
+      'GET /api/admin/submissions': { items: [submission], total: 1 },
+      'POST /api/admin/submissions/batch-review': {
+        results: [{ id: 'sub-1', status: 'rejected', reason: long }],
+      },
+    });
+    await unlock();
+    await confirmApproveAll();
+    const banner = await screen.findByText(/已拒绝 1 条（/);
+    expect(banner.textContent).toContain('已拒绝 1 条（');
+    // 截断到 24 字加省略号，整条横幅不该出现原文那样的长句。
+    expect((banner.textContent ?? '').length).toBeLessThan(60);
+    expect(banner.textContent).toContain('…）');
   });
 
   it('待审超过一页时翻页取全，而不是只看第一页 50 条', async () => {
