@@ -505,6 +505,25 @@ describe('审核台的批量语义', () => {
     expect(await screen.findByText(/待审列表翻页停滞/)).toBeInTheDocument();
   });
 
+  it('服务端报出天文数字的 total 时按绝对页数封顶，不会串行发几千个请求', async () => {
+    // maxPages 会跟着 total 长，而 total 是服务端说的。真给一个 100000 的
+    // 响应，光算页数就会发 2001 个串行请求、渲染 10 万行——用户等死、服务端
+    // 被打爆。封顶到 41 页后直接报「条数过多」，让管理员走分批。
+    const page = (from: number) => Array.from({ length: 50 }, (_, index) => ({
+      ...submission, id: `sub-${from + index}`, originKey: `s${from + index}.example.com`,
+      payload: { name: `站 ${from + index}`, url: `https://s${from + index}.example.com/` },
+    }));
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': ({ url }: StubRequest) => {
+        const number = Number(url.searchParams.get('page'));
+        return { items: page((number - 1) * 50), total: 100000 };
+      },
+    });
+    await unlock();
+    expect(await screen.findByText(/待审条目过多/)).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'GET', '/api/admin/submissions')).toHaveLength(41);
+  });
+
   it('服务端翻页原地打转时报错，既不拿半截列表冒充取全也不空转到上限', async () => {
     // 每页都返回同样的 50 条、total 说 100：窗口卡住或服务端分页有 bug。
     // 这时静默返回 50 条的话，管理员点「全部通过」只过了 50 条，界面还显示

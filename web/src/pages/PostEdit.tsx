@@ -188,7 +188,14 @@ export default function PostEdit() {
                   <legend className="field-label">类型</legend>
                   {KINDS.map(({ value, label }) => (
                     <label key={value} className="kind-option">
-                      <input type="radio" name="kind" value={value} checked={kind === value} onChange={() => { touched.current.add('kind'); setKind(value); }} />
+                      {/* onClick 也要记：默认 kind 是「社区」，用户点已选中的那一项不会触发
+                      onChange，而线上/被拒版可能正好是别的类型——只靠 onChange 记
+                      touched 的话，点「社区」这一步会被预填改回去。 */}
+                  <input
+                    type="radio" name="kind" value={value} checked={kind === value}
+                    onClick={() => touched.current.add('kind')}
+                    onChange={() => { touched.current.add('kind'); setKind(value); }}
+                  />
                       <span>{label}</span>
                     </label>
                   ))}

@@ -133,6 +133,26 @@ describe('编辑已发布文章页', () => {
     expect(screen.getByRole('radio', { name: '评测' })).toBeChecked();
   });
 
+  it('用户点了已经选中的类型也要算数，不能被预填改成线上版那个', async () => {
+    // 默认 kind 是「社区」，线上那篇是「评测」。用户点「社区」（已经选中）不触发
+    // onChange，只靠 onChange 记 touched 的话这一步记不住，预填会把类型改成
+    // 「评测」——用户明明确认过自己的选择。
+    const reviewKind = makePost('p1', {
+      kind: 'review', title: '线上标题', summary: '线上摘要', body: '线上正文',
+      author: { handle: 'demo-pedal', nickname: '虚构踏板', avatar: '' }, source: 'user', contentVersion: 2,
+    });
+    const slowRevision = deferred<unknown>();
+    stubApi({
+      'GET /api/posts/p1': reviewKind,
+      'GET /api/posts/p1/revision': () => slowRevision.promise,
+    });
+    renderApp('/posts/p1/edit');
+    fireEvent.click(await screen.findByRole('radio', { name: '社区' }));
+    slowRevision.resolve({ revision: null });
+    await waitFor(() => expect(screen.getByLabelText('摘要')).toHaveValue('线上摘要'));
+    expect(screen.getByRole('radio', { name: '社区' })).toBeChecked();
+  });
+
   it('别人的文章不给编辑入口', async () => {
     // 作者是别人（不是当前登录的 demo-pedal）。
     fetchMock = stubApi({ 'GET /api/posts/p1': makePost('p1', { source: 'user', author: { handle: 'someone-else', nickname: '别人', avatar: '' } }), 'GET /api/posts/p1/revision': { revision: null } });

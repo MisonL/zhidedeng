@@ -192,18 +192,25 @@ export const admin = {
     // 页数上限按 total 动态算：写死 20 页（1000 条）时，超出部分被静默丢掉，
     // 「全部通过」会漏条目而界面上完全看不出来。
     let maxPages = MAX_PAGES;
+    // 绝对上限：maxPages 会随 total 一起长，而 total 是服务端说的。真给一个
+    // total=100000 的响应，光算页数就会串行发 2001 个请求、渲染 10 万行，
+    // 用户等死、服务端被打爆。超过这么多页宁可报错让管理员分批。
+    const HARD_MAX_PAGES = 41;
+    let maxTotal = 0;
     // 连续几页一个新 id 都没带来，就是在服务端游标里原地打转（见下面判定）。
     let stalePages = 0;
-    let lastTotal = 0;
     for (let page = 1; page <= maxPages; page += 1) {
       const chunk = await request<PendingSubmissions>(
         `/api/admin/submissions?status=${encodeURIComponent(status)}&pageSize=${pageSize}&page=${page}`, { signal },
       );
-      lastTotal = chunk.total;
       // +1 是给「短页探针」留的位置：total 恰好是 pageSize 整数倍时（1000 条
       // = 20 个满页），必须再发一页、拿到不满的那页才敢说取全了，否则会在
       // 取满之后照样抛「超过 1000 条」，把一个正常的大批次拦下来。
-      if (page === 1) maxPages = Math.max(maxPages, Math.ceil(chunk.total / pageSize) + 1);
+      if (page === 1) maxPages = Math.min(HARD_MAX_PAGES, Math.max(MAX_PAGES, Math.ceil(chunk.total / pageSize) + 1));
+      // 取各页 total 的最大值来做「取没取满」的判断：用最后一页的 total 会和
+      // all.length 不同口径——翻页期间 total 上涨（新投稿）会把真超量误判成
+      // 停滞，total 下跌会把慢漂误判成「条数过多」。
+      maxTotal = Math.max(maxTotal, chunk.total);
       // 翻页之间有人在审核（或有人撤稿），后一页可能重发上一条、也可能把后面
       // 的行往前挤。不去重这里既会多出重复项（按钮和横幅按行数计，管理员看到
       // 「(103)」其实只有 100 条），也会让判停被重复条目凑满而提前收工。
@@ -226,7 +233,9 @@ export const admin = {
     // 到上限还没取完：宁可报错，也不能假装取全了。
     // 如果连 total 都没取满，说明是窗口在漂移（每页只有零星新行），不是条数太多：
     // 这时「请先分批处理」是误导——手里根本没有那么多条。
-    throw all.length < lastTotal
+    // 撞到硬上限说明条数确实多；没撞上限却没取满 maxTotal，说明是窗口在漂。
+    const hitHardCap = all.length >= HARD_MAX_PAGES * pageSize;
+    throw !hitHardCap && all.length < maxTotal
       ? new AdminError(`待审列表翻页停滞在 ${all.length} 条，请重新加载后再试`, 'STALLED')
       : new AdminError(`待审条目过多（超过 ${all.length} 条），请先分批处理`, 'TOO_MANY');
   },

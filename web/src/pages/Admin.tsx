@@ -456,8 +456,8 @@ export default function Admin() {
       // 本批想披露的东西截掉；所以截断时保留头尾两段，中间用省略号。
       // 另外「截 1 个字加个省略号」是纯亏，只有真省下 8 字以上才截。
       const clip = (text: string) => (text.length > 40 ? `${text.slice(0, 14)}…${text.slice(-14)}` : text);
-      // 按截断后的文案计数：两条原文只在前 40 字相同时会并成一条并带 ×N，
-      // 这是有意的显示简化——条数照样对得上（rejected 单独数），不假装区分。
+      // 按截断后的文案计数：两条原文只在前 14 + 后 14 字相同时会并成一条并带
+      // ×N，这是有意的显示简化——条数照样对得上（rejected 单独数），不假装区分。
       const reasonCounts = new Map<string, number>();
       for (const result of collected) {
         if (result.status !== 'rejected' || !result.reason) continue;
