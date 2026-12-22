@@ -485,7 +485,7 @@ describe('审核台的批量语义', () => {
     expect(await screen.findByRole('tab', { name: '待审投稿 (1000)' })).toBeInTheDocument();
   });
 
-  it('每页只挤出一条新行（窗口慢漂移）时，到上限报停滞而不是「请先分批处理」', async () => {
+  it('每页只挤出一条新行（窗口慢漂移）时翻到上限，报出已取与总数两个数', async () => {
     // 每页 49 条旧行 + 1 条新行：stalePages 永远归零，会一路翻到上限。这时
     // 手里的条数远没到 total，「待审条目过多（超过 70 条），请先分批处理」
     // 是误导——真因是窗口在漂，重新加载才对。
@@ -502,7 +502,11 @@ describe('审核台的批量语义', () => {
       },
     });
     await unlock();
-    expect(await screen.findByText(/待审列表翻页停滞/)).toBeInTheDocument();
+    // 每页都有 1 条新行 → 不会触发「连续三页零新增」的停滞判定，会一路翻到
+    // 页数上限；报的是「翻到页数上限，已取 N 条，服务端共 M 条」，不再拿
+    // all.length 去猜是超量还是停滞（那个判断会随重叠量在 2049/2050 间抖动）。
+    // 21 页：首屏 50 条新 + 后 20 页各 1 条新 = 70 条。
+    expect(await screen.findByText(/翻到页数上限：已取 70 条，服务端共 1000 条/)).toBeInTheDocument();
   });
 
   it('服务端报出天文数字的 total 时按绝对页数封顶，不会串行发几千个请求', async () => {
@@ -520,7 +524,10 @@ describe('审核台的批量语义', () => {
       },
     });
     await unlock();
-    expect(await screen.findByText(/待审条目过多/)).toBeInTheDocument();
+    // 报错要说清两个数，并且把已经取到的 2050 条摆出来——只报错的话管理员
+    // 既看不到也审不了，2000 条以上直接变成死路。
+    expect(await screen.findByText(/已取 2050 条，服务端共 100000 条/)).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: '待审投稿 (2050)' })).toBeInTheDocument();
     expect(callsTo(fetchMock, 'GET', '/api/admin/submissions')).toHaveLength(41);
   });
 

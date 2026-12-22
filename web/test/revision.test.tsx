@@ -153,6 +153,25 @@ describe('编辑已发布文章页', () => {
     expect(screen.getByRole('radio', { name: '社区' })).toBeChecked();
   });
 
+  it('键盘用户用空格确认已选中的类型，同样不能被预填改掉', async () => {
+    // 焦点落在已选中的 radio 上按空格不触发 click/change（无头 Chrome 实测），
+    // 只监听 onClick/onChange 会漏掉键盘用户——按空格确认过的选择照样被覆盖。
+    const reviewKind = makePost('p1', {
+      kind: 'review', title: '线上标题', summary: '线上摘要', body: '线上正文',
+      author: { handle: 'demo-pedal', nickname: '虚构踏板', avatar: '' }, source: 'user', contentVersion: 2,
+    });
+    const slowRevision = deferred<unknown>();
+    stubApi({
+      'GET /api/posts/p1': reviewKind,
+      'GET /api/posts/p1/revision': () => slowRevision.promise,
+    });
+    renderApp('/posts/p1/edit');
+    fireEvent.keyDown(await screen.findByRole('radio', { name: '社区' }), { key: ' ' });
+    slowRevision.resolve({ revision: null });
+    await waitFor(() => expect(screen.getByLabelText('摘要')).toHaveValue('线上摘要'));
+    expect(screen.getByRole('radio', { name: '社区' })).toBeChecked();
+  });
+
   it('别人的文章不给编辑入口', async () => {
     // 作者是别人（不是当前登录的 demo-pedal）。
     fetchMock = stubApi({ 'GET /api/posts/p1': makePost('p1', { source: 'user', author: { handle: 'someone-else', nickname: '别人', avatar: '' } }), 'GET /api/posts/p1/revision': { revision: null } });

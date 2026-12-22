@@ -21,11 +21,14 @@ export class AdminError extends Error {
   readonly code?: string;
   /** 密钥被拒：调用方要退回输入态，而不是显示一条普通错误。 */
   readonly unauthorized: boolean;
+  /** 出错前已经拿到的那些行（目前只有翻页到上限时带）：调用方可以先用这批。 */
+  readonly partial?: SubmissionRecord[];
 
-  constructor(message: string, code?: string, unauthorized = false) {
+  constructor(message: string, code?: string, unauthorized = false, partial?: SubmissionRecord[]) {
     super(message);
     this.code = code;
     this.unauthorized = unauthorized;
+    this.partial = partial;
   }
 }
 
@@ -233,11 +236,17 @@ export const admin = {
     // 到上限还没取完：宁可报错，也不能假装取全了。
     // 如果连 total 都没取满，说明是窗口在漂移（每页只有零星新行），不是条数太多：
     // 这时「请先分批处理」是误导——手里根本没有那么多条。
-    // 撞到硬上限说明条数确实多；没撞上限却没取满 maxTotal，说明是窗口在漂。
-    const hitHardCap = all.length >= HARD_MAX_PAGES * pageSize;
-    throw !hitHardCap && all.length < maxTotal
-      ? new AdminError(`待审列表翻页停滞在 ${all.length} 条，请重新加载后再试`, 'STALLED')
-      : new AdminError(`待审条目过多（超过 ${all.length} 条），请先分批处理`, 'TOO_MANY');
+    // 走到这里是「翻到页数上限还没遇到短页」：条数确实多，或者列表在翻页期间
+    // 一直变。不再按 all.length 猜是哪一种——那个判断会随重叠量抖动（2049 判成
+    // 停滞、2050 判成超量）。把两个数都报出来，让人自己判断要不要重试。
+    //
+    // 关键是把已经取到的行一并交回去：只抛错的话，2000 条以上待审会变成一页
+    // 只有错误和骨架屏的死路，管理员既看不到也审不了。带上 partial，调用方可以
+    // 先把这批审掉，再重新加载拿剩下的。
+    throw new AdminError(
+      `待审列表翻到页数上限：已取 ${all.length} 条，服务端共 ${maxTotal} 条，请重新加载后再试`,
+      'TOO_MANY', false, all,
+    );
   },
   reviewSubmission: (id: string, status: 'approved' | 'rejected', reason?: string) =>
     request<SubmissionRecord>(`/api/admin/submissions/${encodeURIComponent(id)}/review`, {

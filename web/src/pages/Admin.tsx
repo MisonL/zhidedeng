@@ -275,8 +275,17 @@ export default function Admin() {
         admin.listRemovedStations(signal).then(data => { if (!signal?.aborted) setRemoved(data.items); }).catch(() => { /* 取不到只是少一条提示 */ });
         // 每次进待审页都读一次开关：它可能被别人用 curl 打开。
         admin.getSettings(signal).then(data => { if (!signal?.aborted) setAutoApprove(data.autoApprove); }).catch(() => { /* 开关读不到不影响审核 */ });
-        const data = await admin.listAllSubmissions('pending', signal);
-        if (!signal?.aborted) setSubmissions(data);
+        try {
+          const data = await admin.listAllSubmissions('pending', signal);
+          if (!signal?.aborted) setSubmissions(data);
+        } catch (caught) {
+          // 翻页到上限时把已经拿到的先摆出来：只报错的话 2000 条以上待审会变成
+          // 一页只有错误和骨架屏的死路，管理员既看不到也审不了。横幅已经说明
+          // 「已取 N 条、共 M 条」，这批能先审就先审。
+          const partial = caught instanceof AdminError ? caught.partial : undefined;
+          if (!signal?.aborted && partial && partial.length > 0) setSubmissions(partial);
+          throw caught;
+        }
       }
       if (active === 'posts') {
         const data = await admin.listPosts('pending', 1, signal);
@@ -452,9 +461,10 @@ export default function Admin() {
       // rejected 是后端写下的结论，reason 说明为什么被拒（例如改稿基线已作废）。
       // 只报「已拒绝 N 条」等于把话说到一半——管理员分不清是内容问题还是版本冲突。
       // 原因要截断：后端写的是整句话，多条拼起来能把横幅撑成一段论文。
-      // 截法要保尾不保中——「已作废」这类结论词通常在句尾，只砍尾巴等于把
-      // 本批想披露的东西截掉；所以截断时保留头尾两段，中间用省略号。
-      // 另外「截 1 个字加个省略号」是纯亏，只有真省下 8 字以上才截。
+      // 截法保头尾、砍中间——「已作废」这类结论词通常在句尾。
+      // 规则：<=40 字全文保留；>40 字取头 14 + 省略号 + 尾 14（29 字）。因此
+      // 显示长度不是单调的（40 字显示 40，41 字显示 29），这是有意的省字阈值。
+      // 也正因为如此，「两条原因相同」按显示文本比较：<=40 比全文，>40 比头尾。
       const clip = (text: string) => (text.length > 40 ? `${text.slice(0, 14)}…${text.slice(-14)}` : text);
       // 按截断后的文案计数：两条原文只在前 14 + 后 14 字相同时会并成一条并带
       // ×N，这是有意的显示简化——条数照样对得上（rejected 单独数），不假装区分。
