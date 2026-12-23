@@ -146,8 +146,10 @@
 
 /*
  * 触屏上头部有三处点不中。iPhone 12（390x844、pointer:coarse）实测：
- * 「登录」链接只有 28x22——连 WCAG 2.5.8 的 24x24 下限都不到，而它是未登录
- * 访客唯一的前进按钮；搜索框 36 高；热词胶囊最窄的「API」只有 20x33。
+ * 「登录」命中盒只有 28x22，而它是未登录访客唯一的前进按钮；搜索框 36 高
+ * （表单 40）；热词最窄的「API」20x33。按项目自己的移动端规范（触控目标 44x44）
+ * 这三处都不合格。WCAG 2.5.8 那条 24x24 有个「相邻目标的圆不重叠」的间距例外，
+ * 这几个位置靠例外勉强算合规——但例外不是达标，本文件按 44 要求自己。
  * 登录/注册不动外观，用 ::after 把命中区向四周扩（与旁边的「|」分隔符和「注册」
  * 之间各有 8px 以上间距，左右各扩 8px 不重叠；上下各 11px 落在 46 高的导航行内）。
  * 搜索框只加高度——它是全站用得最多的输入，手指落在 36 高的输入框里最难控制。
@@ -157,8 +159,10 @@
   .nav-auth .nav-link { position: relative; }
   .nav-auth .nav-link::after { content: ''; position: absolute; inset: -11px -8px; }
   /* 热词不能像登录那样用 ::after 往外扩：它离下面粘性导航只有 2px，往下扩
-     10px 会盖住导航链接的顶边（点「首页」变成点热词）。这里直接给足行高，
-     头部多出 11px，但每个热词都是实打实的 44 高。 */
-  .hot-searches a { display: inline-flex; align-items: center; min-height: 44px; padding-block: 0; }
+     10px 会盖住导航链接的顶边（点「首页」变成点热词）。所以高度给真实的
+     min-height（头部多 11px），宽度用 padding 配等值负 margin：盒子向两侧各
+     长 8px 吃满 16px 列间距，排版位置一个像素都不动。「API」因此是 36x44
+     而不是 44x44——再宽就要和相邻热词抢点击了，宁可窄一点也不覆盖兄弟目标。 */
+  .hot-searches a { display: inline-flex; align-items: center; min-height: 44px; padding-block: 0; padding-inline: 8px; margin-inline: -8px; }
   .search-form { height: 48px; }
 }

@@ -5,10 +5,11 @@ import { join } from 'node:path';
 /**
  * 触屏点击区域守卫。
  *
- * 手机实测（390x844、pointer:coarse）：头部「登录」链接只有 28x22——连 WCAG 2.5.8
- * 的 24x24 下限都不到，而它是未登录访客唯一的前进按钮；热词胶囊最窄的「API」只有
- * 20x33；搜索框 36 高。base.css 里原本那组 @media (pointer: coarse) 只覆盖了正文
- * 区的小按钮（投票/收藏/标签），头部三处一直漏着。
+ * 手机实测（390x844、pointer:coarse）：头部「登录」命中盒只有 28x22，而它是未登录
+ * 访客唯一的前进按钮；热词最窄的「API」20x33；搜索框 36 高。项目自己的移动端规范
+ * 写的是触控目标 44x44（WCAG 2.5.8 的 24x24 有间距例外，那几个位置勉强算合规，
+ * 但别拿例外当达标）。base.css 里原本那组 @media (pointer: coarse) 只覆盖了正文区
+ * 的小按钮（投票/收藏/标签），头部这三处一直漏着。
  *
  * 这条守卫锁两件事：
  * 1. 头部与正文区的小控件在粗指针下都有 >=44 的点击区域（min-height 或 ::after 扩边）；
@@ -47,6 +48,14 @@ describe('触屏点击区域', () => {
       return !sized(selector);
     });
     expect(missing, '这些控件在粗指针下没有 44px 的点击区域').toEqual([]);
+  });
+
+  it('热词靠 padding 吃满列间距，而不是叠一个 ::after 盖住邻居', () => {
+    const chip = ruleFor('.hot-searches a');
+    expect(chip.length, '粗指针块里没有 .hot-searches a').toBeGreaterThan(0);
+    // min-height 给高度，padding-inline + 等值负 margin 给宽度（位置不动）。
+    expect(chip.some((rule) => /padding-inline:\s*8px/.test(rule.body) && /margin-inline:\s*-8px/.test(rule.body)),
+      '.hot-searches a 缺少 padding-inline/margin-inline 配对').toBe(true);
   });
 
   it('热词不用 ::after 往下扩边（会盖住粘性导航的顶边）', () => {
