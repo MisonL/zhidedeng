@@ -101,7 +101,10 @@ afterAll(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
-describe('真实进程冒烟', () => {
+// 每条用例都要 spawn 一个 node 子进程（--experimental-strip-types 启动时要剥整个模块图），
+// 默认 5s 在满载机器上会被启动耗光：本机 load 900 时「未登录时 whoami」超时假红过一次。
+// 给到 30s；真挂死（子进程不退出、接口不该通）仍会红。
+describe('真实进程冒烟', { timeout: 30_000 }, () => {
   it('用 node --experimental-strip-types 能启动并输出 help', async () => {
     const { code, stdout, stderr } = await zdd(['help']);
     expect(code).toBe(0);

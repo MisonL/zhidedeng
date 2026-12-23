@@ -236,7 +236,10 @@ describe('planBatch', () => {
   });
 });
 
-describe('命令行', () => {
+// 这一组每条都要真起一次 node 子进程跑 sync-feishu.ts（还要写完临时表格与假服务端
+// 的整轮同步）。默认 5s 在满载机器上不够：本机 load 879 时一次红 5 条、全是
+// 「Test timed out in 5000ms」，逻辑本身没坏。给到 30s，真挂死仍会红。
+describe('命令行', { timeout: 30_000 }, () => {
   const BASE_TOKEN = 'base-token-SECRET';
   const SYNC_TOKEN = 'sync-token-SECRET';
   let dir: string;

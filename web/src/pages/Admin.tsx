@@ -854,7 +854,7 @@ export default function Admin() {
       {message && <p className="form-success">{message}</p>}
       {/* 封顶提示只在待审页显示：批量审核期间用户能切到别的页签，而那次
           load 用的是点击时的旧 tab 值，返回后仍会把 cappedNotice 设上——
-          不加这一层，别的页签会挂着一条「待审列表翻到页数上限」。 */}
+          不加这一层，别的页签会挂着一条「待审列表翻到页数上限/翻页停滞」。 */}
       {tab === 'submissions' && cappedNotice && <p className="form-error" role="status">{cappedNotice}</p>}
 
       {tab === 'submissions' && (

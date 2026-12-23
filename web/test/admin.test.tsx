@@ -584,7 +584,7 @@ describe('审核台的批量语义', () => {
       payload: { name: `站 ${index}`, url: `https://s${index}.example.com/` },
     }));
     const review = deferred<unknown>();
-    const fetchMock = stubApi({
+    stubApi({
       'GET /api/admin/submissions': { items: first, total: 100 },
       'GET /api/admin/posts': { items: [] },
       'POST /api/admin/submissions/batch-review': () => review.promise,
@@ -597,15 +597,15 @@ describe('审核台的批量语义', () => {
     fireEvent.click(await screen.findByRole('tab', { name: /待审文章/ }));
     await screen.findByText('没有待审文章');
     review.resolve({ results: [] });
-    // 等旧 tab 那次 load 跑完（停滞判定是 4 页一轮）。
-    await waitFor(() => expect(callsTo(fetchMock, 'GET', '/api/admin/submissions').length).toBeGreaterThanOrEqual(8));
-    expect(screen.queryByText(/翻页停滞|翻到页数上限/)).not.toBeInTheDocument();
-    // 「不出现」得有对照，否则第二轮压根没跑到、断言是白过：切页时 effect 会清空
-    // submissions、页签退回裸「待审投稿」；现在它重新显示 (50/100)，说明第二轮确实
-    // 跑完并写了 submissions 与 pendingTotal —— cappedNotice 与它们在同一处一起
-    // set，所以提示是被页签守卫挡住的，不是没设。
+    // 顺序要紧：先等第二轮真把状态写进来，再断言提示不存在。反过来写的话，请求刚
+    // 发出、setCappedNotice 还没落盘，那条「不存在」就是空断言（变异能红只是抢到了
+    // act flush 的时序，不是构造保证）。
+    // 页签重新显示「待审投稿 (50/100)」即状态已写的证据：切页 effect 会把它清成裸
+    // 「待审投稿」，而带 /总数 只可能来自停滞或封顶分支——那两个分支与 cappedNotice
+    // 在同一处一起 set，所以提示是被页签守卫挡住的，不是没设。
     expect(await screen.findByRole('tab', { name: '待审投稿 (50/100)' })).toBeInTheDocument();
-  }, 20_000);
+    expect(screen.queryByText(/翻页停滞|翻到页数上限/)).not.toBeInTheDocument();
+  });
 
   it('服务端翻页原地打转时报错，既不拿半截列表冒充取全也不空转到上限', async () => {
     // 每页都返回同样的 50 条、total 说 100：窗口卡住或服务端分页有 bug。

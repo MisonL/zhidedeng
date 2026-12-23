@@ -150,19 +150,25 @@
  * （表单 40）；热词最窄的「API」20x33。按项目自己的移动端规范（触控目标 44x44）
  * 这三处都不合格。WCAG 2.5.8 那条 24x24 有个「相邻目标的圆不重叠」的间距例外，
  * 这几个位置靠例外勉强算合规——但例外不是达标，本文件按 44 要求自己。
- * 登录/注册不动外观，用 ::after 把命中区向四周扩（与旁边的「|」分隔符和「注册」
- * 之间各有 8px 以上间距，左右各扩 8px 不重叠；上下各 11px 落在 46 高的导航行内）。
+ * 登录/注册不动外观，用 ::after 把命中区向四周扩（上下各 11px，仍在 46 高的导航行
+ * 内；这条依赖「.nav-auth 在 .nav-right 里」——上面 46 行那条激活态下划线的
+ * `.nav-group:not(.nav-right) .nav-link::after` 特异度更高，真把 .nav-auth 挪出
+ * .nav-right，下划线会被这条 inset 抢走位置）。
+ * ≤380px 时 `.nav-auth` 的 gap 收到 4px，左右各扩 8px 会连「|」分隔符一起盖住；
+ * 分隔符不是可点元素，且「注册」在 DOM 里更靠后、绘制在上，所以点分隔符落到「注册」，
+ * 不会反过来抢走「登录」。
  * 搜索框只加高度——它是全站用得最多的输入，手指落在 36 高的输入框里最难控制。
- * 桌面端布局完全不动。
+ * 细指针设备（桌面）布局完全不动。
  */
 @media (pointer: coarse) {
-  .nav-auth .nav-link { position: relative; }
+  /* .nav-link 本身已经是 position: relative，这里不再重复声明。 */
   .nav-auth .nav-link::after { content: ''; position: absolute; inset: -11px -8px; }
-  /* 热词不能像登录那样用 ::after 往外扩：它离下面粘性导航只有 2px，往下扩
-     10px 会盖住导航链接的顶边（点「首页」变成点热词）。所以高度给真实的
-     min-height（头部多 11px），宽度用 padding 配等值负 margin：盒子向两侧各
-     长 8px 吃满 16px 列间距，排版位置一个像素都不动。「API」因此是 36x44
-     而不是 44x44——再宽就要和相邻热词抢点击了，宁可窄一点也不覆盖兄弟目标。 */
+  /* 热词不能像登录那样用伪元素往外扩：它离下面粘性导航只有 2px，往下扩 10px 会
+     盖住导航链接的顶边（点「首页」变成点热词）。所以高度给真实的 min-height：
+     ≤760px 上热词从 33 抬到 44（头部多 11px），平板这类宽视口的粗指针从 21 抬到
+     44（多 23px）。宽度用 padding 配等值负 margin：盒子向两侧各长 8px 吃满 16px
+     列间距，排版位置一个像素都不动。「API」因此是 36x44 而不是 44x44——再宽就要
+     和相邻热词抢点击了，宁可窄一点也不覆盖兄弟目标。 */
   .hot-searches a { display: inline-flex; align-items: center; min-height: 44px; padding-block: 0; padding-inline: 8px; margin-inline: -8px; }
   .search-form { height: 48px; }
 }
