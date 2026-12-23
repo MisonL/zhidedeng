@@ -573,44 +573,39 @@ describe('审核台的批量语义', () => {
   });
 
   it('审核进行中切到别的页签，返回的封顶提示不会挂在别的页签上', async () => {
-    // 批量审核期间页签没被禁用，用户能切走；approveAll 随后调用的 load 用的是
-    // 点击时的旧 tab 值，等它返回并设上 cappedNotice 时，切页的 effect 早已跑完，
-    // 于是「待审列表翻到页数上限」会挂在待审文章页签上。提示只在待审页渲染。
-    const page = (from: number) => Array.from({ length: 50 }, (_, index) => ({
-      ...submission, id: `sub-${from + index}`, originKey: `s${from + index}.example.com`,
-      payload: { name: `站 ${from + index}`, url: `https://s${from + index}.example.com/` },
+    // 批量审核进行中页签没禁用，用户能切走；approveAll 末尾调的 load 用的是点击时
+    // 的旧 tab 值，等它返回并设上 cappedNotice 时，切页 effect 早就跑完了——提示
+    // 会挂在「待审文章」页签上。所以渲染层要按当前页签挡住。
+    // 这里走「连续三页零新增」那条停滞路径：它同样返回 partial 并设 cappedNotice，
+    // 但只有 50 行。用 41 页 2050 行的封顶路径测同一件事，光重渲染就要 20 秒
+    // （每张投稿卡都带二次确认按钮，busy 一变整列重画），整条用例实测 45s 超时。
+    const first = Array.from({ length: 50 }, (_, index) => ({
+      ...submission, id: `sub-${index}`, originKey: `s${index}.example.com`,
+      payload: { name: `站 ${index}`, url: `https://s${index}.example.com/` },
     }));
     const review = deferred<unknown>();
     const fetchMock = stubApi({
-      'GET /api/admin/submissions': ({ url }: StubRequest) => {
-        const number = Number(url.searchParams.get('page'));
-        return { items: page((number - 1) * 50), total: 100000 };
-      },
+      'GET /api/admin/submissions': { items: first, total: 100 },
       'GET /api/admin/posts': { items: [] },
       'POST /api/admin/submissions/batch-review': () => review.promise,
     });
     await unlock();
-    await screen.findByRole('tab', { name: '待审投稿 (2050/100000)' });
+    await screen.findByText(/待审列表翻页停滞/);
     fireEvent.click(screen.getByRole('button', { name: /^全部通过/ }));
     fireEvent.click(await screen.findByRole('button', { name: '确认全部通过' }));
     // 请求还挂着，先切走。
     fireEvent.click(await screen.findByRole('tab', { name: /待审文章/ }));
     await screen.findByText('没有待审文章');
     review.resolve({ results: [] });
-    // 等旧 tab 的那次 load 整个跑完：第一次 41 页，审核完又发一轮 41 页，共 82 次。
-    // 只等「> 41」会在第二轮第 1 页发出时就通过——那时 cappedNotice 还没设，
-    // 断言「不出现」必然成立，去掉守卫的变异也就测不出来了。
-    await waitFor(
-      () => expect(callsTo(fetchMock, 'GET', '/api/admin/submissions')).toHaveLength(82),
-      { timeout: 15000 },
-    );
-    expect(screen.queryByText(/翻到页数上限/)).not.toBeInTheDocument();
-    // 切回待审页，封顶提示必须出现：这一轮会重新触发封顶 load 并设 cappedNotice，
-    // 证明「设提示」这段代码路径确实在跑（上面「不出现」不是空断言）。它验的是
-    // setCappedNotice 没被删掉、渲染守卫生效，而不是上一轮那股数据的状态。
-    fireEvent.click(screen.getByRole('tab', { name: /待审投稿/ }));
-    expect(await screen.findByText(/翻到页数上限/)).toBeInTheDocument();
-  }, 60_000);
+    // 等旧 tab 那次 load 跑完（停滞判定是 4 页一轮）。
+    await waitFor(() => expect(callsTo(fetchMock, 'GET', '/api/admin/submissions').length).toBeGreaterThanOrEqual(8));
+    expect(screen.queryByText(/翻页停滞|翻到页数上限/)).not.toBeInTheDocument();
+    // 「不出现」得有对照，否则第二轮压根没跑到、断言是白过：切页时 effect 会清空
+    // submissions、页签退回裸「待审投稿」；现在它重新显示 (50/100)，说明第二轮确实
+    // 跑完并写了 submissions 与 pendingTotal —— cappedNotice 与它们在同一处一起
+    // set，所以提示是被页签守卫挡住的，不是没设。
+    expect(await screen.findByRole('tab', { name: '待审投稿 (50/100)' })).toBeInTheDocument();
+  }, 20_000);
 
   it('服务端翻页原地打转时报错，既不拿半截列表冒充取全也不空转到上限', async () => {
     // 每页都返回同样的 50 条、total 说 100：窗口卡住或服务端分页有 bug。

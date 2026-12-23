@@ -600,15 +600,17 @@ describe('昵称查重走索引', () => {
       'AD MIN',
       '管理员\uFEFF',
     ];
-    for (const [index, nickname] of sneaky.entries()) {
-      const response = await (await account(`sneaky${index}`)).call('PATCH', '/api/me', { nickname });
+    // 一个账号就够：这十条断言看的都是「改昵称被不被挡」，跟是谁在改没关系。
+    // 原来每条各注册一个新账号，注册要算一次口令散列（实测每次 ~430ms），
+    // 11 次就是 4.7s，而 vitest 默认单测超时正好 5s——机器一忙（本机 load 675
+    // 时实测就翻车过）这条用例直接超时红掉，看起来像功能坏了。
+    const who = await account('sneaky0');
+    for (const nickname of sneaky) {
+      const response = await who.call('PATCH', '/api/me', { nickname });
       expect(response.status, `昵称 ${JSON.stringify(nickname)} 应被拒绝`).toBe(400);
     }
     // 正常昵称不能被误伤：带空格的普通英文名是合法的。
-    // 先推进时钟：同一 IP 连续注册会撞「每 IP 每小时」的注册限流（429），
-    // 那是另一条规则，不该混进这条用例里。
-    clock = new Date(clock.getTime() + 3_600_000);
-    expect((await (await account('normalone')).call('PATCH', '/api/me', { nickname: 'John Smith' })).status).toBe(200);
+    expect((await who.call('PATCH', '/api/me', { nickname: 'John Smith' })).status).toBe(200);
   });
 
   it('波斯语/乌尔都语昵称里的 ZWNJ 是正字法字符，不能与无 ZWNJ 写法判重名', async () => {

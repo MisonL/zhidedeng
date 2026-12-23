@@ -143,3 +143,22 @@
   .nav-auth { gap: 4px; }
   .nav-menu-label { font-size: 13px; }
 }
+
+/*
+ * 触屏上头部有三处点不中。iPhone 12（390x844、pointer:coarse）实测：
+ * 「登录」链接只有 28x22——连 WCAG 2.5.8 的 24x24 下限都不到，而它是未登录
+ * 访客唯一的前进按钮；搜索框 36 高；热词胶囊最窄的「API」只有 20x33。
+ * 登录/注册不动外观，用 ::after 把命中区向四周扩（与旁边的「|」分隔符和「注册」
+ * 之间各有 8px 以上间距，左右各扩 8px 不重叠；上下各 11px 落在 46 高的导航行内）。
+ * 搜索框只加高度——它是全站用得最多的输入，手指落在 36 高的输入框里最难控制。
+ * 桌面端布局完全不动。
+ */
+@media (pointer: coarse) {
+  .nav-auth .nav-link { position: relative; }
+  .nav-auth .nav-link::after { content: ''; position: absolute; inset: -11px -8px; }
+  /* 热词不能像登录那样用 ::after 往外扩：它离下面粘性导航只有 2px，往下扩
+     10px 会盖住导航链接的顶边（点「首页」变成点热词）。这里直接给足行高，
+     头部多出 11px，但每个热词都是实打实的 44 高。 */
+  .hot-searches a { display: inline-flex; align-items: center; min-height: 44px; padding-block: 0; }
+  .search-form { height: 48px; }
+}

@@ -128,7 +128,11 @@ describe('deploy.sh 的发布布局', () => {
   });
 });
 
-describe('deploy.sh 真跑一遍（ssh/rsync 用桩）', () => {
+// 每条用例都要真的 fork 一次 bash 跑 deploy.sh（脚本里还有 1 秒健康检查等待），
+// 桩的 ssh/rsync 也是子进程。vitest 默认单测 5s 在这类用例上没余量：本机 load
+// 675（满载跑别的任务）时一次跑红 4 条，全是「Test timed out in 5000ms」，
+// 而部署逻辑本身没问题。给到 30s：卡死仍然会红，只是不再被机器负载假红。
+describe('deploy.sh 真跑一遍（ssh/rsync 用桩）', { timeout: 30_000 }, () => {
   it('健康检查通过：线上换成新版，上一版留在 release.prev，运维文件不动', () => {
     const result = deploy();
     expect(result.status, result.stdout + result.stderr).toBe(0);
