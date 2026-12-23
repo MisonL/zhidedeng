@@ -4,6 +4,7 @@ import './styles/chrome.css';
 import './styles/home.css';
 import './styles/covers.css';
 import './styles/pages.css';
+import './styles/touch.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';

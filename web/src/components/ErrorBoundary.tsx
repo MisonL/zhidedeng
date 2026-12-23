@@ -31,7 +31,7 @@ export default class ErrorBoundary extends Component<{ children: ReactNode }, St
         <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all', background: 'var(--surface-muted, #f5f5f5)', padding: '0.75rem', borderRadius: 8 }}>
           {this.state.error.message}
         </pre>
-        <button type="button" onClick={() => { this.setState({ error: undefined }); window.location.reload(); }}>刷新页面</button>
+        <button type="button" className="btn btn-ghost" onClick={() => { this.setState({ error: undefined }); window.location.reload(); }}>刷新页面</button>
       </div>
     );
   }

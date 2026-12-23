@@ -229,24 +229,8 @@ a.tag:hover { background: var(--red-soft); color: var(--red-deep); }
 .fav-btn[aria-pressed='true'] { color: #d98a0b; }
 .fav-btn[aria-pressed='true'] .icon { fill: currentcolor; animation: vote-pop 360ms var(--ease); }
 
-/*
- * 触屏上的小按钮扩大点击区域。
- *
- * 桌面端 28px 的「投票/收藏/举报」在手机上挤在一起，手指按不准——点错一次
- * 是投了反对票。只在粗指针设备上放大，桌面布局不动；用 padding 而不是
- * min-height，避免把 12px 的图标按钮撑成一块灰块。
- */
-@media (pointer: coarse) {
-  .meta-btn,
-  .btn-small,
-  .text-btn,
-  .text-toggle { min-height: 44px; padding-block: 8px; }
-  .meta-btn { min-width: 44px; justify-content: center; }
-  .tab, .feed-head .segment { min-height: 44px; }
-  /* `.tag` 也当按钮用：对比页的选站、一句话反馈的「能用/挂了」都是它。
-     原来只覆盖 meta-btn/btn-small/text-btn/text-toggle，手机上这两处几乎点不中。 */
-  button.tag, a.tag, .chip { min-height: 44px; padding-block: 6px; }
-}
+/* 粗指针（触屏）规则统一收在 touch.css：main.tsx 最后导入，保证层叠顺序在
+ * home.css / pages.css 之后。放在本文件里会被后面的同特异度规则压回去。 */
 
 /* 尊重系统减少动效偏好 */
 @media (prefers-reduced-motion: reduce) {
