@@ -1040,3 +1040,16 @@ describe('触屏点击区域', () => {
     }
   });
 });
+
+describe('窄屏横滚容器', () => {
+  it('登录态 /me 的 tab 行自身可横滚，不把整页顶出视口', () => {
+    // 走查实测：6 个 tab 合计约 427px，390 视口下 documentElement.scrollWidth 到 441，
+    // 「账户设置」被裁、整页横向平移。规则：tabs-page 必须是横滚容器。
+    const tabs = target('.tabs-page', 'div', ['tabs', 'tabs-page'], []);
+    for (const scenario of SCENARIOS) {
+      const winners = winnersFor(tabs, scenario);
+      const ox = propertyWinner(winners, 'overflow-x');
+      expect(ox?.value, `.tabs-page 缺 overflow-x:auto（tab 行会把 ${scenario.width}px 页面顶出横向滚动）`).toMatch(/^(auto|scroll)$/);
+    }
+  });
+});

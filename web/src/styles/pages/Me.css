@@ -62,7 +62,11 @@
 
 
 
-.tabs-page { margin: 0 -12px 4px; border-bottom: 1px solid var(--line); }
+/* 登录态 6 个 tab（收藏/分享/投稿/通知/Token/账户设置）合计约 427px，390/320 窄屏装不下：
+   nowrap 的 flex 会把最后一个顶出视口、整页横向平移。按 site-nav-inner 的既有模式让
+   tab 行自身成为横滚容器（滚动条隐藏），页面不再跟着横移。 */
+.tabs-page { margin: 0 -12px 4px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.tabs-page::-webkit-scrollbar { display: none; }
 
 
 
