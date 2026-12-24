@@ -80,6 +80,14 @@ describe('未登录', () => {
     renderApp('/me?tab=posts');
     expect(await within(screen.getByRole('main')).findByRole('link', { name: '登录' })).toHaveAttribute('href', '/login?next=%2Fme%3Ftab%3Dposts');
   });
+
+  it('编辑页引导登录并记住编辑地址（不是丢回首页）', async () => {
+    stubApi(signedOut);
+    renderApp('/posts/p1/edit');
+    const main = within(screen.getByRole('main'));
+    expect(await main.findByRole('link', { name: '登录' })).toHaveAttribute('href', '/login?next=%2Fposts%2Fp1%2Fedit');
+    expect(main.queryByLabelText('标题')).not.toBeInTheDocument();
+  });
 });
 
 describe('登录页', () => {

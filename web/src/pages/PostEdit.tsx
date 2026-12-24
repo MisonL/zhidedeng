@@ -3,13 +3,13 @@ import type { FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import type { PostKind } from '@zhidedeng/shared';
 import { api } from '../api';
-import { displayTime, formatDate } from '../format';
+import { displayTime, formatDate, loginPath } from '../format';
 import AsyncView, { Empty } from '../components/AsyncView';
 import ConfirmButton from '../components/ConfirmButton';
 import PostFields, { EMPTY_POST_FORM } from '../components/PostFields';
 import type { PostFormValue } from '../components/PostFields';
 import { useAsync } from '../hooks';
-import { useCatalog, useMe, useToast } from '../state';
+import { useCatalog, useHere, useMe, useToast } from '../state';
 
 const KINDS: { value: PostKind; label: string }[] = [
   { value: 'deal', label: '爆料' },
@@ -33,6 +33,7 @@ export default function PostEdit() {
   const navigate = useNavigate();
   const { data: catalog } = useCatalog();
   const me = useMe();
+  const here = useHere();
   const toast = useToast();
   const post = useAsync((signal) => api.getPost(id, signal), [id]);
   const revision = useAsync((signal) => api.getRevision(id, signal), [id]);
@@ -135,7 +136,7 @@ export default function PostEdit() {
     return (
       <section className="module page form-page">
         <title>编辑文章 · 什么值得蹬</title>
-        <Empty title="登录后才能编辑" action={{ to: '/login', label: '登录' }} />
+        <Empty title="登录后才能编辑" action={{ to: loginPath(here), label: '登录' }} />
       </section>
     );
   }
