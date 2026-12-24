@@ -1,0 +1,123 @@
+/*
+ * 粗指针（手机/平板）触控目标。
+ *
+ * 为什么单独成文件并放在 main.tsx 最后导入：
+ * 之前 @media (pointer: coarse) 分别写在 base.css 和 chrome.css 里，但
+ * home.css / pages.css 在它们之后用同等特异度的规则把尺寸又压了回去
+ * （.meta-btn 34、.segment 32、.text-toggle 32、.chip 32、.post-side .btn 34、
+ * @max-380 的 .tab 40）。层叠按源顺序 + 特异度算，写在前面等于没写——
+ * 第 80 批复审 rev-b80b 的 P1-1 就是这么漏过去的。现在全站粗指针规则统一收在
+ * 这里，由 main.tsx 最后导入；本文件内部也按同样的层叠规则对待 home.css 里
+ * 带上下文的高特异度选择器（.post-side .btn、.feed-head .segment 等）。
+ * 桌面（细指针）样式完全不动。
+ *
+ * 口径见 docs/spec.md「触屏点击区域」：可点控件高度一律 >= 44px；宽度至少
+ * 24px，空间允许时做到 44px（到不了的位置在 spec 里写明原因）。句子、正文、
+ * 表格单元格里的行内文字链接按 WCAG 2.5.8 的 Inline 例外，不在这里强行撑高
+ * （inline 元素纵向撑高会盖住相邻行文字；提示句里的独立链接用 padding-block
+ * 扩命中区，不影响行盒高度）。
+ * 宽屏粗指针（>1040px，如 iPad 横屏）首页右栏仍继承 440px 固定高，本文件把
+ * 用户卡改成 height:auto，让网格行随内容长高，避免分享列表被 overflow:hidden
+ * 裁掉。
+ */
+@media (pointer: coarse) {
+  /* 头部：品牌、导航、登录/注册、热词、搜索框、下拉菜单 */
+  .brand { min-height: 44px; }
+  .nav-link { min-height: 44px; }
+  .nav-auth .nav-link { min-height: 44px; }
+  /* 登录/注册文字盒 390px 下 28px 宽、高已由 min-height 撑到 44；左右各扩 8px
+     补宽（相邻链接之间隔着 gap 8 + 分隔符约 3.5 + gap 8 ≈ 19.5px，两侧各 8
+     不会重叠）。≤380px 时 .nav-auth gap 收到 4px，两链接间距只剩约 11.5px，
+     扩展收窄为两侧各 5px：两链接命中盒互不重叠（间约 1.5px），各仍覆盖分隔符
+     边缘约 1px——「|」是 aria-hidden 不可点元素，无功能影响；再扩就会重叠。
+     .site-nav-inner 在 ≤760px 是 overflow-x:auto，注册的右侧扩展在容器右缘被
+     裁掉：实际命中宽 390px 约 36px（登录约 44px）、320px 约 31px（登录约 36px），
+     都 >= 24px 下限且互不重叠。依赖 .nav-auth 仍在 .nav-right 里：导航激活
+     下划线用的是 .nav-group:not(.nav-right) .nav-link::after，别把 .nav-auth
+     挪出 .nav-right。 */
+  .nav-auth .nav-link::after { content: ''; position: absolute; inset: 0 -8px; }
+  @media (max-width: 380px) {
+    .nav-auth .nav-link::after { inset: 0 -5px; }
+  }
+  .share-popup a, .share-popup button { display: flex; align-items: center; justify-content: center; min-height: 44px; }
+  /* 热词不能用伪元素往外扩：离下面粘性导航只有 2px，往下扩 10px 会盖住导航链接的
+     顶边（点「首页」变成点热词）。高度给真实 min-height；宽度用 padding 配等值负
+     margin 吃满 16px 列间距，排版位置不动。「API」因此是 36x44 而不是 44x44——
+     再宽就要和相邻热词抢点击了。 */
+  .hot-searches a { display: inline-flex; align-items: center; min-height: 44px; padding-block: 0; padding-inline: 8px; margin-inline: -8px; }
+  .search-form { height: 48px; }
+  .search-form input, .search-form button { min-height: 44px; }
+
+  /* 按钮：.btn 覆盖加载更多、空态动作、提交、筛选、签到；.btn-small 覆盖卡片与
+     评论表单；.post-side .btn 是 home.css @max-760 的高特异度覆盖，这里必须同
+     选择器写一遍才赢。 */
+  .btn, .btn-small { min-height: 44px; }
+  .post-side .btn { min-height: 44px; }
+  .meta-btn { min-height: 44px; min-width: 44px; justify-content: center; }
+  .text-btn, .text-toggle { min-height: 44px; padding-block: 8px; }
+  .tab, .segment, .feed-head .segment { min-height: 44px; }
+  button.tag, a.tag, .chip { min-height: 44px; padding-block: 6px; }
+  /* .chip-placeholder 也带 .chip 类（Models.tsx），因此上面的 min-height 同样把
+     懒加载 Models.css 里的 height: 32px 顶到 44px（min-height 优先于 height）：
+     目录到货时骨架和真 chip 同高，整排不跳。 */
+  .password-toggle { min-height: 44px; }
+  .kind-option span { display: inline-flex; align-items: center; min-height: 44px; }
+  .avatar-option { min-height: 44px; min-width: 44px; }
+
+  /* 表单控件：排除单选框/复选框（.kind-option 的 radio 是隐形覆盖层，尺寸由
+     里面的 span 决定）和搜索框（由 48px 的 .search-form 撑开）。
+     字号统一 ≥16：iOS Safari 聚焦小于 16px 的输入控件会把整页放大且失焦不还原；
+     手机（≤760px）已由 pages/chrome.css 定到 16px，但 body 是 14px 字号，粗指针
+     宽屏（iPad 竖屏 820/横屏 1024+）会落回 14，这里在 coarse 下兜底到 16。 */
+  input:not([type='radio'], [type='checkbox'], [type='search']),
+  textarea,
+  select { min-height: 44px; font-size: 16px; }
+  .search-form input { font-size: 16px; }
+
+  /* 投票与文章元信息 */
+  .vote-group { height: auto; min-height: 44px; }
+  .vote-btn { min-height: 44px; }
+  .article-meta a { display: inline-flex; align-items: center; min-height: 44px; }
+  a.post-source { display: inline-flex; align-items: center; min-height: 44px; }
+  /* 卡片标题链接：把 line-clamp 挪到 a 自己身上并给 min-height，单行标题也撑到
+     44（父级 .post-title 保留原 line-clamp；两行截断仍由 a 上的 line-clamp:2 控制）。 */
+  .post-title a { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-height: 44px; }
+  /* 行内提示链接：inline 元素的纵向 padding 不参与行盒高度（父段落高度不变），
+     但会扩大命中区；按盒模型，15px 字高 + 上下各 15px = 45px 命中高。 */
+  .hint a:not(.btn),
+  .state a:not(.btn),
+  .page-sub a,
+  .demo-notice a { padding-block: 15px; }
+  .metrics dd a { padding-block: 15px; }
+  .data-table th a:not(.btn),
+  .data-table td a:not(.btn) { display: inline-flex; align-items: center; min-height: 44px; }
+
+  /* 首页横幅、用户卡、侧栏列表、页脚 */
+  .banner-cta { min-height: 44px; }
+  .banner-arrow { min-height: 44px; }
+  /* 圆点视觉上还是 24px 高的小胶囊，但命中盒向上下各扩 10px：.banner 有
+     overflow:hidden，所以容器底边上移 10px 留出空间，不然下半截被裁掉。 */
+  .banner-dots { bottom: 10px; }
+  .banner-dot { width: 24px; height: 44px; margin-block: -10px; }
+  .mini-dot { width: 24px; height: 44px; }
+  .user-links a { min-height: 44px; }
+  .checkin-btn, .guest-checkin { min-height: 44px; }
+  .module-more { min-height: 44px; }
+  .section-more { display: inline-flex; align-items: center; min-height: 44px; }
+  .side-list a { min-height: 44px; padding-block: 11px; }
+  .side-stations a { min-height: 44px; }
+  .share-list a { min-height: 44px; }
+  .vendor-link { min-height: 44px; }
+  .vendor-models a { min-height: 44px; }
+  .footer-links a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding-inline: 8px; margin-inline: -8px; }
+  /* >1040px（iPad 横屏等）时 .hero-grid > * 仍是 height:440px，用户卡里
+     .user-links + 签到 + 分享列表被本文件撑高后会被 overflow:hidden 裁掉最后一条。
+     三栏一起改成 auto + min-height:440px：网格行随用户卡长高，横幅/厂商栏被
+     stretch 到同一高度，不会在横幅下方留出空白条；厂商浮层原本固定 440px，
+     高度改 100% 跟随被 stretch 的 .vendor-nav（否则底边比整行短一截）。
+     桌面细指针不受影响。 */
+  @media (min-width: 1041px) {
+    .hero-grid > * { height: auto; min-height: 440px; }
+    .vendor-flyout { height: 100%; }
+  }
+}

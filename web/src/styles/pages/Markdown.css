@@ -1,0 +1,32 @@
+/* Markdown 渲染容器样式。由 Markdown 组件 import（文章详情、投稿预览共用）。 */
+.markdown { margin-top: 20px; font-size: 16px; line-height: 1.85; }
+.markdown > * + * { margin-top: 0.9em; }
+/* 正文标题由 Markdown 组件整体降一级（作者 `#`→h2、`##`→h3、`###`→h4，`####`→h5，
+   `#####`/`######`→h6 封顶，不存在 h7）。base.css 的 margin 重置只列 h1/h2/h3，降级后
+   作者 `###`（现 h4）会落到 UA 底边距、凭空比旧版多约 22px；这里给 h2..h6 统一 `margin:1.5em 0 0`
+   把底边距压回 0，字号 22/20/17 与降级前的 h1/h2/h3 完全对齐，`####` 及更深（h5/h6）按新层级
+   顺排（少见，属有意取舍），不再依赖 UA 默认。 */
+.markdown h2, .markdown h3, .markdown h4, .markdown h5, .markdown h6 { margin: 1.5em 0 0; color: var(--ink); font-weight: 700; line-height: 1.4; }
+.markdown > :first-child { margin-top: 0; }
+.markdown h2 { font-size: 22px; }
+.markdown h3 { font-size: 20px; }
+.markdown h4 { font-size: 17px; }
+.markdown h5 { font-size: 15px; }
+.markdown h6 { font-size: 13px; }
+.markdown ul, .markdown ol { padding-left: 1.5em; }
+.markdown ul { list-style: disc; }
+.markdown ol { list-style: decimal; }
+.markdown a { color: var(--red); text-decoration: underline; text-underline-offset: 3px; }
+.markdown blockquote { margin: 0.9em 0 0; padding: 4px 14px; border-left: 3px solid var(--line-strong); color: var(--text-2); }
+.markdown code { padding: 1px 5px; border-radius: 4px; background: #f3f0ea; }
+.markdown pre { padding: 12px 14px; border-radius: 8px; background: #2b2522; color: #f6f1ea; overflow-x: auto; }
+.markdown pre code { padding: 0; background: none; }
+.markdown table { width: 100%; border-collapse: collapse; }
+.markdown th, .markdown td { padding: 6px 10px; border: 1px solid var(--line); text-align: left; }
+.markdown img { border-radius: 8px; }
+/* 第 41 批从 pages.css 拆出这个文件时丢了 @media 外壳，15px 泄漏到桌面（同特异度源序
+   在后，压掉首行的 16px）。按 init 提交（cd8addb）的原样恢复：15px 只属于 ≤760px 窄屏，
+   桌面正文回到设计值 16px。标题字号是显式 px、边距 em 按标题自身字号解析，均不受影响。 */
+@media (max-width: 760px) {
+  .markdown { font-size: 15px; }
+}

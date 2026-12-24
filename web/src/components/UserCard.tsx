@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import type { Post } from '@zhidedeng/shared';
 import { api, ApiError } from '../api';
 import { useAsync, useCarousel } from '../hooks';
-import { loginPath } from '../format';
+import { loginPath, registerPath } from '../format';
 import { useHere, useMe, useToast } from '../state';
 import AsyncView, { Empty, Skeleton } from './AsyncView';
 import Icon from './Icon';
@@ -86,14 +86,16 @@ function MyShares() {
 }
 
 function GuestCard() {
-  const login = loginPath(useHere());
+  const here = useHere();
+  const login = loginPath(here);
+  const register = registerPath(here);
   return (
     <>
       <span className="user-avatar" role="img" aria-label="默认头像" />
       <p className="user-name">Hi~ 登录发现更多精彩</p>
       <p className="user-greeting">登录后可以投票、收藏、评论和投稿</p>
       <nav className="user-links" aria-label="个人中心">
-        <Link to="/register">注册账号</Link>
+        <Link to={register}>注册账号</Link>
       </nav>
       <Link className="btn btn-red checkin-btn" to={login}>登录</Link>
       <Link className="btn btn-ghost guest-checkin" to={login}>签到领Token</Link>

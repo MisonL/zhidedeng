@@ -1,0 +1,28 @@
+/*
+ * JetBrains Mono 完整 latin 版（40KB），只给文章页的代码块。
+ * 由 Markdown 组件（懒加载分片）import：进文章页才下载，不进首屏。
+ * 家族名与 fontsource 的一致，这样如果两份都在（理论上不会：subset 是首屏、
+ * 这份是懒页），浏览器按 unicode-range 匹配即可。
+ */
+@font-face {
+  font-family: 'JetBrains Mono Full';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url('../../node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2') format('woff2-variations');
+}
+
+/* 代码块要完整字母表：显式切到完整版。base.css 的 code 规则用的是 --font-num
+ * （子集，首屏用），子集里没有 a-z 的大部分字母。这里用宽覆盖的 `code` 选择器
+ * 而不是 `.markdown code`：引这个文件的页面（文章、投稿预览、API 文档、Token
+ * 凭证）都可能有 <code>——文档页整张接口表都是 code，只切 .markdown 会让同一行
+ * 路径里数字用子集、字母用系统等宽，两种字宽混排。这条只在懒页面 CSS 里，
+ * 首屏不受影响。 */
+code {
+  font-family: 'JetBrains Mono Full', 'SF Mono', ui-monospace, monospace;
+}
+
+/* 方法标签（GET/POST…）与 Agent Token 输入框同理：需要完整字母表。 */
+.method, .agent-token-issued input {
+  font-family: 'JetBrains Mono Full', 'SF Mono', ui-monospace, monospace;
+}

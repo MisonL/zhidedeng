@@ -1,0 +1,1145 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { admin, adminToken } from '../src/admin';
+import { apiError, callsTo, deferred, renderApp, stubApi } from './helpers';
+import type { StubRequest } from './helpers';
+
+const submission = {
+  id: 'sub-1', kind: 'station', channel: 'feishu', originKey: 'a.example.com', batchId: 'batch-1',
+  action: 'upsert', payload: { name: '示例站', url: 'https://a.example.com/', description: '描述' },
+  actorHandle: null, status: 'pending', reason: null,
+  createdAt: '2026-11-10T02:00:00.000Z', reviewedAt: null,
+};
+
+const post = {
+  id: 'post-1', kind: 'review', title: '待审文章标题', summary: '摘要', authorHandle: 'alice',
+  stationSlug: null, modelSlug: null, publishedAt: '2026-11-10T03:00:00.000Z', status: 'pending',
+};
+
+const removed = {
+  slug: 'gone-example-com', removedAt: '2026-11-10T04:00:00.000Z',
+  name: '已下架的示例站', url: 'https://gone.example.com/', hasRevert: false,
+};
+
+/** 每个用例都要先输密钥，这里统一封装。 */
+async function unlock() {
+  renderApp('/admin');
+  fireEvent.change(await screen.findByLabelText('管理密钥'), { target: { value: 'x'.repeat(32) } });
+  fireEvent.click(screen.getByRole('button', { name: '进入' }));
+  await screen.findByRole('heading', { name: '审核台' });
+}
+
+beforeEach(() => {
+  sessionStorage.clear();
+});
+
+/**
+ * 「全部通过」是不可撤销操作，现在走 ConfirmButton：点一次只是展开追问，
+ * 必须再点「确认全部通过」才真的提交。所有走批量审核的用例都从这里进。
+ */
+async function confirmApproveAll() {
+  // 按钮文案现在带条数（「全部通过（N 条新增/更新）」），并把下架请求拆到另一个按钮。
+  fireEvent.click(await screen.findByRole('button', { name: /^全部通过/ }));
+  fireEvent.click(await screen.findByRole('button', { name: '确认全部通过' }));
+}
+
+describe('审核台', () => {
+  it('没有密钥时只显示入口，不请求任何管理接口', async () => {
+    const fetchMock = stubApi({});
+    renderApp('/admin');
+    expect(await screen.findByLabelText('管理密钥')).toBeInTheDocument();
+    // 密钥是管理接口的唯一凭据，没填就不该发出请求。
+    expect(fetchMock.mock.calls.some(([input]) => String(input).startsWith('/api/admin'))).toBe(false);
+  });
+
+  it('填了密钥后用 Bearer 头请求待审投稿，并列出内容摘要', async () => {
+    const fetchMock = stubApi({ 'GET /api/admin/submissions': { items: [submission], total: 1 } });
+    await unlock();
+    expect(await screen.findByText('示例站 · https://a.example.com/')).toBeInTheDocument();
+    expect(screen.getByText('飞书')).toBeInTheDocument();
+    expect(screen.getByText('a.example.com')).toBeInTheDocument();
+    const sent = fetchMock.mock.calls.find(([input]) => String(input).startsWith('/api/admin/submissions'))!;
+    expect((sent[1]?.headers as Record<string, string>).authorization).toBe(`Bearer ${'x'.repeat(32)}`);
+  });
+
+  it('单条通过会调用审核接口并刷新列表', async () => {
+    let items = [submission];
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': () => ({ items, total: items.length }),
+      'POST /api/admin/submissions/sub-1/review': () => { items = []; return { ...submission, status: 'approved' }; },
+    });
+    await unlock();
+    // 单条「通过」和「全部通过」一样不可撤销（站点 upsert 是整包替换），要二次确认。
+    fireEvent.click(await screen.findByRole('button', { name: '通过' }));
+    expect(await screen.findByText(/通过后这个站的内容与报价会被整包替换/)).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'POST', '/api/admin/submissions/sub-1/review')).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: '确认通过' }));
+    expect(await screen.findByText('已通过')).toBeInTheDocument();
+    const review = callsTo(fetchMock, 'POST', '/api/admin/submissions/sub-1/review');
+    expect(review[0].body).toEqual({ status: 'approved' });
+    expect(await screen.findByText('没有待审投稿')).toBeInTheDocument();
+  });
+
+  it('全部通过把当前列表的 id 一起提交给批量审核', async () => {
+    const second = { ...submission, id: 'sub-2', originKey: 'b.example.com', payload: { name: '第二站', url: 'https://b.example.com/' } };
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: [submission, second], total: 2 },
+      'POST /api/admin/submissions/batch-review': {
+        // 契约只回 {id, status, reason}，不回整条记录（500 条时是 295KB 无用载荷）。
+        results: [{ id: 'sub-1', status: 'approved', reason: null },
+          { id: 'sub-2', status: 'approved', reason: null }],
+      },
+    });
+    await unlock();
+    await confirmApproveAll();
+    expect(await screen.findByText('已通过 2 条')).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'POST', '/api/admin/submissions/batch-review')[0].body)
+      .toEqual({ ids: ['sub-1', 'sub-2'], status: 'approved' });
+  });
+
+  it('切到文章页签取待审文章，并能通过', async () => {
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/posts': { items: [post] },
+      'POST /api/admin/posts/post-1/review': { id: 'post-1', status: 'approved' },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: /待审文章/ }));
+    expect(await screen.findByText('待审文章标题')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '通过' }));
+    expect(await screen.findByText('已通过')).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'POST', '/api/admin/posts/post-1/review')[0].body).toEqual({ status: 'approved' });
+  });
+
+  it('已下架站点可以一键恢复', async () => {
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/stations/removed': { items: [removed] },
+      'POST /api/admin/stations/gone-example-com/restore': { slug: removed.slug, restored: true },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: /已下架站点/ }));
+    // 列表按站名认人，slug 退到副行（只给 slug 时误下架后认不出是哪个站）。
+    expect(await screen.findByText('已下架的示例站')).toBeInTheDocument();
+    expect(screen.getByText(/gone\.example\.com/)).toBeInTheDocument();
+    // 下架时间是排障信息，必须显示出来。
+    expect(screen.getByText(/下架于/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '恢复' }));
+    expect(await screen.findByText('已恢复')).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'POST', '/api/admin/stations/gone-example-com/restore')).toHaveLength(1);
+  });
+
+  it('可回退站点：在线站也能退回上一版（误批最常见的就是在线站）', async () => {
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/stations/revertible': {
+        items: [{ slug: 'online-shop', name: '在线示例站', url: 'https://online.example.com/', removedAt: null, snapshotAt: '2026-11-10T03:00:00.000Z' }],
+      },
+      'POST /api/admin/stations/online-shop/revert': { slug: 'online-shop', restoredName: '上一版', offerCount: 2 },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: /可回退站点/ }));
+    expect(await screen.findByText('在线示例站')).toBeInTheDocument();
+    // 状态要写清楚：这个列表不分上下架（在线站也可能有快照）。
+    expect(screen.getByText(/^在线/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '退回上次投稿前' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认退回' }));
+    expect(await screen.findByText('已退回上次投稿前')).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'POST', '/api/admin/stations/online-shop/revert')).toHaveLength(1);
+  });
+
+  it('没有快照的站不显示「退回上次投稿前」', async () => {
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/stations/removed': { items: [removed] },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: /已下架站点/ }));
+    await screen.findByText('已下架的示例站');
+    // fixture 的 hasRevert 是 false：目录导入写进来的站没有快照，按钮不该出现。
+    expect(screen.queryByRole('button', { name: '退回上次投稿前' })).not.toBeInTheDocument();
+  });
+
+  it('已下架文章可以一键恢复', async () => {
+    // 已发布内容必须能撤回。群友来源的文章原先只能「去飞书撤销通过」，
+    // 而那条路走不通——撤销后记录直接不在批次里，生成不了下架请求。
+    const withdrawn = { id: 'feishu-rec1', removedAt: '2026-11-10T05:00:00.000Z' };
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/posts/removed': { items: [withdrawn] },
+      'POST /api/admin/posts/feishu-rec1/restore': { id: withdrawn.id, restored: true },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: /已下架文章/ }));
+    expect(await screen.findByText('feishu-rec1')).toBeInTheDocument();
+    // 下架时间是排障信息：要能判断是哪次误操作。
+    expect(screen.getByText(/下架于/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '恢复' }));
+    expect(await screen.findByText('已恢复')).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'POST', '/api/admin/posts/feishu-rec1/restore')).toHaveLength(1);
+  });
+
+  it('已上线文章可以下架，下架后跳到「已下架文章」', async () => {
+    // 撤回入口只能放在已上线列表：待审的还没物化，实体不存在，
+    // 在那里放「下架」点下去只会 404，但作者会以为稿子没了。
+    const live = { ...post, id: 'post-1', status: 'approved' as const };
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/posts': { items: [live] },
+      'GET /api/admin/posts/removed': { items: [] },
+      'POST /api/admin/posts/post-1/withdraw': { id: 'post-1', removed: true },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: /已上线文章/ }));
+    expect(await screen.findByText('待审文章标题')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: '下架' }));
+    // 一键下架会让文章立即从前台消失，和单条「通过」一样要二次确认。
+    fireEvent.click(await screen.findByRole('button', { name: '确认下架' }));
+    expect(await screen.findByText(/已下架，可在/)).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'POST', '/api/admin/posts/post-1/withdraw')).toHaveLength(1);
+    // 操作完自动切到已下架列表，管理员能立刻确认结果
+    expect(await screen.findByText('没有已下架的文章')).toBeInTheDocument();
+  });
+
+  it('已下架站点再次投稿时，审核卡片明确告警「通过会重新上线」', async () => {
+    // 已下架的站不在公开目录里，impact 会把它当成「新建站点」；
+    // 一次普通审核就把人工下架的决定覆盖掉，而审核员完全不知情。
+    const downed = { slug: 'downed-1', name: '已下线的示例站', url: 'https://downed.example.com/', removedAt: '2026-11-01T00:00:00.000Z', hasRevert: false };
+    stubApi({
+      'GET /api/admin/submissions': {
+        items: [{
+          ...submission,
+          payload: { ...(submission.payload as object), url: 'https://downed.example.com/' },
+        }],
+        total: 1,
+      },
+      'GET /api/admin/stations/removed': { items: [downed] },
+    });
+    await unlock();
+    expect(await screen.findByText(/该站当前已下架：通过审核会把它重新上线/)).toBeInTheDocument();
+  });
+
+  it('待审文章列表不提供下架按钮', async () => {
+    // 待审稿还没物化。这里给「下架」会渲染成一个必然 404 的按钮，
+    // 而作者会以为投稿被删了——撤回只对已上线内容有意义。
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/posts': { items: [post] },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: /待审文章/ }));
+    expect(await screen.findByText('待审文章标题')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '下架' })).toBeNull();
+  });
+
+  it('密钥被服务端拒绝时退回入口，不把无效密钥留在会话里', async () => {
+    stubApi({ 'GET /api/admin/submissions': () => new Response(JSON.stringify({ error: { code: 'FORBIDDEN', message: '密钥无效' } }), { status: 403 }) });
+    await unlock();
+    expect(await screen.findByLabelText('管理密钥')).toBeInTheDocument();
+    expect(sessionStorage.getItem('zdd.adminToken')).toBeNull();
+  });
+
+  it('单条操作失败时显示原因，列表保持可见', async () => {
+    stubApi({
+      'GET /api/admin/submissions': { items: [submission], total: 1 },
+      'POST /api/admin/submissions/sub-1/review': () =>
+        new Response(JSON.stringify({ error: { code: 'MODEL_EXISTS', message: '模型已存在' } }), { status: 409 }),
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('button', { name: '通过' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认通过' }));
+    expect(await screen.findByText('模型已存在')).toBeInTheDocument();
+    // 失败不该把已经取到的内容清空。
+    expect(within(screen.getByRole('list')).getByText('示例站 · https://a.example.com/')).toBeInTheDocument();
+  });
+});
+
+describe('审核台的批量语义', () => {
+  it('批量审核部分失败时必须报出来，不能显示全部成功', async () => {
+    const second = { ...submission, id: 'sub-2', originKey: 'b.example.com', payload: { name: '第二站', url: 'https://b.example.com/' } };
+    stubApi({
+      'GET /api/admin/submissions': { items: [submission, second], total: 2 },
+      // 后端逐条独立事务：单条失败仍是 HTTP 200，错误只在 results[].error 里。
+      'POST /api/admin/submissions/batch-review': {
+        results: [{ id: 'sub-1', status: 'approved', reason: null },
+          { id: 'sub-2', error: { status: 409, code: 'MODEL_EXISTS', message: '模型 m 已存在' } }],
+      },
+    });
+    await unlock();
+    await confirmApproveAll();
+    expect(await screen.findByText('1 条未通过：模型 m 已存在')).toBeInTheDocument();
+  });
+
+  it('撞上数据库繁忙时合并同因提示，并把未处理条数说清楚', async () => {
+    // 撞锁时每条错误都是同一句「数据库繁忙，请重试」。逐条拼起来会变成一条
+    // 几百字的长横幅；而且库已经锁上了，后面还能发下一块吗——不能，
+    // 继续发只会把前面几块的结果埋掉。
+    const second = { ...submission, id: 'sub-2', originKey: 'b.example.com', payload: { name: '第二站', url: 'https://b.example.com/' } };
+    stubApi({
+      'GET /api/admin/submissions': { items: [submission, second], total: 2 },
+      'POST /api/admin/submissions/batch-review': {
+        results: [
+          { id: 'sub-1', error: { status: 503, code: 'BUSY', message: '数据库繁忙，请重试' } },
+          { id: 'sub-2', error: { status: 503, code: 'BUSY', message: '数据库繁忙，请重试' } },
+        ],
+      },
+    });
+    await unlock();
+    await confirmApproveAll();
+    expect(await screen.findByText('2 条未通过：数据库繁忙，请重试（2 条）')).toBeInTheDocument();
+  });
+
+  it('撞锁后停止后续分块，并把「未发出」的条数说清楚', async () => {
+    // 150 条要发两块（上限 100）。第一块整块撞锁：库已经锁上了，第二块不该再发，
+    // 而且要告诉审核员还剩 50 条没发出去——只报「100 条未通过」会让人以为都试过了。
+    const page = (from: number) => Array.from({ length: 50 }, (_, index) => ({
+      ...submission, id: `sub-${from + index}`, originKey: `s${from + index}.example.com`,
+      payload: { name: `站 ${from + index}`, url: `https://s${from + index}.example.com/` },
+    }));
+    const pages: Record<string, unknown> = {};
+    for (const [index, from] of [0, 50, 100].entries()) pages[`${index + 1}`] = { items: page(from), total: 150 };
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': ({ url }: StubRequest) => pages[url.searchParams.get('page') ?? '1'] ?? { items: [], total: 150 },
+      'POST /api/admin/submissions/batch-review': ({ body }: StubRequest) => ({
+        results: (body as { ids: string[] }).ids.map(id => ({ id, error: { status: 503, code: 'BUSY', message: '数据库繁忙，请重试' } })),
+      }),
+    });
+    await unlock();
+    await confirmApproveAll();
+    expect(await screen.findByText('100 条未通过：数据库繁忙，请重试（100 条）；另有 50 条未发出')).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'POST', '/api/admin/submissions/batch-review')).toHaveLength(1);
+  });
+
+  it('第二块直接 503 时，说出前一块已经做到哪了', async () => {
+    // 第一块正常（100 条已通过），第二块整个请求 503。原来 catch 里只剩服务端
+    // 那句「数据库繁忙」，results 声明在 try 里拿不到，管理员不知道自己这几十条
+    // 是成了还是没成，只能整批重试——而重试会把已通过的报成「已审核」。
+    const page = (from: number) => Array.from({ length: 50 }, (_, index) => ({
+      ...submission, id: `sub-${from + index}`, originKey: `s${from + index}.example.com`,
+      payload: { name: `站 ${from + index}`, url: `https://s${from + index}.example.com/` },
+    }));
+    const pages: Record<string, unknown> = {};
+    for (const [index, from] of [0, 50, 100].entries()) pages[`${index + 1}`] = { items: page(from), total: 150 };
+    let call = 0;
+    stubApi({
+      'GET /api/admin/submissions': ({ url }: StubRequest) => pages[url.searchParams.get('page') ?? '1'] ?? { items: [], total: 150 },
+      'POST /api/admin/submissions/batch-review': ({ body }: StubRequest) => {
+        call += 1;
+        // 服务端对每个收到的 id 都回一条，第一块就是 100 条。
+        if (call === 1) return { results: (body as { ids: string[] }).ids.map(id => ({ id, status: 'approved' })) };
+        return apiError(503, 'BUSY', '数据库繁忙，请重试');
+      },
+    });
+    await unlock();
+    await confirmApproveAll();
+    // 第一块 100 条都算已通过（不含被替代的），第二块 50 条发出去了但没拿到结果。
+    // 文本可能被拆成多个文本节点，用 textContent 匹配整个容器。
+    const alert = await screen.findByText((_, node) => node?.tagName === 'P' && (node.textContent ?? '').includes('已发出 150 条'));
+    expect(alert.textContent).toContain('数据库繁忙，请重试');
+    // 分多条断言，不要整串匹配：横幅里还有拒绝数等可变片段。
+    expect(alert.textContent).toContain('已发出 150 条，其中已通过 100 条');
+    expect(alert.textContent).toContain('未通过 0 条');
+    // 第二块 50 条已经发出、一个结果都没拿回来。既不在「已通过」也不在
+    // 「未发出」，不报出来就是凭空少了 50 条。
+    expect(alert.textContent).toContain('50 条未拿到结果（可重试）');
+  });
+
+  it('被后端自动拒绝的行不混进「已通过」，并带上拒绝原因', async () => {
+    // rejected 是后端写下的结论（这里是改稿基线已作废），不是审核员点通过的
+    // 那几条。原来「已通过」= 无错误条目数 − superseded，把 rejected 一并算成
+    // 通过，管理员以为内容上线了，其实被拒了。
+    // reason 用真实的作废文案：「站点已不存在，视为已下架」其实是 approved+reason
+    // （submissions.ts 的 materialize 分支），拿它当 rejected 的 fixture 是假的。
+    const stale = '文章已更新到第 3 版，这次修改基于第 2 版，已作废';
+    const second = { ...submission, id: 'sub-2', originKey: 'b.example.com', payload: { name: '第二站', url: 'https://b.example.com/' } };
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: [submission, second], total: 2 },
+      'POST /api/admin/submissions/batch-review': {
+        results: [{ id: 'sub-1', status: 'approved', reason: null }, { id: 'sub-2', status: 'rejected', reason: stale }],
+      },
+    });
+    await unlock();
+    await confirmApproveAll();
+    // 桩要与请求自洽：列表里两条，发出去就得是这两个 id，否则「已拒绝 1 条」
+    // 是凭空造的响应，ids↔results 的映射根本没验到。
+    expect(callsTo(fetchMock, 'POST', '/api/admin/submissions/batch-review')[0].body)
+      .toMatchObject({ ids: ['sub-1', 'sub-2'] });
+    // 结论词「已作废」必须在横幅里——本批的立论就是说清为什么被拒。
+    expect(await screen.findByText(`已通过 1 条，已拒绝 1 条（${stale}）`)).toBeInTheDocument();
+  });
+
+  it('第一块就 503 时也报得出已发出，不因结果空着而闭口', async () => {
+    // 进度原来按 results.length > 0 判断：第一块整个请求 503 时 results 是空的，
+    // 这句就被整个省掉，「一条都没落地」被读成「还没开始发」。
+    // 「未拿到结果」那段同理不能按「前一块有结果」算。
+    const items = Array.from({ length: 120 }, (_, index) => ({
+      ...submission, id: `sub-${index}`, originKey: `s${index}.example.com`,
+      payload: { name: `站 ${index}`, url: `https://s${index}.example.com/` },
+    }));
+    stubApi({
+      'GET /api/admin/submissions': ({ url }: StubRequest) => (url.searchParams.get('page') === '2'
+        ? { items: items.slice(100, 120), total: 120 }
+        : { items: items.slice(0, 100), total: 120 }),
+      'POST /api/admin/submissions/batch-review': () => apiError(503, 'BUSY', '数据库繁忙，请重试'),
+    });
+    await unlock();
+    await confirmApproveAll();
+    const alert = await screen.findByText((_, node) => node?.tagName === 'P' && (node.textContent ?? '').includes('已发出 100 条'));
+    expect(alert.textContent).toContain('已通过 0 条');
+    expect(alert.textContent).toContain('100 条未拿到结果（可重试）');
+    expect(alert.textContent).toContain('另有 20 条未发出');
+  });
+
+  it('拒绝原因过长时截断，不把横幅撑成一段论文', async () => {
+    const long = '文章已更新到第 9 版，这次修改基于第 1 版，审核期间又连续改了七次所以这一版整体作废，请重新对照最新正文再提交一次';
+    stubApi({
+      'GET /api/admin/submissions': { items: [submission], total: 1 },
+      'POST /api/admin/submissions/batch-review': {
+        results: [{ id: 'sub-1', status: 'rejected', reason: long }],
+      },
+    });
+    await unlock();
+    await confirmApproveAll();
+    const banner = await screen.findByText(/已拒绝 1 条（/);
+    // 59 字的长因要截：横幅里应该头尾都在、中间用省略号，总长度压住。
+    // （真实的服务端作废文案是 27 字，在阈值内整句保留——那条由下面
+    // 「多条同因」用例断言「已作废」完整出现。）
+    expect((banner.textContent ?? '').length).toBeLessThan(70);
+    expect(banner.textContent).toContain('…');
+    expect(banner.textContent).toContain('文章已更新到第 9 版');
+    expect(banner.textContent).not.toContain('审核期间又连续改了七次');
+  });
+
+  it('翻页之间有人在审核时，重叠的那条不数两遍也不提前收工', async () => {
+    // 页与页重叠是真实会发生的：第 1 页取完之后有人通过了一条，后面的行往前挤，
+    // 第 2 页的首条就是第 1 页的末条。原来直接 concat：按钮显示「(101)」，
+    // 而 all.length 也比真实条数先够到 total，可能提前停手漏掉最后一页。
+    const page = (from: number) => Array.from({ length: 50 }, (_, index) => ({
+      ...submission, id: `sub-${from + index}`, originKey: `s${from + index}.example.com`,
+      payload: { name: `站 ${from + index}`, url: `https://s${from + index}.example.com/` },
+    }));
+    const first = page(0);
+    // 取完第 1 页后有人通过了一条，后面的行整体前移：第 2 页首条与第 1 页末条
+    // 重复，且只剩 49 条（没装满 = 到页尾了）。
+    const second = [...first.slice(-1), ...page(50).slice(0, 48)];
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': ({ url }: StubRequest) => (url.searchParams.get('page') === '2'
+        ? { items: second, total: 99 }
+        : { items: first, total: 100 }),
+      'POST /api/admin/submissions/batch-review': ({ body }: StubRequest) => ({
+        results: (body as { ids: string[] }).ids.map(id => ({ id, status: 'approved', reason: null })),
+      }),
+    });
+    await unlock();
+    // 99 条而不是 100：重复那条只数一遍。
+    expect(await screen.findByRole('tab', { name: '待审投稿 (98)' })).toBeInTheDocument();
+    await confirmApproveAll();
+    const sent = callsTo(fetchMock, 'POST', '/api/admin/submissions/batch-review')[0].body as { ids: string[] };
+    // 98 = 50 + 48：重复那条只数一遍，页尾按「没装满」判定而不是凑 total。
+    expect(sent.ids).toHaveLength(98);
+    expect(new Set(sent.ids).size).toBe(98);
+    expect(sent.ids).toContain('sub-49');
+    expect(sent.ids).toContain('sub-97');
+    // 第 3 页不该再发：第 2 页只有 49 条，已经说明后面没有行了。
+    expect(callsTo(fetchMock, 'GET', '/api/admin/submissions')).toHaveLength(2);
+  });
+
+  it('多条同因与被拒但没给原因的条目分别说清', async () => {
+    // rejected 里允许有条目没有 reason（驳回不填理由），不点明就会被读成
+    // 「三条同一个原因」；同因重复时要合并计数，别把横幅写成三遍同样的话。
+    const stale = '文章已更新到第 3 版，这次修改基于第 2 版，已作废';
+    const rows = [0, 1, 2].map(index => ({
+      ...submission, id: `sub-${index + 1}`, originKey: `s${index}.example.com`,
+      payload: { name: `站 ${index}`, url: `https://s${index}.example.com/` },
+    }));
+    stubApi({
+      'GET /api/admin/submissions': { items: rows, total: 3 },
+      'POST /api/admin/submissions/batch-review': {
+        results: [
+          { id: 'sub-1', status: 'rejected', reason: stale },
+          { id: 'sub-2', status: 'rejected', reason: stale },
+          { id: 'sub-3', status: 'rejected', reason: null },
+        ],
+      },
+    });
+    await unlock();
+    await confirmApproveAll();
+    expect(await screen.findByText(`已拒绝 3 条（${stale}×2，另 1 条未给原因）`)).toBeInTheDocument();
+  });
+
+  it('1000 条整页的边界：20 个满页取满即返回，不需要空页探针，也不反过来报错', async () => {
+    // total 恰好是 pageSize 的整数倍（1000 = 20 个满页）时没有短页可探。
+    // 循环走完由 `all.length >= maxTotal` 兜底正常返回——这条用例钉住两件事：
+    // 只发 20 次 GET（不额外探空页），且不会在取满之后反而抛「条数过多」。
+    const page = (from: number) => Array.from({ length: 50 }, (_, index) => ({
+      ...submission, id: `sub-${from + index}`, originKey: `s${from + index}.example.com`,
+      payload: { name: `站 ${from + index}`, url: `https://s${from + index}.example.com/` },
+    }));
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': ({ url }: StubRequest) => {
+        const number = Number(url.searchParams.get('page'));
+        return number <= 20 ? { items: page((number - 1) * 50), total: 1000 } : { items: [], total: 1000 };
+      },
+    });
+    await unlock();
+    expect(await screen.findByRole('tab', { name: '待审投稿 (1000)' })).toBeInTheDocument();
+    // 20 个满页就够：不再多发一页空页去探，取满由循环外的 all.length >= maxTotal 兜底。
+    expect(callsTo(fetchMock, 'GET', '/api/admin/submissions')).toHaveLength(20);
+  });
+
+  it('每页只挤出一条新行（窗口慢漂移）时翻到上限，报出已取与总数两个数', async () => {
+    // 每页 49 条旧行 + 1 条新行：stalePages 永远归零，会一路翻到上限。这时
+    // 手里的条数远没到 total，「待审条目过多（超过 70 条），请先分批处理」
+    // 是误导——真因是窗口在漂，重新加载才对。
+    const first = Array.from({ length: 50 }, (_, index) => ({
+      ...submission, id: `sub-${index}`, originKey: `s${index}.example.com`,
+      payload: { name: `站 ${index}`, url: `https://s${index}.example.com/` },
+    }));
+    stubApi({
+      'GET /api/admin/submissions': ({ url }: StubRequest) => {
+        const number = Number(url.searchParams.get('page'));
+        const fresh = { ...submission, id: `fresh-${number}`, originKey: `fresh-${number}.example.com`,
+          payload: { name: `新站 ${number}`, url: `https://fresh-${number}.example.com/` } };
+        return { items: [fresh, ...first.slice(1)], total: 1000 };
+      },
+    });
+    await unlock();
+    // 每页都有 1 条新行 → 不会触发「连续三页零新增」的停滞判定，会一路翻到
+    // 页数上限；报的是「翻到页数上限，已取 N 条，服务端共 M 条」，不再拿
+    // all.length 去猜是超量还是停滞（那个判断会随重叠量在 2049/2050 间抖动）。
+    // 20 页：首屏 50 条新 + 后 19 页各 1 条新 = 69 条。
+    expect(await screen.findByText(/翻到页数上限：已取 69 条，翻页时服务端最多报过 1000 条/)).toBeInTheDocument();
+  });
+
+  it('待审恰好等于封顶条数（2050）时，41 页都装满也算取全，不能反过来报条数过多', async () => {
+    // 2050 = 41 个满页：没有短页可探，循环会正常走完。此时 all.length 已经
+    // 等于 maxTotal，必须正常返回；否则会把一个刚好 2050 条的队列判成超量。
+    const page = (from: number) => Array.from({ length: 50 }, (_, index) => ({
+      ...submission, id: `sub-${from + index}`, originKey: `s${from + index}.example.com`,
+      payload: { name: `站 ${from + index}`, url: `https://s${from + index}.example.com/` },
+    }));
+    stubApi({
+      'GET /api/admin/submissions': ({ url }: StubRequest) => {
+        const number = Number(url.searchParams.get('page'));
+        return { items: page((number - 1) * 50), total: 2050 };
+      },
+    });
+    await unlock();
+    expect(await screen.findByRole('tab', { name: '待审投稿 (2050)' })).toBeInTheDocument();
+    expect(screen.queryByText(/翻到页数上限/)).not.toBeInTheDocument();
+  });
+
+  it('服务端报出天文数字的 total 时按绝对页数封顶，不会串行发几千个请求', async () => {
+    // maxPages 会跟着 total 长，而 total 是服务端说的。真给一个 100000 的
+    // 响应，光算页数就会发 2001 个串行请求、渲染 10 万行——用户等死、服务端
+    // 被打爆。封顶到 41 页后直接报「条数过多」，让管理员走分批。
+    // 混合批：2050 条里掺 1 条下架请求。两个弹窗的分项都要能加回已加载数，
+    // 下架弹窗同样得带封顶说明——下架请求也可能在后面没加载的那段。
+    const page = (from: number) => Array.from({ length: 50 }, (_, index) => ({
+      ...submission, id: `sub-${from + index}`, originKey: `s${from + index}.example.com`,
+      action: from === 0 && index === 0 ? 'remove' : 'upsert',
+      // 下架投稿的真实 payload 长这样（summarize 读 payload.slug），别拿站点
+      // 新增的 {name,url} 凑数——那样「下架 」后面是空的，用例却照样绿。
+      payload: from === 0 && index === 0
+        ? { slug: 's0-example-com', submissionId: 'sub-0' }
+        : { name: `站 ${from + index}`, url: `https://s${from + index}.example.com/` },
+    }));
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': ({ url }: StubRequest) => {
+        const number = Number(url.searchParams.get('page'));
+        return { items: page((number - 1) * 50), total: 100000 };
+      },
+    });
+    await unlock();
+    // 报错要说清两个数，并且把已经取到的 2050 条摆出来——只报错的话管理员
+    // 既看不到也审不了，2000 条以上直接变成死路。
+    // 写死 41：这是产品上的封顶值（admin.ts 里 MAX_PAGES 不含它），导出常量来
+    // 推数字的话，有人把封顶改成 400 用例也照样绿——那正是这条用例要拦的。
+    const cap = 2050;
+    expect(await screen.findByText(new RegExp(`已取 ${cap} 条，翻页时服务端最多报过 100000 条`))).toBeInTheDocument();
+    // 页签要显示「已加载/总数」：只显示 (2050) 会被读成待审一共就这么多。
+    expect(await screen.findByRole('tab', { name: `待审投稿 (${cap}/100000)` })).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'GET', '/api/admin/submissions')).toHaveLength(41);
+    // 「全部通过」四个字容易被读成「把全部待审都审掉」，确认弹窗必须写明只处理
+    // 已加载的这批、还有多少没加载，分项（新增/更新 2049、下架 1）还要能加回 2050。
+    const capped = `注意：目前只加载了前 ${cap} 条（服务端报过待审共 100000 条；新增/更新 ${cap - 1}、下架 1），其余 ${100000 - cap} 条未加载。`;
+    fireEvent.click(await screen.findByRole('button', { name: /^全部通过/ }));
+    expect(await screen.findByText(new RegExp(`确认通过 ${cap - 1} 条新增/更新投稿？${capped}此操作不可撤销。`))).toBeInTheDocument();
+    // 下架弹窗也要同一句边界说明：删掉它的话下面这条断言会红。
+    fireEvent.click(await screen.findByRole('button', { name: /^批准下架/ }));
+    expect(await screen.findByText(new RegExp(`确认批准 1 条下架请求？站点会立刻从线上消失，可在「已下架」里恢复。${capped}`))).toBeInTheDocument();
+    // 下架条目的摘要按 slug 显示，fixture 得用真实 payload 才测得到。
+    expect(screen.getByText('下架 s0-example-com')).toBeInTheDocument();
+  });
+
+  it('审核进行中切到别的页签，返回的封顶提示不会挂在别的页签上', async () => {
+    // 批量审核进行中页签没禁用，用户能切走；approveAll 末尾调的 load 用的是点击时
+    // 的旧 tab 值，等它返回并设上 cappedNotice 时，切页 effect 早就跑完了——提示
+    // 会挂在「待审文章」页签上。所以渲染层要按当前页签挡住。
+    // 这里走「连续三页零新增」那条停滞路径：它同样返回 partial 并设 cappedNotice，
+    // 但只有 50 行。用 41 页 2050 行的封顶路径测同一件事，光重渲染就要 20 秒
+    // （每张投稿卡都带二次确认按钮，busy 一变整列重画），整条用例实测 45s 超时。
+    const first = Array.from({ length: 50 }, (_, index) => ({
+      ...submission, id: `sub-${index}`, originKey: `s${index}.example.com`,
+      payload: { name: `站 ${index}`, url: `https://s${index}.example.com/` },
+    }));
+    const review = deferred<unknown>();
+    stubApi({
+      'GET /api/admin/submissions': { items: first, total: 100 },
+      'GET /api/admin/posts': { items: [] },
+      'POST /api/admin/submissions/batch-review': () => review.promise,
+    });
+    await unlock();
+    await screen.findByText(/待审列表翻页停滞/);
+    fireEvent.click(screen.getByRole('button', { name: /^全部通过/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认全部通过' }));
+    // 请求还挂着，先切走。
+    fireEvent.click(await screen.findByRole('tab', { name: /待审文章/ }));
+    await screen.findByText('没有待审文章');
+    review.resolve({ results: [] });
+    // 顺序要紧：先等第二轮真把状态写进来，再断言提示不存在。反过来写的话，请求刚
+    // 发出、setCappedNotice 还没落盘，那条「不存在」就是空断言（变异能红只是抢到了
+    // act flush 的时序，不是构造保证）。
+    // 页签重新显示「待审投稿 (50/100)」即状态已写的证据：切页 effect 会把它清成裸
+    // 「待审投稿」，而带 /总数 只可能来自停滞或封顶分支——那两个分支与 cappedNotice
+    // 在同一处一起 set，所以提示是被页签守卫挡住的，不是没设。
+    expect(await screen.findByRole('tab', { name: '待审投稿 (50/100)' })).toBeInTheDocument();
+    expect(screen.queryByText(/翻页停滞|翻到页数上限/)).not.toBeInTheDocument();
+  });
+
+  it('服务端翻页原地打转时报错，既不拿半截列表冒充取全也不空转到上限', async () => {
+    // 每页都返回同样的 50 条、total 说 100：窗口卡住或服务端分页有 bug。
+    // 这时静默返回 50 条的话，管理员点「全部通过」只过了 50 条，界面还显示
+    // 「已通过 50 条」像一切正常——漏掉的那 50 条没人知道。
+    const first = Array.from({ length: 50 }, (_, index) => ({
+      ...submission, id: `sub-${index}`, originKey: `s${index}.example.com`,
+      payload: { name: `站 ${index}`, url: `https://s${index}.example.com/` },
+    }));
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: first, total: 100 },
+      'POST /api/admin/submissions/batch-review': { results: [] },
+    });
+    await unlock();
+    expect(await screen.findByText(/待审列表翻页停滞/)).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'POST', '/api/admin/submissions/batch-review')).toHaveLength(0);
+    // 停滞判定要早于页数上限生效：否则每次都要空头发满 20 个请求才报错，
+    // 既拖慢界面也把同一份列表反复压给服务端。
+    expect(callsTo(fetchMock, 'GET', '/api/admin/submissions')).toHaveLength(4);
+    // 停滞也要把已取到的行摆出来（partial）：只报错就又回到「既看不到也审不了」
+    // 的死路，那是上一批刚修掉的东西。
+    expect(await screen.findByRole('tab', { name: '待审投稿 (50/100)' })).toBeInTheDocument();
+  });
+
+  it('待审超过一页时翻页取全，而不是只看第一页 50 条', async () => {
+    const page = (from: number) => Array.from({ length: 50 }, (_, index) => ({
+      ...submission, id: `sub-${from + index}`, originKey: `s${from + index}.example.com`,
+      payload: { name: `站 ${from + index}`, url: `https://s${from + index}.example.com/` },
+    }));
+    const first = page(0);
+    const second = page(50);
+    const fetchMock = stubApi({
+      // 第 3 页越界返回空：判停认的是「这一页没装满」，不是「凑够了 total」。
+      'GET /api/admin/submissions': ({ url }: StubRequest) => (url.searchParams.get('page') === '2'
+        ? { items: second, total: 100 }
+        : url.searchParams.get('page') === '3'
+          ? { items: [], total: 100 }
+          : { items: first, total: 100 }),
+    });
+    await unlock();
+    expect(await screen.findByRole('tab', { name: '待审投稿 (100)' })).toBeInTheDocument();
+    const pages = callsTo(fetchMock, 'GET', '/api/admin/submissions').map(call => call.url.searchParams.get('page'));
+    expect(pages).toContain('2');
+  });
+
+  it('取消二次确认时不发批量请求', async () => {
+    const fetchMock = stubApi({ 'GET /api/admin/submissions': { items: [submission], total: 1 } });
+    await unlock();
+    // 按钮文案现在带条数（「全部通过（N 条新增/更新）」），并把下架请求拆到另一个按钮。
+    fireEvent.click(await screen.findByRole('button', { name: /^全部通过/ }));
+    // 展开后点「取消」：不该发出任何批量请求。
+    expect(screen.getByText(/确认通过 1 条新增\/更新投稿/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(callsTo(fetchMock, 'POST', '/api/admin/submissions/batch-review')).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: '确认全部通过' })).not.toBeInTheDocument();
+  });
+
+  it('退出后清空内存里的列表，不留残留数据', async () => {
+    stubApi({ 'GET /api/admin/submissions': { items: [submission], total: 1 } });
+    await unlock();
+    await screen.findByText('示例站 · https://a.example.com/');
+    fireEvent.click(screen.getByRole('button', { name: '退出' }));
+    // 回到入口态，旧列表不再渲染。
+    expect(await screen.findByLabelText('管理密钥')).toBeInTheDocument();
+    expect(screen.queryByText('示例站 · https://a.example.com/')).not.toBeInTheDocument();
+  });
+  it('superseded 单独披露，不混进「已通过」', async () => {
+    // 被同站新版本替代的行线上是另一版；笼统算进「已通过」会让审核员
+    // 以为这批内容都按自己看到的版本上线了。
+    stubApi({ 'GET /api/admin/submissions': { items: [submission], total: 1 },
+      'POST /api/admin/submissions/batch-review': { results: [
+        { id: 'sub-1', status: 'superseded', reason: null },
+      ] } });
+    await unlock();
+    await confirmApproveAll();
+    expect(await screen.findByText(/已被同站新版本替代/)).toBeInTheDocument();
+    expect(screen.queryByText(/^已通过 1 条$/)).not.toBeInTheDocument();
+  });
+
+  it('账号运维页可以禁用账号、恢复账号、重置密码（不再只能手打 curl）', async () => {
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'POST /api/admin/users/alice/disable': { handle: 'alice', disabled: true },
+      'POST /api/admin/accounts/reset-password': { ok: true, handle: 'alice', revokedSessions: 2, revokedAgentTokens: 1 },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: '账号' }));
+    fireEvent.change(screen.getByLabelText('用户名'), { target: { value: 'alice' } });
+
+    // 禁用是破坏性操作：二次确认，且确认前不发请求。
+    fireEvent.click(screen.getByRole('button', { name: '禁用账号' }));
+    expect(callsTo(fetchMock, 'POST', '/api/admin/users/alice/disable')).toHaveLength(0);
+    fireEvent.click(await screen.findByRole('button', { name: '确认禁用' }));
+    expect(await screen.findByText('已禁用 alice')).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'POST', '/api/admin/users/alice/disable')[0].body).toEqual({ disabled: true });
+
+    fireEvent.click(screen.getByRole('button', { name: '恢复账号' }));
+    expect(await screen.findByText('已恢复 alice')).toBeInTheDocument();
+
+    // 重置密码：结果里带回吊销数量，管理员能确认「旧会话真的失效了」。
+    fireEvent.change(screen.getByLabelText('新密码'), { target: { value: 'a-strong-password-42' } });
+    fireEvent.click(screen.getByRole('button', { name: '重置密码' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认重置' }));
+    expect(await screen.findByText(/吊销 2 个会话、1 个 Agent 凭证/)).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'POST', '/api/admin/accounts/reset-password')[0].body).toEqual({ username: 'alice', newPassword: 'a-strong-password-42' });
+  });
+
+  it('操作记录页签列出「谁、什么动作、对什么」，并支持署名', async () => {
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/audit': {
+        items: [{ id: 'a1', actor: '值班-小王', ip: '127.0.0.1', action: 'account.tokens', target: 'alice', detail: { delta: 50, memo: '补偿' }, at: '2026-11-10T03:00:00.000Z' }],
+        nextCursor: null,
+      },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: '操作记录' }));
+    expect(await screen.findByText('值班-小王')).toBeInTheDocument();
+    expect(screen.getByText('account.tokens')).toBeInTheDocument();
+    expect(screen.getByText('alice')).toBeInTheDocument();
+    // 资金类动作要连金额与理由一起看得见。
+    expect(screen.getByText(/"memo":"补偿"/)).toBeInTheDocument();
+    // 署名输入框：写进后续请求头（百分号编码，HTTP 头只能是 Latin-1）。
+    const input = screen.getByLabelText(/操作人署名/);
+    fireEvent.change(input, { target: { value: '张三' } });
+    expect(localStorage.getItem('zhidedeng.admin.operator')).toBe('张三');
+  });
+
+  it('页签有 tablist/tab 语义，「退出」不冒充页签', async () => {
+    stubApi({ 'GET /api/admin/submissions': { items: [submission], total: 1 } });
+    await unlock();
+    expect(screen.getByRole('tablist')).toBeInTheDocument();
+    const tabs = screen.getAllByRole('tab');
+    // 待审投稿 / 待审文章 / 已上线文章 / 已下架站点 / 已下架文章 / 可回退站点 / 举报 / 账号 / 操作记录
+    expect(tabs.map(tab => tab.textContent?.trim().split(' ')[0])).toEqual(['待审投稿', '待审文章', '已上线文章', '已下架站点', '已下架文章', '可回退站点', '举报', '账号', '操作记录']);
+    expect(tabs.some(tab => tab.textContent?.includes('退出'))).toBe(false);
+    expect(screen.getByRole('tab', { name: /待审投稿/ })).toHaveAttribute('aria-selected', 'true');
+  });
+});
+
+describe('拒绝理由与时间兜底', () => {
+  it('拒绝时可以填理由，理由随请求一起提交，作者能在 /me 看到', async () => {
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: [submission], total: 1 },
+      'POST /api/admin/submissions/sub-1/review': { ...submission, status: 'rejected', reason: '链接打不开' },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('button', { name: '拒绝' }));
+    // 先展开理由输入，再确认，避免误点直接驳回。
+    fireEvent.change(screen.getByLabelText('驳回理由（可选）'), { target: { value: ' 链接打不开 ' } });
+    fireEvent.click(screen.getByRole('button', { name: '确认拒绝' }));
+    expect(await screen.findByText('已拒绝')).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'POST', '/api/admin/submissions/sub-1/review')[0].body)
+      .toEqual({ status: 'rejected', reason: '链接打不开' });
+  });
+
+  it('理由留空时不传 reason 字段', async () => {
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: [submission], total: 1 },
+      'POST /api/admin/submissions/sub-1/review': { ...submission, status: 'rejected' },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('button', { name: '拒绝' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认拒绝' }));
+    await screen.findByText('已拒绝');
+    expect(callsTo(fetchMock, 'POST', '/api/admin/submissions/sub-1/review')[0].body).toEqual({ status: 'rejected' });
+  });
+
+  it('下架时间不合法时显示「时间未知」，不渲染 Invalid Date', async () => {
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/stations/removed': { items: [{ slug: 'bad-time', removedAt: 'not-a-date', name: '坏时间站', url: null, hasRevert: false }] },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: /已下架站点/ }));
+    expect(await screen.findByText(/时间未知/)).toBeInTheDocument();
+    expect(screen.queryByText(/Invalid Date/)).not.toBeInTheDocument();
+  });
+});
+
+describe('管理接口被反代挡住时的提示', () => {
+  it('404 解释成「未对公网开放」而不是「请求失败」', async () => {
+    // nginx 模板对 /api/admin/ 直接 return 404。不解释的话，运维只会看到
+    // 「请求失败（404）」然后去翻后端日志，而后端根本没收到请求。
+    adminToken.set('k'.repeat(32));
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 404 }));
+    await expect(admin.listSubmissions('pending')).rejects.toThrow(/未对公网开放/);
+  });
+});
+
+describe('管理密钥被拒时的反馈', () => {
+  it('密钥无效时退回输入态并说明原因，而不是静默清空', async () => {
+    adminToken.set('k'.repeat(32));
+    // 键是「方法 路径」；返回体用 apiError 拼成标准错误形状。
+    stubApi({ 'GET /api/admin/submissions': apiError(403, 'FORBIDDEN', 'token 无效') });
+    renderApp('/admin');
+    // 退回输入态：输入框重新出现
+    expect(await screen.findByLabelText(/管理密钥/)).toBeTruthy();
+    // 且必须给出原因，否则用户以为按钮没反应
+    expect(await screen.findByText(/管理密钥无效/)).toBeTruthy();
+    // 失效的密钥不应该留在存储里
+    expect(sessionStorage.getItem('zdd.adminToken')).toBeNull();
+  });
+});
+
+describe('待审卡片的变更提示', () => {
+  const stationItem = (slug: string, url: string, lowestRate: number) => ({
+    slug, name: slug, url, description: '现在的描述', lowestRate,
+  });
+  const pendingStation = (url: string, channel = 'feishu') => ({
+    ...submission, channel,
+    payload: {
+      name: '示例站', url, description: '被换掉的描述',
+      rechargeThreshold: null, paymentMethods: [], offers: [{ modelSlug: 'claude-sonnet', rate: 0.3 }],
+    },
+  });
+
+  it('站点地址是 FQDN 尾点写法时，也认出「已有站点」而不是「新建」', async () => {
+    // 归一不一致时，尾点站会被当成新站，审核员看不到「这一通过会覆盖什么」。
+    stubApi({
+      'GET /api/admin/submissions': { items: [pendingStation('https://dotui.example.com/')], total: 1 },
+      'GET /api/stations': { items: [stationItem('sub-dotui-example-com', 'https://dotui.example.com./', 0.9)], total: 1 },
+    });
+    await unlock();
+    expect(await screen.findByText(/更新已有站点/)).toBeInTheDocument();
+    expect(screen.queryByText(/新建站点/)).not.toBeInTheDocument();
+  });
+
+  it('agent 渠道且站点地址带尾点时，仍认作更新（这一层没有分组兜底）', async () => {
+    // 非飞书渠道不分组，不存在「分组兜底」替它兜住尾点差异，所以这条专门钉精确层：
+    // 少一次去尾点，审核员就会看到「新建站点」，而实际是覆盖已有站。
+    stubApi({
+      'GET /api/admin/submissions': { items: [pendingStation('https://dotagent2.example.com/', 'agent')], total: 1 },
+      'GET /api/stations': { items: [stationItem('sub-dotagent2', 'https://dotagent2.example.com./', 0.9)], total: 1 },
+    });
+    await unlock();
+    expect(await screen.findByText(/更新已有站点/)).toBeInTheDocument();
+    expect(screen.queryByText(/新建站点/)).not.toBeInTheDocument();
+  });
+
+  it('www 与裸域各有一条站时，按精确 hostname 命中，不取错的那条', async () => {
+    // 服务端认领是「精确优先」。只按飞书分组键找会取到另一条，倍率提示就指错了站。
+    stubApi({
+      'GET /api/admin/submissions': { items: [pendingStation('https://twin.example.com/')], total: 1 },
+      'GET /api/stations': {
+        items: [
+          stationItem('sub-twin', 'https://twin.example.com/', 0.9),
+          stationItem('sub-www-twin', 'https://www.twin.example.com/', 0.5),
+        ],
+        total: 2,
+      },
+    });
+    await unlock();
+    // 投稿是裸域 → 必须拿裸域那条的 0.9x
+    expect(await screen.findByText(/最低倍率 0\.9x → 0\.3x/)).toBeInTheDocument();
+  });
+
+  it('web/agent 渠道不套用飞书分组：只会新建站时如实提示「新建站点」', async () => {
+    // 服务端只对 channel==='feishu' 分组；web/agent 投 www 写法会另建一条站。
+    // 审核台若照飞书口径分组，会误报「更新已有站点」，审核员以为在覆盖。
+    stubApi({
+      'GET /api/admin/submissions': { items: [pendingStation('https://www.solo.example.com/', 'agent')], total: 1 },
+      'GET /api/stations': { items: [stationItem('sub-solo', 'https://solo.example.com/', 0.9)], total: 1 },
+    });
+    await unlock();
+    expect(await screen.findByText(/新建站点/)).toBeInTheDocument();
+    expect(screen.queryByText(/更新已有站点/)).not.toBeInTheDocument();
+  });
+
+  it('飞书渠道仍然按分组兜底：www 写法更新裸域那条站', async () => {
+    stubApi({
+      'GET /api/admin/submissions': { items: [pendingStation('https://www.solo.example.com/', 'feishu')], total: 1 },
+      'GET /api/stations': { items: [stationItem('sub-solo', 'https://solo.example.com/', 0.9)], total: 1 },
+    });
+    await unlock();
+    expect(await screen.findByText(/更新已有站点/)).toBeInTheDocument();
+  });
+
+  it('站点更新时提示报价将被整包替换，并给出最低倍率变化', async () => {
+    // 线上已有该站点（catalog 带 lowestRate），投稿会把报价整包替换掉
+    stubApi({
+      'GET /api/admin/submissions': {
+        items: [{
+          ...submission, channel: 'agent', actorHandle: 'someone',
+          payload: {
+            slug: 'sub-a-example-com', name: '示例站', url: 'https://a.example.com/', description: '被换掉的描述',
+            rechargeThreshold: null, paymentMethods: [], offers: [{ modelSlug: 'claude-sonnet', rate: 0.3 }],
+          },
+        }],
+        total: 1,
+      },
+      'GET /api/stations': {
+        // url 必须给：审核台按 hostname 反查当前站点（payload 里没有 slug）。
+        items: [{ slug: 'sub-a-example-com', name: '示例站', url: 'https://a.example.com/', description: '现在的描述', lowestRate: 0.9 }],
+        total: 1,
+      },
+    });
+    await unlock();
+    // 审核员必须看到「这一通过会替换报价」以及倍率会变成多少
+    expect(await screen.findByText(/报价将被整包替换为 1 条/)).toBeInTheDocument();
+    expect(await screen.findByText(/最低倍率 0\.9x → 0\.3x/)).toBeInTheDocument();
+  });
+});
+
+describe('Hook顺序', () => {
+ it('锁定态和解锁态渲染的 hook数量一致，不触发 React的 Hooks警告', async () => {
+ // 回归：`useCatalog()` 曾经被放在 `if (!token) return ...` 之后。锁定态渲染到
+ // useEffect 就结束，解锁态多出一个 useContext，React 直接报
+ // 「change in the order of Hooks」——这是硬性规则，不是可以忽略的警告。
+ const errors: string[] = [];
+ const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+ errors.push(args.map(String).join(' '));
+ });
+ try {
+ await unlock();
+ await screen.findByRole('heading', { name: '审核台' });
+ expect(errors.filter(line => /order of Hooks/.test(line))).toEqual([]);
+ } finally {
+ spy.mockRestore();
+ }
+ });
+});
+
+describe('举报页签分页', () => {
+  const makeReport = (id: string) => ({
+    id, targetType: 'comment' as const, targetId: `c-${id}`, reporterHandle: 'demo-pedal',
+    reason: `理由 ${id}`, detail: null, status: 'open' as const,
+    createdAt: '2026-11-20T00:00:00.000Z', handledAt: null, targetAlive: true, targetLabel: `评论 ${id}`,
+  });
+
+  it('首次请求不带游标，「加载更多」带上一页返回的游标并追加', async () => {
+    const fetchMock = stubApi({
+      'GET /api/admin/reports': ({ url }: { url: URL }) => (
+        url.searchParams.get('cursor') === null
+          ? { items: [makeReport('a'), makeReport('b')], total: 3, pageSize: 20, nextCursor: '2026-11-20T00:00:00.000Z|7' }
+          : { items: [makeReport('c')], total: 3, pageSize: 20, nextCursor: null }
+      ),
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: /举报/ }));
+    expect(await screen.findByText('理由 a')).toBeInTheDocument();
+    const first = callsTo(fetchMock, 'GET', '/api/admin/reports').at(-1)!;
+    expect(first.url.searchParams.get('cursor')).toBeNull();
+    expect(first.url.searchParams.get('pageSize')).toBe('20');
+
+    fireEvent.click(screen.getByRole('button', { name: /加载更多（共 3 条）/ }));
+    expect(await screen.findByText('理由 c')).toBeInTheDocument();
+    // 追加：前两条还在。
+    expect(screen.getByText('理由 a')).toBeInTheDocument();
+    expect(screen.getByText('理由 b')).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'GET', '/api/admin/reports').at(-1)!.url.searchParams.get('cursor')).toBe('2026-11-20T00:00:00.000Z|7');
+    // nextCursor 为 null 后按钮消失，不会一直显示「还有 N 条」。
+    expect(screen.queryByRole('button', { name: /加载更多/ })).not.toBeInTheDocument();
+  });
+
+  it('翻页期间有新举报插入时，游标不会把同一条返回两次', async () => {
+    // 复刻状态机：第 2 页原本会重复 a 并漏掉 c（offset 的典型错位）。
+    // 用游标后，第 2 页从「a 之后」继续，返回的是 c。
+    const errors: unknown[] = [];
+    const originalError = console.error;
+    console.error = (...args: unknown[]) => { errors.push(args[0]); };
+    try {
+      stubApi({
+        'GET /api/admin/reports': ({ url }: { url: URL }) => (
+          url.searchParams.get('cursor') === null
+            ? { items: [makeReport('a'), makeReport('b')], total: 3, pageSize: 20, nextCursor: 'cur-1' }
+            : { items: [makeReport('c')], total: 3, pageSize: 20, nextCursor: null }
+        ),
+      });
+      await unlock();
+      fireEvent.click(await screen.findByRole('tab', { name: /举报/ }));
+      await screen.findByText('理由 a');
+      fireEvent.click(screen.getByRole('button', { name: /加载更多/ }));
+      expect(await screen.findByText('理由 c')).toBeInTheDocument();
+      expect(screen.getAllByText('理由 a')).toHaveLength(1);
+      expect(errors.filter(e => String(e).includes('same key'))).toEqual([]);
+    } finally {
+      console.error = originalError;
+    }
+  });
+});
+
+describe('举报翻页的会话隔离', () => {
+  const makeReport = (id: string, total: number, nextCursor: string | null = null) => ({
+    id, targetType: 'comment' as const, targetId: `c-${id}`, reporterHandle: 'demo-pedal',
+    reason: `理由 ${id}`, detail: null, status: 'open' as const,
+    createdAt: '2026-11-20T00:00:00.000Z', handledAt: null, targetAlive: true, targetLabel: `评论 ${id}`,
+    total, nextCursor,
+  });
+
+  it('退出重进后，上一次会话迟到的翻页响应不会混进新列表', async () => {
+    let resolveLate: ((value: unknown) => void) | undefined;
+    const fetchMock = stubApi({
+      'GET /api/admin/reports': ({ url }: { url: URL }) => {
+        if (url.searchParams.get('cursor') === null) {
+          return { items: [makeReport('new-a', 2)], total: 2, pageSize: 20, nextCursor: 'cur-new' };
+        }
+        // 第一次翻页：挂住，等测试放行；放行后返回「旧会话」的 9 条总数。
+        if (!resolveLate) {
+          return new Promise((resolve) => { resolveLate = resolve; });
+        }
+        return { items: [makeReport('new-b', 2)], total: 2, pageSize: 20, nextCursor: null };
+      },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: /举报/ }));
+    await screen.findByText('理由 new-a');
+
+    // 管理员点了「加载更多」，但响应还没回来就退出并换了密钥。
+    fireEvent.click(screen.getByRole('button', { name: /加载更多/ }));
+    fireEvent.click(screen.getByRole('button', { name: '退出' }));
+    // 同一个 renderApp 里重新登录：不能再 render 一次，会多出一棵树。
+    fireEvent.change(await screen.findByLabelText('管理密钥'), { target: { value: 'y'.repeat(32) } });
+    fireEvent.click(screen.getByRole('button', { name: '进入' }));
+    await screen.findByRole('heading', { name: '审核台' });
+    fireEvent.click(await screen.findByRole('tab', { name: /举报/ }));
+    await screen.findByText('理由 new-a');
+
+    // 旧会话那条翻页响应现在才到（总数 9、混着旧数据）。
+    resolveLate?.({ items: [makeReport('stale', 9)], total: 9, pageSize: 20, nextCursor: null });
+    await new Promise((r) => setTimeout(r, 50));
+
+    // 新列表不能被污染：不应出现 stale，页签数字也不能变成 9。
+    expect(screen.queryByText('理由 stale')).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /举报/ }).textContent).toContain('(2)');
+    expect(callsTo(fetchMock, 'GET', '/api/admin/reports').length).toBeGreaterThan(0);
+  });
+});
+
+describe('退出后用同一密钥重进', () => {
+  it('旧会话的翻页响应仍不能落进新列表', async () => {
+    // 用密钥字符串当代际挡不住这种情况：退出→同一密钥重进，字符串没变。
+    let resolveLate: ((value: unknown) => void) | undefined;
+    const report = (id: string) => ({
+      id, targetType: 'comment' as const, targetId: `c-${id}`, reporterHandle: 'demo-pedal',
+      reason: `理由 ${id}`, detail: null, status: 'open' as const,
+      createdAt: '2026-11-20T00:00:00.000Z', handledAt: null, targetAlive: true, targetLabel: `评论 ${id}`,
+    });
+    stubApi({
+      'GET /api/admin/reports': ({ url }: { url: URL }) => {
+        if (url.searchParams.get('cursor') === null) {
+          return { items: [report('n1')], total: 25, pageSize: 20, nextCursor: 'cur-1' };
+        }
+        if (!resolveLate) return new Promise((resolve) => { resolveLate = resolve; });
+        return { items: [report('n2')], total: 45, pageSize: 20, nextCursor: null };
+      },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: /举报/ }));
+    await screen.findByText('理由 n1');
+    fireEvent.click(screen.getByRole('button', { name: /加载更多/ }));
+
+    // 退出，再用**同一个**密钥进来。
+    fireEvent.click(screen.getByRole('button', { name: '退出' }));
+    fireEvent.change(await screen.findByLabelText('管理密钥'), { target: { value: 'x'.repeat(32) } });
+    fireEvent.click(screen.getByRole('button', { name: '进入' }));
+    await screen.findByRole('heading', { name: '审核台' });
+    fireEvent.click(await screen.findByRole('tab', { name: /举报/ }));
+    await screen.findByText('理由 n1');
+
+    resolveLate?.({ items: [report('stale')], total: 45, pageSize: 20, nextCursor: null });
+    await new Promise((r) => setTimeout(r, 50));
+
+    expect(screen.queryByText('理由 stale')).not.toBeInTheDocument();
+    // 新会话仍是 1 条、总数 25，没有被旧响应改成 2 条 / 45。
+    expect(screen.getAllByText(/^理由 n/)).toHaveLength(1);
+    expect(screen.getByRole('tab', { name: /举报/ }).textContent).toContain('(25)');
+  });
+});
+
+describe('翻页途中密钥失效', () => {
+  it('翻页请求 401 时退回输入态，而不是留着旧列表', async () => {
+    stubApi({
+      'GET /api/admin/reports': ({ url }: { url: URL }) => {
+        if (url.searchParams.get('cursor') === null) {
+          return {
+            items: [{
+              id: 'a', targetType: 'comment' as const, targetId: 'c-a', reporterHandle: 'demo-pedal',
+              reason: '理由 a', detail: null, status: 'open' as const,
+              createdAt: '2026-11-20T00:00:00.000Z', handledAt: null, targetAlive: true, targetLabel: '评论 a',
+            }],
+            total: 2, pageSize: 20, nextCursor: 'cur-1',
+          };
+        }
+        // 翻页时密钥已经在服务端失效。
+        return apiError(401, 'UNAUTHORIZED', '管理密钥无效');
+      },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: /举报/ }));
+    await screen.findByText('理由 a');
+    fireEvent.click(screen.getByRole('button', { name: /加载更多/ }));
+
+    // 退回输入态并说明原因。
+    expect(await screen.findByLabelText('管理密钥')).toBeInTheDocument();
+    expect(screen.getByText('管理密钥无效，请重新输入')).toBeInTheDocument();
+    // 旧列表不能还留在屏幕上。
+    expect(screen.queryByText('理由 a')).not.toBeInTheDocument();
+  });
+});
+
+describe('举报处置不跳页', () => {
+  it('翻到第 2 页处置一条后，前一条还在，也不会重取第一页', async () => {
+    const report = (id: string) => ({
+      id, targetType: 'comment' as const, targetId: `c-${id}`, reporterHandle: 'demo-pedal',
+      reason: `理由 ${id}`, detail: null, status: 'open' as const,
+      createdAt: '2026-11-20T00:00:00.000Z', handledAt: null, targetAlive: true, targetLabel: `评论 ${id}`,
+    });
+    const fetchMock = stubApi({
+      'GET /api/admin/reports': ({ url }: { url: URL }) => (
+        url.searchParams.get('cursor') === null
+          ? { items: [report('a')], total: 2, pageSize: 20, nextCursor: 'cur-1' }
+          : { items: [report('b')], total: 2, pageSize: 20, nextCursor: null }
+      ),
+      'POST /api/admin/reports/b/resolve': { id: 'b', status: 'resolved' },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: /举报/ }));
+    await screen.findByText('理由 a');
+    fireEvent.click(screen.getByRole('button', { name: /加载更多/ }));
+    await screen.findByText('理由 b');
+
+    const listCalls = () => callsTo(fetchMock, 'GET', '/api/admin/reports').length;
+    const before = listCalls();
+    // 处置第 2 页那条：先展开它自己的「处理…」，再点它下面的「不成立」。
+    fireEvent.click(screen.getAllByRole('button', { name: '处理…' })[1]);
+    const notes = await screen.findAllByLabelText('处理备注（可选）');
+    expect(notes).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: '不成立' }));
+
+    await waitFor(() => expect(callsTo(fetchMock, 'POST', '/api/admin/reports/b/resolve')).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByText('理由 b')).not.toBeInTheDocument());
+    // 第 1 页那条还在，而且没有重新拉列表（重新拉会把位置弹回第一页）。
+    expect(screen.getByText('理由 a')).toBeInTheDocument();
+    expect(listCalls()).toBe(before);
+  });
+});

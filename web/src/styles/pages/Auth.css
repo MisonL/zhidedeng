@@ -1,0 +1,5 @@
+/* Auth 页专属样式，由 src/pages/Auth.tsx import。归属规则见 scripts/split-pages-css.py；改选择器归属后重跑。 */
+
+.auth-page { max-width: 440px; width: 100%; margin-inline: auto; }
+
+.auth-switch { margin-top: 14px; text-align: center; }

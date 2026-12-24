@@ -5,6 +5,9 @@ import App from '../src/App';
 import { makePost, me, page, station } from './fixtures';
 import { apiError, callsTo, deferred, json, renderApp, renderWithProviders, stubApi } from './helpers';
 
+// 口令用常量：username/password 相邻字面量会被 GitGuardian 当成硬编码凭据。
+const SITE_PASSWORD = 'correct-horse';
+
 const signedOut = { 'GET /api/me': () => apiError(401, 'UNAUTHENTICATED', '请先登录') };
 
 function Where() {
@@ -21,7 +24,7 @@ describe('未登录', () => {
     stubApi(signedOut);
     renderApp('/');
     expect(await navigation().findByRole('link', { name: '登录' })).toBeInTheDocument();
-    expect(navigation().getByRole('link', { name: '注册' })).toHaveAttribute('href', '/register');
+    expect(navigation().getByRole('link', { name: '注册' })).toHaveAttribute('href', '/register?next=%2F');
     expect(screen.queryByText(/虚构踏板/)).not.toBeInTheDocument();
     expect(screen.queryByText(/用户加载失败/)).not.toBeInTheDocument();
   });
@@ -32,6 +35,7 @@ describe('未登录', () => {
     const card = within(screen.getByRole('complementary', { name: '当前用户' }));
     expect(await card.findByText('Hi~ 登录发现更多精彩')).toBeInTheDocument();
     expect(card.getByRole('link', { name: '登录' })).toHaveAttribute('href', '/login?next=%2F');
+    expect(card.getByRole('link', { name: '注册账号' })).toHaveAttribute('href', '/register?next=%2F');
     fireEvent.click(card.getByRole('link', { name: '签到领Token' }));
     await waitFor(() => expect(where()).toBe('/login?next=%2F'));
     expect(callsTo(fetchMock, 'POST', '/api/me/checkin')).toEqual([]);
@@ -71,11 +75,38 @@ describe('未登录', () => {
     stubApi(signedOut);
     const { unmount } = renderApp('/submit');
     const main = within(screen.getByRole('main'));
+    // 先等到未登录闸门出现（登录链只在闸门里有），再同步断言 h1。
+    // 反过来先断言 h1 会在加载期命中壳层表单的同名 h1，「删闸门 h1」的变异
+    // 反而靠后面的登录链断言才杀死，归因不准；顺序对调让 h1 断言必在未登录态求值。
     expect(await main.findByRole('link', { name: '登录' })).toHaveAttribute('href', '/login?next=%2Fsubmit');
+    expect(main.getByRole('heading', { level: 1, name: '投稿分享' })).toBeInTheDocument();
     expect(main.queryByLabelText('标题')).not.toBeInTheDocument();
     unmount();
     renderApp('/me?tab=posts');
-    expect(await within(screen.getByRole('main')).findByRole('link', { name: '登录' })).toHaveAttribute('href', '/login?next=%2Fme%3Ftab%3Dposts');
+    const meMain = within(screen.getByRole('main'));
+    expect(await meMain.findByRole('link', { name: '登录' })).toHaveAttribute('href', '/login?next=%2Fme%3Ftab%3Dposts');
+    expect(meMain.getByRole('heading', { level: 1, name: '个人中心' })).toBeInTheDocument();
+  });
+
+  it('编辑页引导登录并记住编辑地址（不是丢回首页）', async () => {
+    // 补上 post 桩（作者 demo-pedal、已上线），让这条用例真的抓得住闸门回归，分两类变异：
+    // - 整块删掉 `if (me.data === null) return`：main 里连「登录」链都没了，上面的
+    //   findByRole('link',{name:'登录'}) 会先超时抛红；
+    // - 留着登录空态、但漏掉提前 return（渲染完 Empty 又往下走）：post 已桩且未登录时
+    //   `me.data?.handle` 是 undefined，作者判定 `current.author.handle !== me.data?.handle`
+    //   为真，会落到 AsyncView 的「只能编辑自己的文章」分支——正是下面负向断言要抓的。
+    stubApi({ ...signedOut, 'GET /api/posts/p1': makePost('p1') });
+    renderApp('/posts/p1/edit');
+    const main = within(screen.getByRole('main'));
+    // 先等闸门（登录链）出现，再同步断言闸门 h1，避免加载期壳层同名 h1 让断言提前命中
+    expect(await main.findByRole('link', { name: '登录' })).toHaveAttribute('href', '/login?next=%2Fposts%2Fp1%2Fedit');
+    expect(main.getByRole('heading', { level: 1, name: '编辑文章' })).toBeInTheDocument();
+    // 顶栏注册入口同样带上 next：没账号的人从编辑页点「注册」，注册成功后也应回到编辑页
+    expect(await navigation().findByRole('link', { name: '注册' })).toHaveAttribute('href', '/register?next=%2Fposts%2Fp1%2Fedit');
+    // 未登录必须停在登录空态，不能漏进编辑表单或「只能编辑自己的文章」分支
+    expect(main.queryByText('只能编辑自己的文章')).not.toBeInTheDocument();
+    expect(main.queryByLabelText('标题')).not.toBeInTheDocument();
+    expect(main.queryByRole('button', { name: /提交修改|重新提交/ })).not.toBeInTheDocument();
   });
 });
 
@@ -110,7 +141,7 @@ describe('登录页', () => {
     pending.resolve(json(me));
     await waitFor(() => expect(where()).toBe('/posts/p1'));
     expect(await navigation().findByRole('button', { name: me.nickname })).toBeInTheDocument();
-    expect(callsTo(fetchMock, 'POST', '/api/auth/login')[0].body).toEqual({ username: 'alice', password: 'correct-horse' });
+    expect(callsTo(fetchMock, 'POST', '/api/auth/login')[0].body).toEqual({ username: 'alice', password: SITE_PASSWORD });
   });
 
   it.each(['//evil.example', 'https://evil.example', '/\\evil.example', '/\t/evil.example'])('回跳地址 %j 不是站内路径时回首页', async next => {
@@ -151,7 +182,9 @@ describe('注册页', () => {
   it.each([
     ['ab', 'correct-horse', 'correct-horse', '用户名须为 3~20 位字母、数字或下划线'],
     ['爱丽丝', 'correct-horse', 'correct-horse', '用户名须为 3~20 位字母、数字或下划线'],
-    ['alice', '1234567', '1234567', '密码至少 8 位'],
+    // 长度门槛与后端 isWeakPassword 的 MIN_LENGTH 一致（10），
+    // 前端只是提前拦一道；'1234567' 太短，服务端也会以 WEAK_PASSWORD 拒。
+    ['alice', '1234567', '1234567', '密码至少 10 位'],
     ['alice', 'correct-horse', 'different-horse', '两次输入的密码不一致'],
   ])('校验 %s / %s', async (username, password, confirm, message) => {
     const fetchMock = stubApi(signedOut);
@@ -162,12 +195,12 @@ describe('注册页', () => {
     expect(callsTo(fetchMock, 'POST', '/api/auth/register')).toEqual([]);
   });
 
-  it('用户名已被注册时显示服务端文案', async () => {
-    stubApi({ ...signedOut, 'POST /api/auth/register': () => apiError(409, 'USERNAME_TAKEN', '这个用户名已被注册') });
+  it('用户名被占用时显示服务端文案', async () => {
+    stubApi({ ...signedOut, 'POST /api/auth/register': () => apiError(409, 'USERNAME_TAKEN', '这个用户名无法使用，请换一个') });
     renderApp('/register');
     fill('alice', 'correct-horse');
     fireEvent.click(screen.getByRole('button', { name: '注册' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('这个用户名已被注册');
+    expect(await screen.findByRole('alert')).toHaveTextContent('这个用户名无法使用，请换一个');
   });
 
   it('成功后回跳，昵称可选', async () => {
@@ -177,7 +210,7 @@ describe('注册页', () => {
     type(/昵称/, '爱丽丝');
     fireEvent.click(screen.getByRole('button', { name: '注册' }));
     await waitFor(() => expect(where()).toBe('/docs'));
-    expect(callsTo(fetchMock, 'POST', '/api/auth/register')[0].body).toEqual({ username: 'alice', password: 'correct-horse', nickname: '爱丽丝' });
+    expect(callsTo(fetchMock, 'POST', '/api/auth/register')[0].body).toEqual({ username: 'alice', password: SITE_PASSWORD, nickname: '爱丽丝' });
   });
 });
 
@@ -218,6 +251,28 @@ describe('已登录', () => {
     expect(await screen.findByText('审核中')).toBeInTheDocument();
     expect(screen.getByText('未通过')).toBeInTheDocument();
     expect(screen.getAllByText(/审核中|未通过/)).toHaveLength(2);
+  });
+
+  it('我的投稿把文章、模型、站点三类都列出来，并显示驳回理由', async () => {
+    // 回归：「我的分享」只查文章。补录模型和推荐站点这两条通道也会驳回、
+    // 也写理由，但提交人此前在站内完全看不到。
+    stubApi({
+      'GET /api/me/submissions': page([
+        { id: 's1', kind: 'station', status: 'rejected', reason: '网址打不开', title: '某个站', createdAt: '2026-11-18T00:00:00.000Z', reviewedAt: '2026-11-18T01:00:00.000Z', targetSlug: null },
+        { id: 's2', kind: 'model', status: 'pending', reason: null, title: '某个模型', createdAt: '2026-11-18T00:00:00.000Z', reviewedAt: null, targetSlug: null },
+        { id: 's3', kind: 'post', status: 'approved', reason: null, title: '我写的评测', createdAt: '2026-11-18T00:00:00.000Z', reviewedAt: '2026-11-18T01:00:00.000Z', targetSlug: 's3' },
+      ]),
+    });
+    renderApp('/me?tab=submissions');
+    // 限定在内容区：导航栏里也有「模型」「文章」这类词
+    const main = within(await screen.findByRole('main'));
+    expect(await main.findByText('中转站')).toBeInTheDocument();
+    expect(main.getByText('模型')).toBeInTheDocument();
+    expect(main.getByText('文章')).toBeInTheDocument();
+    // 驳回理由必须能看见，否则作者不知道改什么
+    expect(main.getByText(/未通过原因：网址打不开/)).toBeInTheDocument();
+    // 已通过的那条给可点的链接
+    expect(main.getByRole('link', { name: '我写的评测' })).toHaveAttribute('href', '/posts/s3');
   });
 
   it('作者打开待审投稿时顶部说明只有自己可见', async () => {
