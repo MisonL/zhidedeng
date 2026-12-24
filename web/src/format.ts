@@ -69,6 +69,7 @@ export function safeNext(next: string | null, baseOrigin: string = location.orig
   }
 }
 export const loginPath = (from: string) => `/login?next=${encodeURIComponent(from)}`;
+export const registerPath = (from: string) => `/register?next=${encodeURIComponent(from)}`;
 
 export const NOT_AVAILABLE = '暂无';
 export const formatUptime = (uptime: number | null) => uptime === null ? NOT_AVAILABLE : `${uptime}%`;

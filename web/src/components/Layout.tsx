@@ -2,7 +2,7 @@ import { Suspense, useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { api } from '../api';
-import { loginPath, SITE_NOTICE } from '../format';
+import { loginPath, registerPath, SITE_NOTICE } from '../format';
 import { useAsync } from '../hooks';
 import { Avatar } from './visuals';
 import { useHere, useMe, useToast } from '../state';
@@ -163,7 +163,7 @@ function SiteNav() {
             <span className="nav-auth">
               <Link className="nav-link" to={loginPath(here)}>登录</Link>
               <span aria-hidden="true">|</span>
-              <Link className="nav-link" to="/register">注册</Link>
+              <Link className="nav-link" to={registerPath(here)}>注册</Link>
             </span>
           )}
           {me.error && <button type="button" className="nav-link nav-me" onClick={me.reload}>用户加载失败，重试</button>}

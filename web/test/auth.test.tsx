@@ -24,7 +24,7 @@ describe('未登录', () => {
     stubApi(signedOut);
     renderApp('/');
     expect(await navigation().findByRole('link', { name: '登录' })).toBeInTheDocument();
-    expect(navigation().getByRole('link', { name: '注册' })).toHaveAttribute('href', '/register');
+    expect(navigation().getByRole('link', { name: '注册' })).toHaveAttribute('href', '/register?next=%2F');
     expect(screen.queryByText(/虚构踏板/)).not.toBeInTheDocument();
     expect(screen.queryByText(/用户加载失败/)).not.toBeInTheDocument();
   });
@@ -35,6 +35,7 @@ describe('未登录', () => {
     const card = within(screen.getByRole('complementary', { name: '当前用户' }));
     expect(await card.findByText('Hi~ 登录发现更多精彩')).toBeInTheDocument();
     expect(card.getByRole('link', { name: '登录' })).toHaveAttribute('href', '/login?next=%2F');
+    expect(card.getByRole('link', { name: '注册账号' })).toHaveAttribute('href', '/register?next=%2F');
     fireEvent.click(card.getByRole('link', { name: '签到领Token' }));
     await waitFor(() => expect(where()).toBe('/login?next=%2F'));
     expect(callsTo(fetchMock, 'POST', '/api/me/checkin')).toEqual([]);
@@ -86,7 +87,12 @@ describe('未登录', () => {
     renderApp('/posts/p1/edit');
     const main = within(screen.getByRole('main'));
     expect(await main.findByRole('link', { name: '登录' })).toHaveAttribute('href', '/login?next=%2Fposts%2Fp1%2Fedit');
+    // 顶栏注册入口同样带上 next：没账号的人从编辑页点「注册」，注册成功后也应回到编辑页
+    expect(await navigation().findByRole('link', { name: '注册' })).toHaveAttribute('href', '/register?next=%2Fposts%2Fp1%2Fedit');
+    // 空态闸门不能漏渲染出编辑表单的任何入口
     expect(main.queryByLabelText('标题')).not.toBeInTheDocument();
+    expect(main.queryByRole('button', { name: /提交修改|重新提交/ })).not.toBeInTheDocument();
+    expect(main.queryByRole('button', { name: '撤回修改' })).not.toBeInTheDocument();
   });
 });
 
