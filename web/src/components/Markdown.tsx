@@ -13,7 +13,8 @@ export default function Markdown({ children }: { children: string }) {
           a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" />,
           // 正文标题整体降一级：文章页/预览里页面标题已是唯一 <h1>，作者写的 `#`
           // 不能再渲染成 h1，否则一个页面出现两个 h1、大纲层级也断裂。降到 h2…h6，
-          // 最深层 h6 封顶（不存在 h7）。Markdown.css 的字号随级别下移，视觉不变。
+          // 最深层 h6 封顶（不存在 h7）。Markdown.css 给 h2..h6 定死字号/底边距：作者
+          // `#`/`##`/`###`（现 h2/h3/h4）与降级前逐像素一致，`####` 及更深按新层级顺排（少见，有意取舍）。
           h1: ({ node: _node, ...props }) => <h2 {...props} />,
           h2: ({ node: _node, ...props }) => <h3 {...props} />,
           h3: ({ node: _node, ...props }) => <h4 {...props} />,
