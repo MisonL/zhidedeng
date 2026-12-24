@@ -6,12 +6,12 @@ import { join } from 'node:path';
  * 粗指针（触屏）点击区域守卫。
  *
  * 口径（与 docs/spec.md「触屏点击区域」一致）：粗指针下可点控件高度 >= 44px；
- * 宽度至少 24px，空间允许时 44px（逐项宽度与例外见 spec）。这里守高度，宽度靠
- * 浏览器实测 + spec 记录。手机实测 390x844、pointer:coarse：头部登录/注册、
- * 搜索框、热词、投票、收藏、卡片按钮、文章元信息、提示句链接、页脚链接、
- * 输入框/下拉框、圆点/箭头等都要到 44 高；热词最窄的「API」36x44 受 16px
- * 列间距所限。WCAG 2.5.8 的 24x24 有间距例外，那几个位置勉强算合规，但别拿
- * 例外当达标。
+ * 宽度至少 24px，空间允许时 44px（逐项宽度与例外见 spec）。这里守高度和
+ * 布局相关声明的最终胜出值；具体像素与命中测试另由浏览器验证（jsdom 不做布局）。
+ * 要求：头部登录/注册、搜索框、热词、投票、收藏、卡片按钮、文章元信息、
+ * 提示句链接、页脚链接、输入框/下拉框、圆点/箭头等都要到 44 高；热词最窄的
+ * 「API」36x44 受 16px 列间距所限。WCAG 2.5.8 的 24x24 有间距例外，那几个
+ * 位置勉强算合规，但别拿例外当达标。
  *
  * 为什么现在要按层叠算，而不是像上一版那样只抓粗指针块：
  * 第 80 批复审 rev-b80b 的 P1-1——base.css / chrome.css 里的粗指针规则被后面
@@ -20,17 +20,24 @@ import { join } from 'node:path';
  * 旧守卫只读 base+chrome 所以完全看不见。现在所有粗指针规则统一收在
  * src/styles/touch.css 并由 main.tsx 最后导入；本文件按真实加载顺序读取全部
  * main 样式 + 懒加载页面样式（分片 CSS 在 main CSS 之后加载），对每个目标控件
- * 做选择器匹配（含 :not）、特异度、!important、源顺序和 @media 求值（粗指针，
- * 390 / 320 两档宽度），再看最终赢下来的 height / min-height 是否 >= 44。
- * 任何后写规则、更具体选择器或懒加载 CSS 把 44 压回去都会变红。
+ * 做选择器匹配、特异度、!important、源顺序和 @media 求值（粗指针，
+ * 390 / 320 / 1180 三档宽度），再看最终赢下来的 height / min-height / max-height /
+ * display 是否满足 44px 生效条件。
+ *
+ * 覆盖范围（别把它当完整 CSS 引擎）：支持仓库实际使用的后代、子代（>）与
+ * 兄弟（+ / ~，保守按可能命中算）组合器、:not(...)、标签/类/属性选择器；
+ * :is()/:where()/:has()、动态伪类（:hover/:focus/:checked 等）与伪元素不参与
+ * 匹配。所以后写规则/更具体选择器/懒加载 CSS 把 44 压回去会变红，但用 :is()
+ * 或动态伪类隐藏的覆盖不在守卫视野里，改样式时别用它们绕开。
  *
  * 热词两边：宽度靠 padding-inline 配等值负 margin-inline（位置不动），且禁止
  * 用伪元素扩边（离下面粘性导航只有 2px，往下扩会盖住「首页/模型/社区」顶边）。
- * 登录/注册用 .nav-link 的 min-height 撑高，再用 ::after 横向左右各扩 8px 补宽度。
+ * 登录/注册用 .nav-link 的 min-height 撑高，再用 ::after 横向左右各扩 8px 补宽度；
+ * ≤380px 时 .nav-auth 间距收到 4px，扩幅收到 5px 以免重叠。
  *
  * 为什么是读 CSS 源文件而不是量计算样式：jsdom 不解析 `@media (pointer: coarse)`
  * 也不做布局，仓库没有 Playwright/真浏览器那层。所以这条守的是「规则写对且在
- * 真实层叠里赢」；具体像素仍靠浏览器实测（见 docs/spec.md 与提交记录）。
+ * 真实层叠里赢」；真实设备/模拟器验证记录见 PR #12 第 81–82 批与提交记录。
  */
 
 type Scenario = { width: number; coarse: boolean };
@@ -71,6 +78,7 @@ const STYLES_DIR = join(SRC_DIR, 'styles');
 const SCENARIOS: Scenario[] = [
   { width: 390, coarse: true },
   { width: 320, coarse: true },
+  { width: 1180, coarse: true },
 ];
 
 // ---------------------------------------------------------------------------
@@ -301,11 +309,15 @@ function mediaMatches(media: string[], scenario: Scenario): boolean {
 
 type ElementLike = { tag: string; classes: string[]; attrs: Record<string, string> };
 
+type Combinator = ' ' | '>' | '+' | '~';
+
+type ParsedSelector = { compounds: Compound[]; combinators: Combinator[] };
+
 type Compound = {
   tag: string | null;
   classes: string[];
   attrs: { name: string; value: string | null }[];
-  nots: Compound[][];
+  nots: ParsedSelector[];
   stateful: boolean;
   pseudoElement: boolean;
 };
@@ -403,19 +415,32 @@ function matchCompound(compound: Compound, el: ElementLike): boolean {
     }
   }
   for (const innerSelector of compound.nots) {
-    if (innerSelector.length !== 1) continue;
-    if (matchCompound(innerSelector[0]!, el)) return false;
+    if (innerSelector.compounds.length !== 1) continue;
+    if (matchCompound(innerSelector.compounds[0]!, el)) return false;
   }
   return true;
 }
 
-/** 拆成后代选择器的各段；含兄弟/子代组合器返回 null（尺寸规则没有用到的）。 */
-function parseSelector(selector: string): Compound[] | null {
+/**
+ * 解析选择器为「复合选择器列表 + 组合器列表」。组合器 combinators[i] 连接
+ * compounds[i] 与 compounds[i+1]；括号/方括号/引号里的空白和符号不拆。
+ */
+function parseSelector(selector: string): ParsedSelector | null {
   const parts: string[] = [];
+  const combinators: Combinator[] = [];
   let depthParen = 0;
   let depthBracket = 0;
   let quote: string | null = null;
   let current = '';
+  let pending: Combinator | null = null;
+  const flush = () => {
+    const text = current.trim();
+    current = '';
+    if (!text) return;
+    if (parts.length > 0) combinators.push(pending ?? ' ');
+    pending = null;
+    parts.push(text);
+  };
   for (let i = 0; i < selector.length; i++) {
     const ch = selector[i]!;
     if (quote) {
@@ -437,31 +462,52 @@ function parseSelector(selector: string): Compound[] | null {
     else if (ch === '[') depthBracket++;
     else if (ch === ']') depthBracket--;
     if (depthParen === 0 && depthBracket === 0) {
-      if (ch === '>' || ch === '+' || ch === '~') return null;
+      if (ch === '>' || ch === '+' || ch === '~') {
+        flush();
+        pending = ch;
+        continue;
+      }
       if (/\s/.test(ch)) {
-        if (current) {
-          parts.push(current);
-          current = '';
-        }
+        flush();
         continue;
       }
     }
     current += ch;
   }
-  if (current) parts.push(current);
+  flush();
   if (parts.length === 0) return null;
-  return parts.map(parseCompound);
+  return { compounds: parts.map(parseCompound), combinators };
+}
+
+function ancestorMatchesTarget(compound: Compound, target: Target): boolean {
+  if (compound.pseudoElement) return false;
+  // Target 只记录祖先类名，不记录祖先标签/属性；祖先的标签/属性按可能命中算，
+  // 宁可把候选规则多算进来（层叠更严格），也别漏掉覆盖。
+  if (!compound.classes.every((cls) => target.ancestors.includes(cls))) return false;
+  for (const innerSelector of compound.nots) {
+    if (innerSelector.compounds.length !== 1) continue;
+    const inner = innerSelector.compounds[0]!;
+    if (inner.pseudoElement || inner.classes.length === 0) continue;
+    if (inner.classes.every((cls) => target.ancestors.includes(cls))) return false;
+  }
+  return true;
 }
 
 function selectorMatchesTarget(selector: string, target: Target): boolean {
-  const compounds = parseSelector(selector);
-  if (!compounds) return false;
+  const parsed = parseSelector(selector);
+  if (!parsed) return false;
+  const { compounds, combinators } = parsed;
   const last = compounds[compounds.length - 1]!;
   if (!matchCompound(last, { tag: target.tag, classes: target.classes, attrs: target.attrs ?? {} })) return false;
-  for (const ancestor of compounds.slice(0, -1)) {
-    if (ancestor.pseudoElement || ancestor.stateful) return false;
-    if (ancestor.nots.length > 0) return false;
-    if (!ancestor.classes.every((cls) => target.ancestors.includes(cls))) return false;
+  for (let i = compounds.length - 2; i >= 0; i--) {
+    const comb = combinators[i]!;
+    const compound = compounds[i]!;
+    if (comb === ' ' || comb === '>') {
+      if (!ancestorMatchesTarget(compound, target)) return false;
+    } else if (compound.pseudoElement) {
+      // 兄弟节点没有建模：+ / ~ 保守按可能命中算，但不接受伪元素做兄弟。
+      return false;
+    }
   }
   return true;
 }
@@ -800,6 +846,15 @@ const heightProblem = (t: Target, scenario: Scenario): string | null => {
   if (minNum === null && heightNum === null) {
     return `${t.name} 在 ${scenario.width}px 粗指针下没有高度规则`;
   }
+  const maxHeight = propertyWinner(winners, 'max-height');
+  const maxNum = maxHeight ? parseLength(maxHeight.value) : null;
+  if (maxNum !== null && maxNum < 44) {
+    return `${t.name} 在 ${scenario.width}px 粗指针下被 max-height:${maxNum}px 压到 44 以下（@ ${maxHeight?.source ?? '-'}）`;
+  }
+  const display = propertyWinner(winners, 'display');
+  if ((t.tag === 'a' || t.tag === 'span') && (!display || display.value.trim() === 'inline')) {
+    return `${t.name} 在 ${scenario.width}px 粗指针下 display 是 ${display?.value.trim() ?? '未声明（默认 inline）'}，height/min-height 不生效（@ ${display?.source ?? '-'}）`;
+  }
   if (effective < 44) {
     return `${t.name} 在 ${scenario.width}px 粗指针下只有 ${effective}px（min-height=${minHeight?.value ?? '无'} @ ${minHeight?.source ?? '-'}；height=${height?.value ?? '无'} @ ${height?.source ?? '-'}）`;
   }
@@ -820,7 +875,7 @@ describe('触屏点击区域', () => {
     expect(offenders, '粗指针规则散落在别的文件里，会被后面的层叠覆盖').toEqual([]);
   });
 
-  it('390px 和 320px 粗指针下所有控件的最终高度都 >= 44', () => {
+  it('390px、320px、1180px 粗指针下所有控件的最终高度都 >= 44', () => {
     const problems: string[] = [];
     for (const scenario of SCENARIOS) {
       for (const t of TARGETS) {
@@ -864,13 +919,28 @@ describe('触屏点击区域', () => {
       expect(content, '登录/注册 ::after 的 content 不能是 none/normal').not.toMatch(/^(none|normal)$/i);
       expect(pseudo.get('position')?.value, '登录/注册 ::after 必须是绝对定位').toMatch(/^(absolute|fixed)$/);
       const inset = resolveBox(auth, 'inset', scenario, 'after');
-      expect(inset.left, '登录/注册 ::after 横向至少各扩 8px').not.toBeNull();
-      expect(inset.left!, '登录/注册 ::after 横向至少各扩 8px').toBeLessThanOrEqual(-8);
-      expect(inset.right!, '登录/注册 ::after 横向至少各扩 8px').toBeLessThanOrEqual(-8);
+      const expectedInset = scenario.width <= 380 ? -5 : -8;
+      expect(inset.left, `登录/注册 ::after 横向扩展在 ${scenario.width}px 应为 ${expectedInset}px（≤380 收窄到 5px 防重叠）`).toBe(expectedInset);
+      expect(inset.right!, `登录/注册 ::after 横向扩展在 ${scenario.width}px 应为 ${expectedInset}px（≤380 收窄到 5px 防重叠）`).toBe(expectedInset);
       expect(inset.top, '纵向扩展不能越出导航栏（inset 不能为正）').not.toBeNull();
       expect(inset.top!).toBeLessThanOrEqual(0);
       expect(inset.bottom!).toBeLessThanOrEqual(0);
     }
+  });
+
+  it('守卫能匹配 > 组合器（懒加载 CSS 用 .chip-row > .chip 覆盖也会参与层叠）', () => {
+    const chip = target('.chip', 'button', ['chip'], ['chip-row']);
+    expect(selectorMatchesTarget('.chip-row > .chip', chip), '子代组合器选择器应命中目标').toBe(true);
+    expect(specificity('.chip-row > .chip'), '(.chip-row > .chip) 特异度应高于 .chip').toEqual([0, 2, 0]);
+  });
+
+  it('宽屏粗指针下首页用户卡不锁 440px 高，分享列表不会被裁', () => {
+    const card = target('.user-card', 'div', ['user-card'], ['hero-grid']);
+    const wide: Scenario = { width: 1180, coarse: true };
+    const winners = winnersFor(card, wide);
+    expect(selectorMatchesTarget('.hero-grid > *', card)).toBe(true);
+    expect(propertyWinner(winners, 'height')?.value, '宽屏粗指针下 .hero-grid 子项必须放开固定 440px 高').toBe('auto');
+    expect(propertyWinner(winners, 'min-height')?.value, '宽屏粗指针下三栏仍保留 440px 最低高度').toBe('440px');
   });
 
   it('提示句/元信息里的行内链接用纵向 padding 扩大命中区，不改行盒高度', () => {
