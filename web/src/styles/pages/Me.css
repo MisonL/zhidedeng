@@ -62,11 +62,7 @@
 
 
 
-/* 登录态 6 个 tab（收藏/分享/投稿/通知/Token/账户设置）合计约 427px，390/320 窄屏装不下：
-   nowrap 的 flex 会把最后一个顶出视口、整页横向平移。按 site-nav-inner 的既有模式让
-   tab 行自身成为横滚容器（滚动条隐藏），页面不再跟着横移。 */
-.tabs-page { margin: 0 -12px 4px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
-.tabs-page::-webkit-scrollbar { display: none; }
+.tabs-page { margin: 0 -12px 4px; border-bottom: 1px solid var(--line); }
 
 
 
@@ -91,7 +87,15 @@
 .danger-zone .hint { margin: 0 0 14px; line-height: 1.7; }
 /* 移动端断点（与主 CSS 的 760px 断点一致）；基础规则之后追加，保证覆盖顺序。 */
 @media (max-width: 760px) {
-  .tabs-page { margin-inline: -8px; }
+  /* 登录态 6 个 tab（收藏/分享/投稿/通知/Token/账户设置）合计约 427px，窄屏装不下：
+     nowrap 会把「账户设置」顶出视口、整页横移。按 site-nav-inner 既有模式让 tab 行
+     自身横滚（滚动条隐藏）。只做在 ≤760 是因为 overflow-x:auto 会把 overflow-y 计算成
+     auto（CSS Overflow 3），常驻会白白裁掉选中下划线（::after bottom:-1px 越界 1px，
+     实测）和键盘焦点环；桌面行装得下，不需要也不该付这个代价。 */
+  .tabs-page { margin-inline: -8px; margin-bottom: 3px; padding-block-end: 1px; overflow-x: auto; scrollbar-width: none; }
+  .tabs-page::-webkit-scrollbar { display: none; }
+  /* 容器只剩 1px 纵向余量，外扩 2px 的全局焦点环上下边会被裁——改内嵌环（.vote-btn 同款先例）。 */
+  .tabs-page .tab:focus-visible { outline-offset: -2px; }
   .me-stats { width: 100%; }
   .me-stats > div { flex: 1; padding-inline: 4px; }
 }

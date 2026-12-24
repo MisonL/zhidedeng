@@ -1042,14 +1042,23 @@ describe('触屏点击区域', () => {
 });
 
 describe('窄屏横滚容器', () => {
-  it('登录态 /me 的 tab 行自身可横滚，不把整页顶出视口', () => {
-    // 走查实测：6 个 tab 合计约 427px，390 视口下 documentElement.scrollWidth 到 441，
-    // 「账户设置」被裁、整页横向平移。规则：tabs-page 必须是横滚容器。
+  it('登录态 /me 的 tab 行 ≤760 自身横滚、宽屏不当容器（防裁下划线/焦点环）', () => {
+    // 走查实测：6 个 tab 合计约 427px，390 下 documentElement.scrollWidth 441、「账户
+    // 设置」被裁、整页横移。修法照 site-nav-inner 只在 ≤760 开横滚；宽屏若也开，
+    // overflow-x:auto 会把 overflow-y 算成 auto（CSS Overflow 3），白白裁掉选中
+    // 下划线（::after 越界 1px，实测）与键盘焦点环。
     const tabs = target('.tabs-page', 'div', ['tabs', 'tabs-page'], []);
     for (const scenario of SCENARIOS) {
       const winners = winnersFor(tabs, scenario);
-      const ox = propertyWinner(winners, 'overflow-x');
-      expect(ox?.value, `.tabs-page 缺 overflow-x:auto（tab 行会把 ${scenario.width}px 页面顶出横向滚动）`).toMatch(/^(auto|scroll)$/);
+      // harness 不展开简写：长写 overflow-x 或合法的 overflow 简写都算数。
+      const ox = propertyWinner(winners, 'overflow-x') ?? propertyWinner(winners, 'overflow');
+      if (scenario.width <= 760) {
+        expect(ox?.value, `.tabs-page 在 ${scenario.width}px 缺横滚（tab 行会把整页顶出横向滚动）`).toMatch(/^(auto|scroll)$/);
+        const sb = propertyWinner(winners, 'scrollbar-width');
+        expect(sb?.value, `.tabs-page 在 ${scenario.width}px 未隐藏滚动条（scrollbar-width:none），行高会被占位撑动`).toBe('none');
+      } else {
+        expect(ox?.value, `.tabs-page 在 ${scenario.width}px 不该是滚动容器（会裁选中下划线与焦点环）`).toBeUndefined();
+      }
     }
   });
 });
