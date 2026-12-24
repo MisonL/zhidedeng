@@ -1056,6 +1056,12 @@ describe('窄屏横滚容器', () => {
         expect(ox?.value, `.tabs-page 在 ${scenario.width}px 缺横滚（tab 行会把整页顶出横向滚动）`).toMatch(/^(auto|scroll)$/);
         const sb = propertyWinner(winners, 'scrollbar-width');
         expect(sb?.value, `.tabs-page 在 ${scenario.width}px 未隐藏滚动条（scrollbar-width:none），行高会被占位撑动`).toBe('none');
+        // 越界量↔余量配对锁（同 banner-dot 负 margin 口径）：::after bottom:-1px 越出 1px，
+        // 容器 padding-block-end 必须 ≥1px，否则下划线又被裁——删余量这条必须红。
+        const pad = propertyWinner(winners, 'padding-block-end');
+        const padNum = pad ? parseLength(pad.value) : null;
+        expect(padNum, `.tabs-page 在 ${scenario.width}px 缺 padding-block-end 余量，选中下划线（::after bottom:-1px）会被裁 1px`).not.toBeNull();
+        expect(padNum!, `.tabs-page 在 ${scenario.width}px 余量 ${pad!.value} <1px，下划线仍被裁（${pad!.source}）`).toBeGreaterThanOrEqual(1);
       } else {
         expect(ox?.value, `.tabs-page 在 ${scenario.width}px 不该是滚动容器（会裁选中下划线与焦点环）`).toBeUndefined();
       }
