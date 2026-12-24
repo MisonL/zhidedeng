@@ -4,8 +4,9 @@
    z 序压过粘性导航（--z-nav 30）、留在 toast（50）之下。 */
 .skip-link { position: fixed; top: 10px; left: 10px; z-index: 40; padding: 11px 16px; border-radius: var(--radius-small); background: var(--red); color: #fff; font-weight: 700; min-height: 44px; display: inline-flex; align-items: center; transform: translateY(-300%); }
 .skip-link:focus-visible { transform: none; }
-/* 跳转链接把焦点落到 <main>（tabindex=-1）：容器获焦是编程式的，main 不是可 Tab
-   控件，套一圈 2px 全局 focus 环只会像报错。键盘焦点位置由跳转链接本身可见性表达。 */
+/* 跳转链接把焦点落到 <main>（tabindex=-1）：main 不是 Tab 停靠点，获焦只为接续
+   Tab 序；容器被套 2px 全局 focus 环反而像报错。落点由「下一站 Tab 即正文首个
+   控件」表达——此刻 skip-link 已滑回视口外，不能当可见性替代。 */
 .site-main:focus { outline: 0; }
 .site-header { background: var(--surface); }
 .site-header-inner { display: flex; align-items: flex-start; min-height: 110px; padding-top: 20px; }

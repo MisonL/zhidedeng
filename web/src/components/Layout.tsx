@@ -219,10 +219,10 @@ export default function Layout() {
     <>
       {/* WCAG 2.4.1：不跳过这一块，键盘/读屏用户每页都要先 Tab 过品牌、搜索框、
           一排热词和整套导航才摸到正文。平时移出视口，键盘聚焦时浮现在左上角。
-          聚焦 <main> 把 Tab 序接进正文（main 已可见时浏览器不滚动，无需额外落点）。 */}
+          聚焦 <main> 把 Tab 序接进正文（main 顶边已在视口内时浏览器不滚动，无需额外落点）。 */}
       <a className="skip-link" href="#main" onClick={(event) => {
         // SPA 里不写进 URL（hash 会污染分享链接、还会叠进路由 search 参数），
-        // 直接聚焦 main（tabIndex=-1）——聚焦即滚动到位。
+        // 直接聚焦 main（tabIndex=-1）；下一站 Tab 就落进正文里的首个控件。
         event.preventDefault();
         document.getElementById('main')?.focus();
       }}>跳到主要内容</a>
