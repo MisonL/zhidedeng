@@ -11,8 +11,9 @@ import { join } from 'node:path';
  * 规则的样式会被别的页面命中——第 41 批把 .page-sub a 错拆进 Me.css、把
  * 独立的 .page-title 媒体查询带进 NotFound.css，都是这条要抓的形态。
  *
- * 组件的样式（如 .markdown）由组件自己 import 自己的 CSS（Markdown.css），
- * 不在 pages/ 目录里，不受这条管。
+ * 组件的样式由组件自己 import 自己的 CSS。唯一的例外是 `pages/Markdown.css`——第 41 批
+ * 拆分时把组件 CSS 放进了 pages/，这条守卫于是也在管它（pages/*.tsx 无小写 markdown 字样，
+ * 当前恰好绿）；往 pages/ 里再挪组件 CSS 时按同样的归属口径处理。
  */
 describe('pages/<Page>.css 类归属', () => {
   const pagesDir = join(process.cwd(), 'src/styles/pages');
@@ -44,5 +45,31 @@ describe('pages/<Page>.css 类归属', () => {
       }
     }
     expect(offenders, `${file} 有被别的页面命中的规则（应挪回 pages.css 或组件 CSS）`).toEqual([]);
+  });
+});
+
+/**
+ * 第 95 批：Markdown.css 正文字号外壳守卫。
+ * 第 41 批拆分时把 `@media (max-width:760px) .markdown{font-size:15px}` 的媒体外壳丢了，
+ * 15px 变成裸规则，同特异度源序在后，压掉了首行的 16px——桌面正文被误降到 15px。
+ * 这条守的是拆分工具/人工搬动时不再丢外壳。
+ */
+describe('Markdown.css 正文字号外壳', () => {
+  const css = readFileSync(join(process.cwd(), 'src/styles/pages/Markdown.css'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '');
+  const insideMedia = (index: number): boolean => {
+    const before = css.slice(0, index);
+    return (before.match(/\{/g)?.length ?? 0) - (before.match(/\}/g)?.length ?? 0) > 0;
+  };
+
+  it('.markdown 字号规则恰好「顶层 16px + @media 15px」各一条', () => {
+    const entries = [...css.matchAll(/\.markdown\s*\{[^}]*\}/g)]
+      .map((m) => {
+        const size = /font-size:\s*(\d+)px/.exec(m[0])?.[1];
+        return size ? `${insideMedia(m.index!)}:${size}px` : null;
+      })
+      .filter((v): v is string => v !== null);
+    // 顶层(false) 必须是 16px 设计值；15px 只能活在 @media 里。谁丢了外壳，这里就红。
+    expect(entries.sort(), 'Markdown.css 正文字号结构被改动（疑似又丢了 @media 外壳）').toEqual(['false:16px', 'true:15px']);
   });
 });

@@ -24,4 +24,9 @@
 .markdown table { width: 100%; border-collapse: collapse; }
 .markdown th, .markdown td { padding: 6px 10px; border: 1px solid var(--line); text-align: left; }
 .markdown img { border-radius: 8px; }
+/* 第 41 批从 pages.css 拆出这个文件时丢了 @media 外壳，15px 泄漏到桌面（同特异度源序
+   在后，压掉首行的 16px）。按 init 提交（cd8addb）的原样恢复：15px 只属于 ≤760px 窄屏，
+   桌面正文回到设计值 16px。标题字号是显式 px、边距 em 按标题自身字号解析，均不受影响。 */
+@media (max-width: 760px) {
   .markdown { font-size: 15px; }
+}
