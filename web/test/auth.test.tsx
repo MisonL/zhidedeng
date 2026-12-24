@@ -75,14 +75,17 @@ describe('未登录', () => {
     stubApi(signedOut);
     const { unmount } = renderApp('/submit');
     const main = within(screen.getByRole('main'));
-    expect(await main.findByRole('heading', { level: 1, name: '投稿分享' })).toBeInTheDocument();
-    expect(main.getByRole('link', { name: '登录' })).toHaveAttribute('href', '/login?next=%2Fsubmit');
+    // 先等到未登录闸门出现（登录链只在闸门里有），再同步断言 h1。
+    // 反过来先断言 h1 会在加载期命中壳层表单的同名 h1，「删闸门 h1」的变异
+    // 反而靠后面的登录链断言才杀死，归因不准；顺序对调让 h1 断言必在未登录态求值。
+    expect(await main.findByRole('link', { name: '登录' })).toHaveAttribute('href', '/login?next=%2Fsubmit');
+    expect(main.getByRole('heading', { level: 1, name: '投稿分享' })).toBeInTheDocument();
     expect(main.queryByLabelText('标题')).not.toBeInTheDocument();
     unmount();
     renderApp('/me?tab=posts');
     const meMain = within(screen.getByRole('main'));
-    expect(await meMain.findByRole('heading', { level: 1, name: '个人中心' })).toBeInTheDocument();
-    expect(meMain.getByRole('link', { name: '登录' })).toHaveAttribute('href', '/login?next=%2Fme%3Ftab%3Dposts');
+    expect(await meMain.findByRole('link', { name: '登录' })).toHaveAttribute('href', '/login?next=%2Fme%3Ftab%3Dposts');
+    expect(meMain.getByRole('heading', { level: 1, name: '个人中心' })).toBeInTheDocument();
   });
 
   it('编辑页引导登录并记住编辑地址（不是丢回首页）', async () => {
@@ -95,8 +98,9 @@ describe('未登录', () => {
     stubApi({ ...signedOut, 'GET /api/posts/p1': makePost('p1') });
     renderApp('/posts/p1/edit');
     const main = within(screen.getByRole('main'));
-    expect(await main.findByRole('heading', { level: 1, name: '编辑文章' })).toBeInTheDocument();
-    expect(main.getByRole('link', { name: '登录' })).toHaveAttribute('href', '/login?next=%2Fposts%2Fp1%2Fedit');
+    // 先等闸门（登录链）出现，再同步断言闸门 h1，避免加载期壳层同名 h1 让断言提前命中
+    expect(await main.findByRole('link', { name: '登录' })).toHaveAttribute('href', '/login?next=%2Fposts%2Fp1%2Fedit');
+    expect(main.getByRole('heading', { level: 1, name: '编辑文章' })).toBeInTheDocument();
     // 顶栏注册入口同样带上 next：没账号的人从编辑页点「注册」，注册成功后也应回到编辑页
     expect(await navigation().findByRole('link', { name: '注册' })).toHaveAttribute('href', '/register?next=%2Fposts%2Fp1%2Fedit');
     // 未登录必须停在登录空态，不能漏进编辑表单或「只能编辑自己的文章」分支
