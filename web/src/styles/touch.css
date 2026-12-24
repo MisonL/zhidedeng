@@ -65,10 +65,14 @@
   .avatar-option { min-height: 44px; min-width: 44px; }
 
   /* 表单控件：排除单选框/复选框（.kind-option 的 radio 是隐形覆盖层，尺寸由
-     里面的 span 决定）和搜索框（由 48px 的 .search-form 撑开）。 */
+     里面的 span 决定）和搜索框（由 48px 的 .search-form 撑开）。
+     字号统一 ≥16：iOS Safari 聚焦小于 16px 的输入控件会把整页放大且失焦不还原；
+     手机（≤760px）已由 pages/chrome.css 定到 16px，但 body 是 14px 字号，粗指针
+     宽屏（iPad 竖屏 820/横屏 1024+）会落回 14，这里在 coarse 下兜底到 16。 */
   input:not([type='radio'], [type='checkbox'], [type='search']),
   textarea,
-  select { min-height: 44px; }
+  select { min-height: 44px; font-size: 16px; }
+  .search-form input { font-size: 16px; }
 
   /* 投票与文章元信息 */
   .vote-group { height: auto; min-height: 44px; }

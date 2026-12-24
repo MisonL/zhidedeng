@@ -987,6 +987,27 @@ describe('触屏点击区域', () => {
     }
   });
 
+  it('粗指针输入控件字号 ≥16（iOS 防聚焦自动缩放，宽屏平板也覆盖）', () => {
+    // body 是 400 14px：没有显式规则时，text 输入/select/textarea/搜索框在 >760px
+    // 会落回 14px，iOS Safari 聚焦时把整页放大且失焦不还原；≤760 已由 pages/chrome.css
+    // 定到 16，touch.css 在 coarse 下统一兜底。这里要求三档粗指针都赢到 ≥16 的显式字号。
+    const controls = [
+      target('文本输入框', 'input', [], ['inline-search'], { type: 'text' }),
+      target('密码输入框', 'input', [], ['password-input'], { type: 'password' }),
+      target('搜索输入框', 'input', [], ['search-form'], { type: 'search' }),
+      target('评论输入框', 'textarea', [], ['comment-form']),
+      target('厂商筛选', 'select', [], ['feed-filters']),
+    ];
+    for (const scenario of SCENARIOS) {
+      for (const ctl of controls) {
+        const cand = propertyWinner(winnersFor(ctl, scenario), 'font-size');
+        const px = cand ? parseLength(cand.value) : null;
+        expect(px, `${ctl.name} 在 ${scenario.width}px 粗指针下没有显式 font-size（继承 body 14px，iOS 聚焦会缩放整页）`).not.toBeNull();
+        expect(px!, `${ctl.name} 字号 ${cand!.value} <16px 会触发 iOS 聚焦缩放（${cand!.source}）`).toBeGreaterThanOrEqual(16);
+      }
+    }
+  });
+
   it('守卫里列的类在组件代码里真的在用，不是守着一堆死选择器', () => {
     // 只扫 ts/tsx：CSS 本身写着这些类名，连样式一起扫的话这条永远为真。
     const sources = readdirSync(SRC_DIR, { recursive: true })
