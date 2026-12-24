@@ -181,5 +181,9 @@ describe('路由分包', () => {
     expect(document.getElementById('main')).toHaveFocus();
     // SPA 内 preventDefault：hash 不落进 URL，免得分享链接带个 #main。
     expect(window.location.hash).toBe('');
+    // MemoryRouter 从不写 window.location，单看 hash 断言防的是「删掉 preventDefault
+    // 后 jsdom 执行同文档片段跳转」；再要一层显式证据：fireEvent 返回 false 才算
+    // 默认动作被阻止（返回 true 说明 preventDefault 又没了）。
+    expect(fireEvent.click(link), 'preventDefault 未生效：点击的默认动作没有被阻止').toBe(false);
   });
 });

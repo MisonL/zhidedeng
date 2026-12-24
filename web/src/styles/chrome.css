@@ -2,8 +2,11 @@
 /* 跳到主要内容（WCAG 2.4.1）：默认移出视口，键盘聚焦才滑回左上角。
    不能用 display:none/visibility:hidden——会把链接整个从 Tab 序里删掉。
    z 序压过粘性导航（--z-nav 30）、留在 toast（50）之下。 */
-.skip-link { position: fixed; top: 10px; left: 10px; z-index: 40; padding: 10px 16px; border-radius: var(--radius-small); background: var(--red); color: #fff; font-weight: 700; transform: translateY(-300%); }
-.skip-link:focus-visible { transform: none; outline: 2px solid #fff; outline-offset: 2px; }
+.skip-link { position: fixed; top: 10px; left: 10px; z-index: 40; padding: 11px 16px; border-radius: var(--radius-small); background: var(--red); color: #fff; font-weight: 700; min-height: 44px; display: inline-flex; align-items: center; transform: translateY(-300%); }
+.skip-link:focus-visible { transform: none; }
+/* 跳转链接把焦点落到 <main>（tabindex=-1）：容器获焦是编程式的，main 不是可 Tab
+   控件，套一圈 2px 全局 focus 环只会像报错。键盘焦点位置由跳转链接本身可见性表达。 */
+.site-main:focus { outline: 0; }
 .site-header { background: var(--surface); }
 .site-header-inner { display: flex; align-items: flex-start; min-height: 110px; padding-top: 20px; }
 .brand { display: flex; align-items: center; gap: 10px; flex: none; width: 278px; }

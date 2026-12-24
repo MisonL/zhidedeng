@@ -784,6 +784,7 @@ const target = (
 
 const TARGETS: Target[] = [
   target('品牌首页', 'a', ['brand'], []),
+  target('跳转链接', 'a', ['skip-link'], []),
   target('主导航链接', 'a', ['nav-link'], ['nav-group']),
   target('登录/注册', 'a', ['nav-link'], ['nav-auth', 'nav-right']),
   target('热词', 'a', [], ['hot-searches']),
@@ -1025,7 +1026,7 @@ describe('触屏点击区域', () => {
       .map((file) => readFileSync(join(SRC_DIR, file), 'utf8'))
       .join('\n');
     const used = [
-      'brand', 'nav-auth', 'nav-link', 'hot-searches', 'search-form', 'share-popup',
+      'brand', 'skip-link', 'nav-auth', 'nav-link', 'hot-searches', 'search-form', 'share-popup',
       'btn-small', 'post-side', 'meta-btn', 'text-btn', 'text-toggle', 'tab', 'segment',
       'feed-head', 'chip', 'chip-row', 'chip-placeholder', 'password-toggle', 'kind-option',
       'avatar-option', 'vote-group', 'vote-btn', 'article-meta', 'post-source', 'post-title',
