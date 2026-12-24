@@ -162,4 +162,24 @@ describe('路由分包', () => {
       if (mode === 'out') await visit(route, title);
     }
   }, 300_000);
+
+  // WCAG 2.4.1：跳过链接是 shell 结构的一部分，跟着这组路由/布局断言放。
+  it('页面最顶有跳到主要内容链接：第一个可聚焦元素、点击聚焦正文且不写 hash', () => {
+    stubApi();
+    renderWithProviders(
+      <Routes>
+        <Route element={<Layout />}>
+          <Route index element={<p>正文内容</p>} />
+        </Route>
+      </Routes>,
+    );
+    const link = screen.getByRole('link', { name: '跳到主要内容' });
+    // 必须在品牌/搜索/导航之前：排在后面等于白跳，键盘用户照样要 Tab 一路过去。
+    expect(document.body.querySelector('a'), '跳到主要内容必须是全页第一个链接').toBe(link);
+    expect(document.getElementById('main')).toHaveAttribute('tabindex', '-1');
+    fireEvent.click(link);
+    expect(document.getElementById('main')).toHaveFocus();
+    // SPA 内 preventDefault：hash 不落进 URL，免得分享链接带个 #main。
+    expect(window.location.hash).toBe('');
+  });
 });

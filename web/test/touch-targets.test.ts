@@ -1008,6 +1008,16 @@ describe('触屏点击区域', () => {
     }
   });
 
+  it('fine 指针桌面字号不被 touch 兜底波及（守 @media (pointer: coarse) 外壳）', () => {
+    // 三档主场景全是 coarse，删掉 @media 外壳本守卫不会红；这条用 fine 档反证：
+    // 桌面输入框应停留在 pages/chrome 的 14px，touch 兜底一旦漏出外壳就会变 16 而红。
+    const fine: Scenario = { width: 1366, coarse: false };
+    const text = target('文本输入框', 'input', [], ['inline-search'], { type: 'text' });
+    const search = target('搜索输入框', 'input', [], ['search-form'], { type: 'search' });
+    expect(propertyWinner(winnersFor(text, fine), 'font-size')?.value, '桌面 text 输入框应保持 14px（touch 字号兜底疑似漏出 coarse 外壳）').toBe('14px');
+    expect(propertyWinner(winnersFor(search, fine), 'font-size')?.value, '桌面搜索框应保持 14px（同上）').toBe('14px');
+  });
+
   it('守卫里列的类在组件代码里真的在用，不是守着一堆死选择器', () => {
     // 只扫 ts/tsx：CSS 本身写着这些类名，连样式一起扫的话这条永远为真。
     const sources = readdirSync(SRC_DIR, { recursive: true })

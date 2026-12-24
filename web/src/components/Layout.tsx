@@ -217,9 +217,17 @@ export default function Layout() {
 
   return (
     <>
+      {/* WCAG 2.4.1：不跳过这一块，键盘/读屏用户每页都要先 Tab 过品牌、搜索框、
+          一排热词和整套导航才摸到正文。平时移出视口，键盘聚焦时浮现在左上角。 */}
+      <a className="skip-link" href="#main" onClick={(event) => {
+        // SPA 里不写进 URL（hash 会污染分享链接、还会叠进路由 search 参数），
+        // 直接聚焦 main（tabIndex=-1）——聚焦即滚动到位。
+        event.preventDefault();
+        document.getElementById('main')?.focus();
+      }}>跳到主要内容</a>
       <SiteHeader />
       <SiteNav />
-      <main className="container site-main">
+      <main id="main" tabIndex={-1} className="container site-main">
         {/* 路由分包：页面内容单独切块，加载期间只占位，顶栏和导航不打闪。
             错误边界也收在这一层：页面自己崩了或分片 404，顶栏导航还在，
             用户能直接走开，而不是整站被换成错误页。 */}
