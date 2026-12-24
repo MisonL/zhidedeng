@@ -136,6 +136,9 @@ export default function PostEdit() {
     return (
       <section className="module page form-page">
         <title>编辑文章 · 什么值得蹬</title>
+        <header className="page-head">
+          <h1 className="page-title">编辑文章</h1>
+        </header>
         <Empty title="登录后才能编辑" action={{ to: loginPath(here), label: '登录' }} />
       </section>
     );

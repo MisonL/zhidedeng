@@ -77,6 +77,31 @@ describe('Markdown 防 XSS', () => {
     expect(screen.getByText('坏链接').getAttribute('href') ?? '').not.toContain('javascript');
     expect(screen.getByText('粗体').tagName).toBe('STRONG');
   });
+
+  it('正文标题降一级，文章里不再出现第二个 h1', () => {
+    const { container } = renderWithProviders(
+      <Markdown>{'# 一级\n\n## 二级\n\n###### 六级'}</Markdown>,
+    );
+    // 作者写的 `#` 渲染为 h2、`##` 为 h3；正文内不得有任何 h1（页面标题才是唯一 h1）
+    expect(container.querySelector('.markdown h1')).toBeNull();
+    expect(screen.getByRole('heading', { level: 2, name: '一级' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: '二级' })).toBeInTheDocument();
+    // 最深层 h6 封顶（不存在 h7）
+    expect(screen.getByRole('heading', { level: 6, name: '六级' })).toBeInTheDocument();
+  });
+
+  it('文章详情页只有一个 h1（正文里的 # 不叠加成第二个）', async () => {
+    stubApi({
+      'GET /api/posts/p1': makePost('p1', { title: '页面标题', body: '# 正文一级\n\n## 正文二级' }),
+      'GET /api/posts/p1/revision': { revision: null },
+      'GET /api/comments': page([]),
+    });
+    renderApp('/posts/p1');
+    await screen.findByRole('heading', { level: 1, name: '页面标题' });
+    // 页面标题是唯一 h1；正文的 # 已降为 h2
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole('heading', { level: 2, name: '正文一级' })).toBeInTheDocument();
+  });
 });
 
 describe('首页信息流', () => {

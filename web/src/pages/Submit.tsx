@@ -225,6 +225,9 @@ export default function Submit() {
     return (
       <section className="module page form-page">
         <title>投稿分享 · 什么值得蹬</title>
+        <header className="page-head">
+          <h1 className="page-title">投稿分享</h1>
+        </header>
         <Empty title="登录后才能投稿" action={{ to: loginPath(here), label: '登录' }} />
       </section>
     );

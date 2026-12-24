@@ -554,7 +554,12 @@ export default function Me() {
     <section className="module page">
       <title>我的 · 什么值得蹬</title>
       <AsyncView state={me} skeleton={<Skeleton rows={6} />}>
-        {(user) => (user === null ? <Empty title="登录后查看个人中心" action={{ to: loginPath(here), label: '登录' }} /> : (
+        {(user) => (user === null ? (
+          <>
+            <header className="page-head"><h1 className="page-title">个人中心</h1></header>
+            <Empty title="登录后查看个人中心" action={{ to: loginPath(here), label: '登录' }} />
+          </>
+        ) : (
           <>
             <header className="page-head me-head">
               <Avatar nickname={user.nickname} avatar={user.avatar} size={64} />
