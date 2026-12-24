@@ -83,9 +83,12 @@ describe('未登录', () => {
   });
 
   it('编辑页引导登录并记住编辑地址（不是丢回首页）', async () => {
-    // 补上 post 桩（作者 demo-pedal、已上线），让「闸门若在、就走登录空态」这件事
-    // 可被变异证明：删掉 me.data===null 早退，登录态为 null 时会落到 AsyncView 的
-    // 「只能编辑自己的文章」分支（作者 handle 与 null 不等）——断言这条不出现即红。
+    // 补上 post 桩（作者 demo-pedal、已上线），让这条用例真的抓得住闸门回归，分两类变异：
+    // - 整块删掉 `if (me.data === null) return`：main 里连「登录」链都没了，上面的
+    //   findByRole('link',{name:'登录'}) 会先超时抛红；
+    // - 留着登录空态、但漏掉提前 return（渲染完 Empty 又往下走）：post 已桩且未登录时
+    //   `me.data?.handle` 是 undefined，作者判定 `current.author.handle !== me.data?.handle`
+    //   为真，会落到 AsyncView 的「只能编辑自己的文章」分支——正是下面负向断言要抓的。
     stubApi({ ...signedOut, 'GET /api/posts/p1': makePost('p1') });
     renderApp('/posts/p1/edit');
     const main = within(screen.getByRole('main'));
