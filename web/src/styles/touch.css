@@ -28,14 +28,13 @@
   /* 登录/注册文字盒 390px 下 28px 宽、高已由 min-height 撑到 44；左右各扩 8px
      补宽（相邻链接之间隔着 gap 8 + 分隔符约 3.5 + gap 8 ≈ 19.5px，两侧各 8
      不会重叠）。≤380px 时 .nav-auth gap 收到 4px，两链接间距只剩约 11.5px，
-     扩展收窄为两侧各 5px，不再抢分隔符/另一个链接；再扩就会重叠。
+     扩展收窄为两侧各 5px：两链接命中盒互不重叠（间约 1.5px），各仍覆盖分隔符
+     边缘约 1px——「|」是 aria-hidden 不可点元素，无功能影响；再扩就会重叠。
      .site-nav-inner 在 ≤760px 是 overflow-x:auto，注册的右侧扩展在容器右缘被
      裁掉：实际命中宽 390px 约 36px（登录约 44px）、320px 约 31px（登录约 36px），
-     都 >= 24px 下限且互不重叠。≤380 时两链接间距约 11.5px，各扩 5px 后命中盒
-     不再重叠（间约 1.5px），各仍覆盖分隔符边缘约 1px——「|」是 aria-hidden
-     不可点元素，无功能影响。依赖 .nav-auth 仍在 .nav-right 里：导航激活下划线
-     用的是 .nav-group:not(.nav-right) .nav-link::after，别把 .nav-auth 挪出
-     .nav-right。 */
+     都 >= 24px 下限且互不重叠。依赖 .nav-auth 仍在 .nav-right 里：导航激活
+     下划线用的是 .nav-group:not(.nav-right) .nav-link::after，别把 .nav-auth
+     挪出 .nav-right。 */
   .nav-auth .nav-link::after { content: ''; position: absolute; inset: 0 -8px; }
   @media (max-width: 380px) {
     .nav-auth .nav-link::after { inset: 0 -5px; }

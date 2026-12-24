@@ -39,7 +39,7 @@ import { join } from 'node:path';
  *
  * 为什么是读 CSS 源文件而不是量计算样式：jsdom 不解析 `@media (pointer: coarse)`
  * 也不做布局，仓库没有 Playwright/真浏览器那层。所以这条守的是「规则写对且在
- * 真实层叠里赢」；真实设备/模拟器验证记录见 PR #12 第 81–82 批与提交记录。
+ * 真实层叠里赢」；真实设备/模拟器验证记录见 PR #12 第 81–83 批与提交记录。
  */
 
 type Scenario = { width: number; coarse: boolean };
