@@ -24,11 +24,13 @@ import { join } from 'node:path';
  * 390 / 320 / 1180 三档宽度），再看最终赢下来的 height / min-height / max-height /
  * display 是否满足 44px 生效条件。
  *
- * 覆盖范围（别把它当完整 CSS 引擎）：支持仓库实际使用的后代、子代（>）与
- * 兄弟（+ / ~，保守按可能命中算）组合器、:not(...)、标签/类/属性选择器；
+ * 覆盖范围（别把它当作完整 CSS 引擎）：支持仓库实际使用的后代、子代（>）与
+ * 兄弟（+ / ~，兄弟保守按可能命中算）组合器、:not(...)、标签/类/属性选择器；
+ * `>` 与后代都按祖先类保守近似（不精确建模父子层级，可能多算候选规则）。
  * :is()/:where()/:has()、动态伪类（:hover/:focus/:checked 等）与伪元素不参与
- * 匹配。所以后写规则/更具体选择器/懒加载 CSS 把 44 压回去会变红，但用 :is()
- * 或动态伪类隐藏的覆盖不在守卫视野里，改样式时别用它们绕开。
+ * 匹配（含祖先/兄弟位置的动态伪类，按不匹配处理）。所以后写规则/更具体选择器/
+ * 懒加载 CSS 把 44 压回去会变红，但用 :is() 或动态伪类隐藏的覆盖不在守卫视野里，
+ * 改样式时别用它们绕开。
  *
  * 热词两边：宽度靠 padding-inline 配等值负 margin-inline（位置不动），且禁止
  * 用伪元素扩边（离下面粘性导航只有 2px，往下扩会盖住「首页/模型/社区」顶边）。
@@ -480,7 +482,7 @@ function parseSelector(selector: string): ParsedSelector | null {
 }
 
 function ancestorMatchesTarget(compound: Compound, target: Target): boolean {
-  if (compound.pseudoElement) return false;
+  if (compound.pseudoElement || compound.stateful) return false;
   // Target 只记录祖先类名，不记录祖先标签/属性；祖先的标签/属性按可能命中算，
   // 宁可把候选规则多算进来（层叠更严格），也别漏掉覆盖。
   if (!compound.classes.every((cls) => target.ancestors.includes(cls))) return false;
@@ -504,8 +506,8 @@ function selectorMatchesTarget(selector: string, target: Target): boolean {
     const compound = compounds[i]!;
     if (comb === ' ' || comb === '>') {
       if (!ancestorMatchesTarget(compound, target)) return false;
-    } else if (compound.pseudoElement) {
-      // 兄弟节点没有建模：+ / ~ 保守按可能命中算，但不接受伪元素做兄弟。
+    } else if (compound.pseudoElement || compound.stateful) {
+      // 兄弟节点没有建模：+ / ~ 保守按可能命中算，但不接受伪元素/动态伪类做兄弟。
       return false;
     }
   }
@@ -932,6 +934,9 @@ describe('触屏点击区域', () => {
     const chip = target('.chip', 'button', ['chip'], ['chip-row']);
     expect(selectorMatchesTarget('.chip-row > .chip', chip), '子代组合器选择器应命中目标').toBe(true);
     expect(specificity('.chip-row > .chip'), '(.chip-row > .chip) 特异度应高于 .chip').toEqual([0, 2, 0]);
+    expect(selectorMatchesTarget('.wrong-ancestor > .chip', chip), '祖先类不匹配时不能命中').toBe(false);
+    expect(selectorMatchesTarget('.chip-row:hover > .chip', chip), '动态伪类不参与匹配').toBe(false);
+    expect(selectorMatchesTarget('.chip-row + .chip', chip), '兄弟组合器保守按可能命中算').toBe(true);
   });
 
   it('宽屏粗指针下首页用户卡不锁 440px 高，分享列表不会被裁', () => {
@@ -939,8 +944,11 @@ describe('触屏点击区域', () => {
     const wide: Scenario = { width: 1180, coarse: true };
     const winners = winnersFor(card, wide);
     expect(selectorMatchesTarget('.hero-grid > *', card)).toBe(true);
+    expect(selectorMatchesTarget('.hero-grid:hover > .user-card', card), '动态伪类不参与匹配').toBe(false);
     expect(propertyWinner(winners, 'height')?.value, '宽屏粗指针下 .hero-grid 子项必须放开固定 440px 高').toBe('auto');
     expect(propertyWinner(winners, 'min-height')?.value, '宽屏粗指针下三栏仍保留 440px 最低高度').toBe('440px');
+    const flyout = target('.vendor-flyout', 'div', ['vendor-flyout'], ['vendor-item', 'vendor-list', 'vendor-nav', 'hero-grid']);
+    expect(propertyWinner(winnersFor(flyout, wide), 'height')?.value, '厂商浮层高度要跟随被 stretch 的厂商栏').toBe('100%');
   });
 
   it('提示句/元信息里的行内链接用纵向 padding 扩大命中区，不改行盒高度', () => {
