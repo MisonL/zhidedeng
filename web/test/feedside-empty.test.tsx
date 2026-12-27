@@ -25,5 +25,8 @@ describe('热门文章空态', () => {
     // 看起来像坏了一个区块。
     expect(await screen.findByText('这里还没有内容')).toBeInTheDocument();
     expect(await screen.findByText('还没有收录站点')).toBeInTheDocument();
+    // 空态出口直达站点推荐表单:裸 /submit 会落在默认 kind='deal'(发爆料),
+    // 用户想「推荐一个站」却对着爆料表单(与 Home 侧栏、RankingBoard 同口径)。
+    expect(screen.getByRole('link', { name: '推荐一个' })).toHaveAttribute('href', '/submit?kind=station');
   });
 });

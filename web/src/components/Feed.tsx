@@ -147,7 +147,7 @@ export function FeedSidebar() {
         <AsyncView
           state={catalog}
           isEmpty={() => stations.length === 0}
-          empty={<Empty title="还没有收录站点" action={{ to: '/submit', label: '推荐一个' }} />}
+          empty={<Empty title="还没有收录站点" action={{ to: '/submit?kind=station', label: '推荐一个' }} />}
         >
           {() => (
             <ol className="side-stations">

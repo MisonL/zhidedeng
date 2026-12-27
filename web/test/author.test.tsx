@@ -40,6 +40,12 @@ describe('作者主页', () => {
     });
     renderApp('/u/nobody');
     expect(await screen.findByText('没有这个作者')).toBeInTheDocument();
+    // 404 不是网络抖动:不给「重试」,给出口(与 PostDetail/Stations 的 missing 口径一致),
+    // 且分享区整块收起——别让人分不清「没这个人」和「有这个人但没内容」。
+    expect(screen.queryByRole('button', { name: '重试' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '去社区看看' })).toHaveAttribute('href', '/community');
+    expect(screen.queryByText('TA 的分享')).not.toBeInTheDocument();
+    expect(screen.queryByText('还没有公开的分享')).not.toBeInTheDocument();
   });
 
   it('导入/匿名来源的作者不出链接，避免点进去 404', async () => {

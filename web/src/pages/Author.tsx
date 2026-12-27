@@ -1,6 +1,6 @@
 import '../styles/pages/Author.css';
 import { Link, useParams } from 'react-router';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import AsyncView, { Empty, LoadMore } from '../components/AsyncView';
 import PostCard from '../components/PostCard';
 import { Avatar } from '../components/visuals';
@@ -18,11 +18,15 @@ export default function Author() {
   const { handle = '' } = useParams();
   const profile = useAsync((signal) => api.getUser(handle, signal), [handle]);
   const posts = usePaged((page, signal) => api.getPosts({ author: handle, page, pageSize: 10 }, signal), [handle]);
+  // 作者不存在时整页只有一个出口，不留半屏残骸：此前 profile 块落通用错误态带
+  // 「重试」（404 重试一百次也不存在，与 PostDetail/Stations 的 missing 口径相悖），
+  // 而下面的分享区照旧渲染「还没有公开的分享」——读者分不清「没内容」和「没这个人」。
+  const authorMissing = profile.error instanceof ApiError && profile.error.code === 'NOT_FOUND';
 
   return (
     <section className="page">
       <title>{profile.data ? `${profile.data.nickname} 的主页` : '作者主页'} · 什么值得蹬</title>
-      <AsyncView state={profile}>
+      <AsyncView state={profile} missing={{ to: '/community', label: '去社区看看' }}>
         {(user) => (
           <header className="author-head">
             <Avatar nickname={user.nickname} avatar={user.avatar || undefined} size={56} />
@@ -47,19 +51,23 @@ export default function Author() {
         )}
       </AsyncView>
 
-      <h2 className="section-title">TA 的分享</h2>
-      <AsyncView
-        state={posts}
-        isEmpty={(items) => items.length === 0}
-        empty={<Empty title="还没有公开的分享" action={{ to: '/community', label: '去社区看看' }} />}
-      >
-        {(items) => (
-          <div className="card-list">
-            {items.map(post => <PostCard key={post.id} post={post} />)}
-          </div>
-        )}
-      </AsyncView>
-      <LoadMore paged={posts} />
+      {!authorMissing && (
+        <>
+          <h2 className="section-title">TA 的分享</h2>
+          <AsyncView
+            state={posts}
+            isEmpty={(items) => items.length === 0}
+            empty={<Empty title="还没有公开的分享" action={{ to: '/community', label: '去社区看看' }} />}
+          >
+            {(items) => (
+              <div className="card-list">
+                {items.map(post => <PostCard key={post.id} post={post} />)}
+              </div>
+            )}
+          </AsyncView>
+          <LoadMore paged={posts} />
+        </>
+      )}
     </section>
   );
 }
