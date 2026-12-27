@@ -896,8 +896,10 @@ describe('评论举报状态刷新不丢', () => {
     const li = (t: string) => [...document.querySelectorAll('.comment')].find(el => el.textContent!.includes(t))!;
     expect(li('等人处理').textContent).toContain('已举报，等待处理');
     expect(li('判了不成立').textContent).toContain('你举报过这条内容，管理员已判定不成立；如果情况有变，请站内联系管理员');
-    // 整句钉死:这句必须与服务端 service.ts 的 ALREADY_DISMISSED 消息逐字一致,
-    // 上面「举报入口的几种结局」用例锁的是同一句——任何一侧改标点,另一侧用例会红。
+    // 整句钉死:锁的是 ReportButton 自身渲染出的这句(改组件文案→本用例红)。
+    // 它与服务端 service.ts 的 ALREADY_DISMISSED 消息必须保持同串,交叉一致
+    // 靠两处字面量此刻相同维持;改一侧时需同步核对另一侧(server 侧
+    // moderation.test 锁定服务端消息),并非任一侧改动另一侧用例自动变红。
     const reportBtns = [...document.querySelectorAll('.comment button')].filter(btn => btn.textContent?.trim() === '举报');
     expect(reportBtns).toHaveLength(1);
     expect(li('没报过').textContent).toContain('举报');
