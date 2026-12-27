@@ -107,12 +107,27 @@ describe('审核台', () => {
     fireEvent.click(await screen.findByRole('tab', { name: /待审文章/ }));
     expect(await screen.findByText('待审文章标题')).toBeInTheDocument();
     // 两步确认:第一击只展开确认,不能已经把修订替换到线上。
+    // 夹具是无 editOf 的新稿：文案说「将立即公开」,不是「线上内容会被替换」——
+    // 新稿还没上过线,没有可被替换的东西。
     fireEvent.click(screen.getByRole('button', { name: '通过' }));
-    expect(await screen.findByText(/线上内容会被替换并立即公开/)).toBeInTheDocument();
+    expect(await screen.findByText(/将立即公开/)).toBeInTheDocument();
+    expect(screen.queryByText(/线上内容会被替换/)).not.toBeInTheDocument();
     expect(callsTo(fetchMock, 'POST', '/api/admin/posts/post-1/review')).toHaveLength(0);
     fireEvent.click(screen.getByRole('button', { name: '确认通过' }));
     expect(await screen.findByText('已通过')).toBeInTheDocument();
     expect(callsTo(fetchMock, 'POST', '/api/admin/posts/post-1/review')[0].body).toEqual({ status: 'approved' });
+  });
+
+  it('修订稿的通过确认说的是「线上内容会被替换」，新稿说「将立即公开」', async () => {
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/posts': { items: [{ ...post, editOf: 'post-1', targetTitle: '原稿标题', changedFields: ['body'] }] },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: /待审文章/ }));
+    expect(await screen.findByText('待审文章标题')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '通过' }));
+    expect(await screen.findByText(/线上内容会被替换并立即公开/)).toBeInTheDocument();
   });
 
   it('已下架站点可以一键恢复', async () => {
@@ -743,8 +758,8 @@ describe('审核台的批量语义', () => {
     await unlock();
     expect(screen.getByRole('tablist')).toBeInTheDocument();
     const tabs = screen.getAllByRole('tab');
-    // 待审投稿 / 待审文章 / 已上线文章 / 已下架站点 / 已下架文章 / 可回退站点 / 举报 / 账号 / 操作记录
-    expect(tabs.map(tab => tab.textContent?.trim().split(' ')[0])).toEqual(['待审投稿', '待审文章', '已上线文章', '已下架站点', '已下架文章', '可回退站点', '举报', '账号', '操作记录']);
+    // 待审投稿 / 待审文章 / 已上线文章 / 已下架站点 / 已下架文章 / 可回退站点 / 举报 / 账号 / 邀请码 / 操作记录
+    expect(tabs.map(tab => tab.textContent?.trim().split(' ')[0])).toEqual(['待审投稿', '待审文章', '已上线文章', '已下架站点', '已下架文章', '可回退站点', '举报', '账号', '邀请码', '操作记录']);
     expect(tabs.some(tab => tab.textContent?.includes('退出'))).toBe(false);
     expect(screen.getByRole('tab', { name: /待审投稿/ })).toHaveAttribute('aria-selected', 'true');
   });
@@ -1145,5 +1160,81 @@ describe('举报处置不跳页', () => {
     // 第 1 页那条还在，而且没有重新拉列表（重新拉会把位置弹回第一页）。
     expect(screen.getByText('理由 a')).toBeInTheDocument();
     expect(listCalls()).toBe(before);
+  });
+});
+
+describe('邀请码页签', () => {
+  const invite = {
+    id: 'inv-1', codePrefix: 'zdi_abcd123…', note: '内测群', maxUses: 5, usedCount: 2,
+    createdAt: '2026-11-20T04:00:00.000Z', expiresAt: null, revokedAt: null,
+  };
+
+  it('列出邀请码元数据：前缀、用量、备注、状态，明文不落列表', async () => {
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/invite-codes': { items: [invite] },
+    });
+    await unlock();
+    fireEvent.click(screen.getByRole('tab', { name: '邀请码' }));
+    expect(await screen.findByText('zdi_abcd123…')).toBeInTheDocument();
+    expect(screen.getByText(/2\/5 次已用/)).toBeInTheDocument();
+    expect(screen.getByText(/内测群/)).toBeInTheDocument();
+    expect(screen.getByText('有效')).toBeInTheDocument();
+  });
+
+  it('签发后明文只展示这一次、表单清空、列表刷新', async () => {
+    let items: (typeof invite)[] = [];
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/invite-codes': () => ({ items }),
+      'POST /api/admin/invite-codes': () => {
+        items = [{ ...invite, id: 'inv-2', codePrefix: 'zdi_new00000…', note: '新码', maxUses: 3, usedCount: 0 }];
+        return { code: 'zdi_SECRET_PLAINTEXT', inviteCode: items[0] };
+      },
+    });
+    await unlock();
+    fireEvent.click(screen.getByRole('tab', { name: '邀请码' }));
+    expect(await screen.findByText('还没有签发过邀请码。')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/备注/), { target: { value: ' 新码 ' } });
+    fireEvent.change(screen.getByLabelText(/可用次数/), { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: '签发邀请码' }));
+    expect(await screen.findByDisplayValue('zdi_SECRET_PLAINTEXT')).toBeInTheDocument();
+    // 明文只存在于只读框里，方便全选复制。
+    expect((screen.getByLabelText(/明文/) as HTMLTextAreaElement).readOnly).toBe(true);
+    expect(callsTo(fetchMock, 'POST', '/api/admin/invite-codes')[0].body).toEqual({ note: '新码', maxUses: 3 });
+    expect(await screen.findByText('zdi_new00000…')).toBeInTheDocument();
+    // 表单清空：残留上一张的次数/备注是常见的误签发来源。
+    expect((screen.getByLabelText(/备注/) as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText(/可用次数/) as HTMLInputElement).value).toBe('');
+  });
+
+  it('吊销两步确认，第一击只展开追问', async () => {
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/invite-codes': { items: [invite] },
+      'POST /api/admin/invite-codes/inv-1/revoke': { inviteCode: { ...invite, revokedAt: '2026-12-27T00:00:00.000Z' } },
+    });
+    await unlock();
+    fireEvent.click(screen.getByRole('tab', { name: '邀请码' }));
+    fireEvent.click(await screen.findByRole('button', { name: '吊销' }));
+    expect(await screen.findByText(/不能再拿「zdi_abcd123…」换凭证/)).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'POST', '/api/admin/invite-codes/inv-1/revoke')).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: '确认吊销' }));
+    expect(await screen.findByText('已吊销')).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'POST', '/api/admin/invite-codes/inv-1/revoke')).toHaveLength(1);
+  });
+
+  it('次数不合法时前端先拦住，不发请求', async () => {
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/invite-codes': { items: [] },
+    });
+    await unlock();
+    fireEvent.click(screen.getByRole('tab', { name: '邀请码' }));
+    await screen.findByText('还没有签发过邀请码。');
+    fireEvent.change(screen.getByLabelText(/可用次数/), { target: { value: '0' } });
+    fireEvent.click(screen.getByRole('button', { name: '签发邀请码' }));
+    expect(await screen.findByText(/必须是 1～10000 的整数/)).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'POST', '/api/admin/invite-codes')).toHaveLength(0);
   });
 });

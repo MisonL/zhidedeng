@@ -122,6 +122,19 @@ export interface AdminPostRow {
   contentVersion?: number;
 }
 
+export interface AdminInviteCode {
+  id: string;
+  /** 前 10 位 + 省略号。明文不可回读，认码只能靠它。 */
+  codePrefix: string;
+  note: string | null;
+  /** null = 不限次数。 */
+  maxUses: number | null;
+  usedCount: number;
+  createdAt: string;
+  expiresAt: string | null;
+  revokedAt: string | null;
+}
+
 export interface AdminDeletedAccount {
   handle: string;
   createdAt: string;
@@ -297,6 +310,14 @@ export const admin = {
     request<{ ok: true; handle: string; revokedSessions: number; revokedAgentTokens: number }>(
       '/api/admin/accounts/reset-password', { method: 'POST', body: { username, newPassword } },
     ),
+  // 邀请码管理：明文只在签发响应里出现一次，库里只有哈希与前缀，所以界面必须
+  // 在签发当场把明文交给管理员复制；之后再进这个页签只能看到元数据。
+  listInviteCodes: (signal?: AbortSignal) =>
+    request<{ items: AdminInviteCode[] }>('/api/admin/invite-codes', { signal }),
+  createInviteCode: (input: { note?: string; maxUses?: number | null; expiresAt?: string | null }) =>
+    request<{ code: string; inviteCode: AdminInviteCode }>('/api/admin/invite-codes', { method: 'POST', body: input }),
+  revokeInviteCode: (id: string) =>
+    request<{ inviteCode: AdminInviteCode }>(`/api/admin/invite-codes/${encodeURIComponent(id)}/revoke`, { method: 'POST' }),
   getSettings: (signal?: AbortSignal) => request<{ autoApprove: boolean }>('/api/admin/settings', { signal }),
   // 操作记录：谁、什么时候、对什么、做了什么。分页用游标（按 at,rowid 倒序）。
   listAudit: (cursor?: string | null, signal?: AbortSignal) =>

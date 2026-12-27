@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { feishuHostnameKey } from '@zhidedeng/shared';
 import type { Station, SubmissionRecord } from '@zhidedeng/shared';
 import { admin, adminOperator, adminToken, AdminError } from '../admin';
-import type { AdminAuditRow, AdminDeletedAccount, AdminPostRow, AdminReport, RemovedPost, RemovedStation, RevertibleStation } from '../admin';
+import type { AdminAuditRow, AdminDeletedAccount, AdminInviteCode, AdminPostRow, AdminReport, RemovedPost, RemovedStation, RevertibleStation } from '../admin';
 import { displayTime } from '../format';
 import { Skeleton } from '../components/AsyncView';
 import ConfirmButton from '../components/ConfirmButton';
@@ -122,7 +122,7 @@ function AccountOps() {
   );
 }
 
-type Tab = 'submissions' | 'posts' | 'published' | 'removed' | 'removedPosts' | 'revertible' | 'reports' | 'accounts' | 'audit';
+type Tab = 'submissions' | 'posts' | 'published' | 'removed' | 'removedPosts' | 'revertible' | 'reports' | 'accounts' | 'invites' | 'audit';
 
 /**
  * 手动加减 Token。只用于补偿与扣回——理由必填，因为流水就是审计日志，
@@ -225,6 +225,13 @@ export default function Admin() {
   const [revertible, setRevertible] = useState<RevertibleStation[]>();
   // 已注销账号。管理员在这里能看到「谁走了」，并决定要不要恢复。
   const [deletedAccounts, setDeletedAccounts] = useState<AdminDeletedAccount[]>();
+  // 邀请码。列表只有前缀与元数据；明文在签发那一刻由接口返回一次，只活在
+  // 页面状态里（issuedInvite），切走/刷新就没了——库里本来就只有哈希。
+  const [invites, setInvites] = useState<AdminInviteCode[]>();
+  const [inviteNote, setInviteNote] = useState('');
+  const [inviteMaxUses, setInviteMaxUses] = useState('');
+  const [inviteExpires, setInviteExpires] = useState('');
+  const [issuedInvite, setIssuedInvite] = useState<string>();
   const [removedPosts, setRemovedPosts] = useState<RemovedPost[]>();
   const [published, setPublished] = useState<AdminPostRow[]>();
   // 文章列表按页加载：已上线文章会一直增长，服务端也不再返回正文。
@@ -335,6 +342,10 @@ export default function Admin() {
         const data = (await admin.listDeletedAccounts(signal)).items;
         if (!signal?.aborted) setDeletedAccounts(data);
       }
+      if (active === 'invites') {
+        const data = (await admin.listInviteCodes(signal)).items;
+        if (!signal?.aborted) setInvites(data);
+      }
       if (active === 'audit') {
         const data = await admin.listAudit(null, signal);
         if (!signal?.aborted) { setAuditRows(data.items); setAuditCursor(data.nextCursor); }
@@ -373,6 +384,8 @@ export default function Admin() {
     setRemoved(undefined);
  setRemovedPosts(undefined);
  setPublished(undefined);
+    setInvites(undefined);
+    setIssuedInvite(undefined);
     setReports(undefined);
     setReportTotal(0);
     setReportCursor(null);
@@ -671,6 +684,43 @@ export default function Admin() {
     }
   }
 
+  /**
+   * 签发邀请码。不走 act()：act 不回传响应,而这里的价值就在那次响应的明文
+   * （库里只有哈希,错过即永失）。错误处理与 act 同构。
+   */
+  async function createInvite() {
+    const uses = inviteMaxUses.trim();
+    if (uses && (!/^\d+$/.test(uses) || Number(uses) < 1 || Number(uses) > 10_000)) {
+      setError('可用次数必须是 1～10000 的整数');
+      return;
+    }
+    const expires = inviteExpires ? new Date(inviteExpires) : null;
+    if (expires && Number.isNaN(expires.getTime())) { setError('到期时间不是合法时间'); return; }
+    if (expires && expires.getTime() <= Date.now()) { setError('到期时间必须晚于当前时间'); return; }
+    setBusy(true);
+    setError(undefined);
+    setMessage(undefined);
+    try {
+      const created = await admin.createInviteCode({
+        ...(inviteNote.trim() ? { note: inviteNote.trim() } : {}),
+        ...(uses ? { maxUses: Number(uses) } : {}),
+        ...(expires ? { expiresAt: expires.toISOString() } : {}),
+      });
+      setIssuedInvite(created.code);
+      // 表单清空:残留上一张的次数/日期是最常见的误签发来源。
+      setInviteNote(''); setInviteMaxUses(''); setInviteExpires('');
+      setMessage('已签发');
+      await load(tab);
+    } catch (caught) {
+      if (caught instanceof AdminError && caught.unauthorized) {
+        reset();
+        setError('管理密钥无效，请重新输入');
+      } else setError((caught as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (!token) {
     return (
       <section className="page">
@@ -818,6 +868,11 @@ export default function Admin() {
         </button>
         <button type="button" role="tab" aria-selected={tab === 'accounts'} className={`btn btn-small ${tab === 'accounts' ? 'btn-red' : 'btn-ghost'}`} onClick={() => setTab('accounts')}>
           账号
+        </button>
+        {/* 邀请码原来只能在 README 里用 curl 签发与吊销；审核台补一个页签，
+            放在账号旁边——同属「发准入资格」的运维操作。 */}
+        <button type="button" role="tab" aria-selected={tab === 'invites'} className={`btn btn-small ${tab === 'invites' ? 'btn-red' : 'btn-ghost'}`} onClick={() => setTab('invites')}>
+          邀请码
         </button>
         <button type="button" role="tab" aria-selected={tab === 'audit'} className={`btn btn-small ${tab === 'audit' ? 'btn-red' : 'btn-ghost'}`} onClick={() => setTab('audit')}>
           操作记录
@@ -1054,7 +1109,11 @@ export default function Admin() {
                         新稿长得几乎一样,手滑点错就是静默改写别人的已发布内容。 */}
                     <ConfirmButton
                       label="通过" tone="red" busy={busy}
-                      description={`通过后《${post.title}》的线上内容会被替换并立即公开。确认？`}
+                      description={post.editOf
+                        // 修订稿:通过=替换线上正文;新稿:通过=首次公开。两种都不可撤销,
+                        // 文案要如实——对新稿说「线上内容会被替换」是在描述一件没发生的事。
+                        ? `通过后《${post.title}》的线上内容会被替换并立即公开。确认？`
+                        : `通过后《${post.title}》将立即公开。确认？`}
                       confirmLabel="确认通过"
                       onConfirm={async () => { await act(() => admin.reviewPost(post.id, 'approved'), '已通过'); }}
                     />
@@ -1397,6 +1456,76 @@ export default function Admin() {
             )}
           </>
         )
+      )}
+
+      {tab === 'invites' && (
+        <>
+          <div className="field">
+            <label className="field-label" htmlFor="invite-note">备注（可选，写清发给谁/用途）</label>
+            <input id="invite-note" value={inviteNote} maxLength={100} placeholder="例如：内测群 12 月批次" onChange={event => setInviteNote(event.target.value)} />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="invite-uses">可用次数（留空＝不限）</label>
+            <input id="invite-uses" type="number" min={1} max={10000} value={inviteMaxUses} onChange={event => setInviteMaxUses(event.target.value)} />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="invite-expires">到期时间（留空＝不过期）</label>
+            <input id="invite-expires" type="datetime-local" value={inviteExpires} onChange={event => setInviteExpires(event.target.value)} />
+          </div>
+          <button type="button" className="btn btn-small btn-red" disabled={busy} onClick={() => { void createInvite(); }}>
+            {busy ? '签发中…' : '签发邀请码'}
+          </button>
+          {issuedInvite && (
+            <div className="field">
+              <div className="field-head">
+                <label className="field-label" htmlFor="invite-plain">明文（只显示这一次）</label>
+                <button type="button" className="text-btn" onClick={() => setIssuedInvite(undefined)}>收起</button>
+              </div>
+              <textarea id="invite-plain" readOnly rows={2} value={issuedInvite} onFocus={event => event.target.select()} />
+              <p className="hint">库里只存哈希：现在复制发出去，离开页签或刷新后就再也拿不到明文。</p>
+            </div>
+          )}
+          {invites === undefined ? <Skeleton /> : invites.length === 0
+            ? <p className="state">还没有签发过邀请码。</p>
+            : (
+              <ul className="card-list">
+                {invites.map(code => (
+                  <li key={code.id}>
+                    <div className="tags">
+                      <span className="tag num">{code.codePrefix}</span>
+                      {code.revokedAt !== null
+                        ? <span className="tag tag-warn">已吊销</span>
+                        : code.expiresAt !== null && new Date(code.expiresAt).getTime() <= Date.now()
+                          ? <span className="tag tag-warn">已过期</span>
+                          : code.maxUses !== null && code.usedCount >= code.maxUses
+                            ? <span className="tag tag-warn">已用完</span>
+                            : <span className="tag tag-good">有效</span>}
+                      <span className="hint">
+                        {code.usedCount}{code.maxUses !== null ? `/${code.maxUses}` : ''} 次已用
+                        {code.note ? `　${code.note}` : ''}
+                      </span>
+                      <span className="hint">
+                        签发于 {displayTime(code.createdAt)}
+                        {code.expiresAt ? `　${displayTime(code.expiresAt)} 到期` : '　不过期'}
+                        {code.revokedAt ? `　已于 ${displayTime(code.revokedAt)} 吊销` : ''}
+                      </span>
+                    </div>
+                    {code.revokedAt === null && (
+                      <div className="tags">
+                        <ConfirmButton
+                          label="吊销" tone="red" busy={busy}
+                          description={`吊销后未核销过的人不能再拿「${code.codePrefix}」换凭证；已用它换过凭证的账号不受影响。确认？`}
+                          confirmLabel="确认吊销"
+                          onConfirm={async () => { await act(() => admin.revokeInviteCode(code.id), '已吊销'); }}
+                        />
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          <p className="hint">已经用码换过 Agent 凭证的账号不受吊销影响——核销过就是资格,和码后续是否有效无关。</p>
+        </>
       )}
 
       {tab === 'revertible' && (
