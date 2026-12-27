@@ -26,7 +26,7 @@ export default function Author() {
   return (
     <section className="page">
       <title>{profile.data ? `${profile.data.nickname} 的主页` : '作者主页'} · 什么值得蹬</title>
-      <AsyncView state={profile} missing={{ to: '/community', label: '去社区看看' }}>
+      <AsyncView state={profile} missing={{ to: '/community', label: '去社区看看', hint: '地址可能拼错了，或者这个账号已注销。' }}>
         {(user) => (
           <header className="author-head">
             <Avatar nickname={user.nickname} avatar={user.avatar || undefined} size={56} />

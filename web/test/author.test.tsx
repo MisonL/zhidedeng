@@ -1,6 +1,6 @@
 import { screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { renderApp, stubApi, callsTo } from './helpers';
+import { apiError, renderApp, stubApi, callsTo } from './helpers';
 import { makePost, page } from './fixtures';
 
 const profile = {
@@ -40,12 +40,26 @@ describe('作者主页', () => {
     });
     renderApp('/u/nobody');
     expect(await screen.findByText('没有这个作者')).toBeInTheDocument();
+    // 作者 404 的两种真实来源是 handle 拼错/账号注销,不是「内容下架」——
+    // 共享 hint 会读出「人还在、内容被下架」的相反暗示,必须用作者专属措辞。
+    expect(screen.getByText('地址可能拼错了，或者这个账号已注销。')).toBeInTheDocument();
     // 404 不是网络抖动:不给「重试」,给出口(与 PostDetail/Stations 的 missing 口径一致),
     // 且分享区整块收起——别让人分不清「没这个人」和「有这个人但没内容」。
     expect(screen.queryByRole('button', { name: '重试' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: '去社区看看' })).toHaveAttribute('href', '/community');
     expect(screen.queryByText('TA 的分享')).not.toBeInTheDocument();
     expect(screen.queryByText('还没有公开的分享')).not.toBeInTheDocument();
+  });
+
+  it('服务抖动（非 404）仍给「重试」且分享区在，不冒充作者不存在', async () => {
+    stubApi({
+      'GET /api/users/flaky': apiError(500, 'INTERNAL', '服务开小差了'),
+      'GET /api/posts': page([]),
+    });
+    renderApp('/u/flaky');
+    expect(await screen.findByRole('button', { name: '重试' })).toBeInTheDocument();
+    // 分享区只在 404 时收起;抖动时骨架/内容照常,页面结构不塌。
+    expect(screen.getByText('TA 的分享')).toBeInTheDocument();
   });
 
   it('导入/匿名来源的作者不出链接，避免点进去 404', async () => {

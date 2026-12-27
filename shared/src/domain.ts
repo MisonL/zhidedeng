@@ -252,6 +252,12 @@ export interface Comment extends Target {
    * 所以保留一行墓碑：正文清空、作者仍是本人（他删的是自己的话，不是注销账号）。
    */
   deleted?: boolean;
+  /**
+   * 当前用户对这条评论的举报处置状态（与 Post.viewerReportStatus 同口径）。
+   * 不带它时刷新会把按钮还原成「举报」，用户只能再填一遍表单撞 409 才知道报过。
+   * 回复没有举报入口，所以只在顶层评论上给。
+   */
+  viewerReportStatus?: 'open' | 'resolved' | 'dismissed' | null;
 }
 
 export interface CheckIn {

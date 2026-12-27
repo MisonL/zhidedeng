@@ -1380,6 +1380,23 @@ describe('举报被驳回后不能反复再报', () => {
     expect(open.total).toBe(0);
   });
 
+  it('评论列表带上「我报过没有」：报过的人看到 open/dismissed，没报过和匿名看到 null', async () => {
+    const a = await account('alice');
+    const b = await account('bobby');
+    const comment = await (await a.call('POST', '/api/comments', { targetType: 'post', targetId: 'post-1', content: '被举报的评论' })).json() as Comment;
+    const report = await b.call('POST', '/api/reports', { targetType: 'comment', targetId: comment.id, reason: '含广告或推广' });
+    expect(report.status).toBe(200);
+    const listed = async (who: typeof b | typeof anonymous) =>
+      (await who.get<{ items: Comment[] }>('/api/comments?targetType=post&targetId=post-1')).items.find(c => c.id === comment.id)!;
+    expect(await listed(b).then(c => c.viewerReportStatus)).toBe('open');
+    expect((await listed(a)).viewerReportStatus).toBeNull();
+    expect((await listed(anonymous)).viewerReportStatus).toBeNull();
+    const { id } = await report.json() as { id: string };
+    expect((await admin(`/api/admin/reports/${id}/resolve`, { status: 'dismissed', note: '已核对' })).status).toBe(200);
+    // 终态也要跟出来：前端据此把按钮换成结论，不再让人白填一遍表单撞 409。
+    expect((await listed(b)).viewerReportStatus).toBe('dismissed');
+  });
+
   it('别人举报同一条内容不受影响；「已处理」也不封后续举报', async () => {
     const a = await account('alice');
     const post = await livePost(a, '被两个人先后举报的文章');

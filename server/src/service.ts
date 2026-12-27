@@ -1390,11 +1390,33 @@ export class Service {
     // （这几条回复是在回什么）。没有可见回复的空墓碑等于一条空白评论，
     // 直接从列表里去掉，别让读者以为是加载失败。
     const tops = rows.filter(row => row.parentId === null && (!row.deletedAt || (repliesByParent.get(row.id)?.length ?? 0) > 0));
+    // 举报状态要一次性批量取：逐条查就是每页几十次小查询的 N+1，
+    // 而它决定刷新后按钮显示「举报」还是「已举报」——缺了它，用户只能
+    // 重填表单撞 409 才知道自己报过（与送花 viewerHasFlowered 同一个道理）。
+    const reports = this.commentReportStatuses(tops.map(row => row.id));
     // 先切页再组装：回复可能很多，没必要把后面几页的全部装配出来再丢掉。
     return paginateThen(tops, query, row => ({
       ...this.comment(row), parentId: null,
+      viewerReportStatus: reports.get(row.id) ?? null,
       replies: (repliesByParent.get(row.id) ?? []).reverse().map(reply => ({ ...this.comment(reply), parentId: row.id })),
     }));
+  }
+
+  /** 当前登录用户对这一批评论的最近一次举报状态（未登录返回空表）。 */
+  private commentReportStatuses(ids: string[]) {
+    const out = new Map<string, 'open' | 'resolved' | 'dismissed'>();
+    if (!this.handle || ids.length === 0) return out;
+    // 每 500 个一组：SQLite 的变量数有上限（SQLITE_MAX_VARIABLE_NUMBER），
+    // 一条超长的 IN 在长热帖上会直接报错，分组后每段都在预算内。
+    for (let i = 0; i < ids.length; i += 500) {
+      const chunk = ids.slice(i, i + 500);
+      const rows = this.store.db.prepare(
+        `SELECT targetId, status FROM reports WHERE reporterHandle = ? AND targetType = 'comment' AND targetId IN (${chunk.map(() => '?').join(',')}) ORDER BY createdAt DESC, rowid DESC`,
+      ).all(this.handle, ...chunk) as { targetId: string; status: 'open' | 'resolved' | 'dismissed' }[];
+      // 同一目标可能有多条（处置 resolved 后允许再报）：取最近一条。
+      for (const row of rows) if (!out.has(row.targetId)) out.set(row.targetId, row.status);
+    }
+    return out;
   }
 
   private comment(row: CommentRow) {

@@ -199,7 +199,7 @@ export default function Comments({ targetType, targetId }: { targetType: TargetT
                       <button type="button" className="text-btn" onClick={() => { if (requireLogin()) setReplyTo(comment.id); }}>回复</button>
                     )}
                     {!tombstoned && me.data?.handle !== comment.author.handle && (
-                      <ReportButton targetType="comment" targetId={comment.id} />
+                      <ReportButton targetType="comment" targetId={comment.id} reportStatus={comment.viewerReportStatus ?? null} />
                     )}
                     {!tombstoned && me.data?.handle === comment.author.handle && (
                       <ConfirmButton

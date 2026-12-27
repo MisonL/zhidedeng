@@ -877,6 +877,32 @@ describe('举报入口的几种结局', () => {
   });
 });
 
+describe('评论举报状态刷新不丢', () => {
+  it('open 显示等待处理、dismissed 直接给结论，只有没报过的还长按钮', async () => {
+    // 此前评论 DTO 不带 viewerReportStatus：刷新后「已举报」回退成「举报」，
+    // 用户只能重填表单撞 409 才知道自己报过（帖子/站点带了这个字段,评论漏了）。
+    // 举报入口只在「别人的评论」上出现——默认 me 就是 demo-pedal，作者必须换人。
+    const author = { handle: 'commented-by', nickname: '被举报人的朋友', avatar: '' };
+    stubApi({
+      'GET /api/posts/p1': makePost('p1'),
+      'GET /api/comments': page([
+        { id: 'c-open', targetType: 'post', targetId: 'p1', author, content: '等人处理', parentId: null, createdAt: '2026-11-03T08:00:00.000Z', replies: [], viewerReportStatus: 'open' },
+        { id: 'c-dism', targetType: 'post', targetId: 'p1', author, content: '判了不成立', parentId: null, createdAt: '2026-11-03T08:10:00.000Z', replies: [], viewerReportStatus: 'dismissed' },
+        { id: 'c-none', targetType: 'post', targetId: 'p1', author, content: '没报过', parentId: null, createdAt: '2026-11-03T08:20:00.000Z', replies: [], viewerReportStatus: null },
+      ]),
+    });
+    renderApp('/posts/p1');
+    expect(await screen.findByText('等人处理')).toBeInTheDocument();
+    const li = (t: string) => [...document.querySelectorAll('.comment')].find(el => el.textContent!.includes(t))!;
+    expect(li('等人处理').textContent).toContain('已举报，等待处理');
+    expect(li('判了不成立').textContent).toContain('管理员已判定不成立');
+    // dismissed 的文案与 409 服务端消息逐字一致（上方「举报入口的几种结局」用例锁的是同句）。
+    const reportBtns = [...document.querySelectorAll('.comment button')].filter(btn => btn.textContent?.trim() === '举报');
+    expect(reportBtns).toHaveLength(1);
+    expect(li('没报过').textContent).toContain('举报');
+  });
+});
+
 describe('缺少数据时的空态', () => {
   it('站点没有报价时给一句解释，而不是一张只有表头的空表', async () => {
     stubApi({

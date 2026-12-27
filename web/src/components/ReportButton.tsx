@@ -17,7 +17,11 @@ const REASONS = ['内容不实或夸大', '含广告或推广', '人身攻击或
 export default function ReportButton({ targetType, targetId, reportStatus = null }: {
   targetType: 'post' | 'station' | 'comment';
   targetId: string;
-  /** 服务端记录的我这条举报的状态：刷新后不该又变回「举报」。 */
+  /**
+   * 服务端记录的我这条举报的状态：刷新后不该又变回「举报」。
+   * 判不成立是终态（服务端此后对同一个人同一条回 409 ALREADY_DISMISSED），
+   * 所以直接给结论，不再长按钮让人白填一遍表单再撞墙。
+   */
   reportStatus?: 'open' | 'resolved' | 'dismissed' | null;
 }) {
   const me = useMe();
@@ -35,6 +39,8 @@ export default function ReportButton({ targetType, targetId, reportStatus = null
   // role=status：提交成功后按钮被替换成一句提示，读屏用户需要被明确告知结果，
   // 否则焦点掉回 body、屏幕上发生了什么完全没有播报。
   if (done) return <span className="hint" role="status">{reportStatus === 'resolved' ? '已举报，已处置' : '已举报，等待处理'}</span>;
+  // 与 409 ALREADY_DISMISSED 的服务端文案逐字一致：刷新前后看到的是同一句话。
+  if (reportStatus === 'dismissed') return <span className="hint" role="status">你举报过这条内容，管理员已判定不成立；如果情况有变，请站内联系管理员</span>;
   if (dismissed) return <span className="hint" role="status">{dismissed}</span>;
 
   if (!open) {

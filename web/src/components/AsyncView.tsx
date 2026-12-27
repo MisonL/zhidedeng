@@ -37,7 +37,8 @@ interface AsyncViewProps<T> {
    * 内容不存在时的出口。传了就按「不存在」处理（文案 + 返回入口），
    * 而不是通用错误块里的「重试」——对象不存在，重试永远不会有结果。
    */
-  missing?: { to: string; label: string };
+  /** hint 默认面向内容（下架），作者页 404 是「账号已注销/handle 拼错」，可改写。 */
+  missing?: { to: string; label: string; hint?: string };
   isEmpty?: (data: T) => boolean;
   skeleton?: ReactNode;
   empty?: ReactNode;
@@ -53,7 +54,7 @@ export default function AsyncView<T>({ state, isEmpty, skeleton, empty: emptyFal
     return (
       <div className="state">
         <p>{state.error!.message}</p>
-        <p className="hint">地址可能拼错了，或者内容已经下架。</p>
+        <p className="hint">{missing.hint ?? '地址可能拼错了，或者内容已经下架。'}</p>
         <Link className="btn btn-ghost" to={missing.to}>{missing.label}</Link>
       </div>
     );
