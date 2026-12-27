@@ -67,6 +67,21 @@ describe('数据诚信声明', () => {
   });
 });
 
+describe('站点详情指标', () => {
+  it('「社区最后确认」与列表卡片同项展示，无评论时说「还没有人聊过」', async () => {
+    stubApi({ 'GET /api/stations/yunzhan': { ...station, offers: [] } });
+    renderApp('/stations/yunzhan');
+    expect(await screen.findByText('社区最后确认')).toBeInTheDocument();
+    // fixtures 里 lastConfirmedAt=2026-11-20
+    expect(screen.getByText('2026-11-20')).toBeInTheDocument();
+
+    stubApi({ 'GET /api/stations/yunzhan': { ...station, lastConfirmedAt: null, offers: [] } });
+    renderApp('/stations/yunzhan');
+    expect(await screen.findByText('社区最后确认')).toBeInTheDocument();
+    expect(screen.getByText('还没有人聊过')).toBeInTheDocument();
+  });
+});
+
 describe('Markdown 防 XSS', () => {
   it('不渲染 raw HTML，剥离危险链接', () => {
     const { container } = renderWithProviders(

@@ -13,7 +13,7 @@ import ReportButton from '../components/ReportButton';
 import StationCard from '../components/StationCard';
 import { StationTile } from '../components/visuals';
 import VoteButtons from '../components/VoteButtons';
-import { formatLatency, formatQuotedAt, formatRate, formatRateBasis, formatStatus, formatUptime, NOT_AVAILABLE, SITE_NOTICE, sourceLabel } from '../format';
+import { formatDate, formatLatency, formatQuotedAt, formatRate, formatRateBasis, formatStatus, formatUptime, NOT_AVAILABLE, SITE_NOTICE, sourceLabel } from '../format';
 import { useAsync, usePaged } from '../hooks';
 import { useCatalog } from '../state';
 
@@ -132,6 +132,10 @@ export function StationDetailPage() {
                 <div><dt>成立时间</dt><dd className="num">{station.foundedAt?.slice(0, 7) ?? NOT_AVAILABLE}</dd></div>
                 <div><dt>运行状态</dt><dd>{formatStatus(station.status)}</dd></div>
                 <div><dt>综合得分</dt><dd className="num">{station.score ?? NOT_AVAILABLE}</dd></div>
+                {/* 列表卡片与对比页都展示「社区最后确认」，详情页此前漏了——
+                    API 有值却不显示，用户从列表点进来会觉得信息凭空少了。无评论时
+                    与对比页同口径说「还没有人聊过」，不拿成立时间冒充活跃度。 */}
+                <div><dt>社区最后确认</dt><dd className="num">{station.lastConfirmedAt ? formatDate(station.lastConfirmedAt) : '还没有人聊过'}</dd></div>
               </dl>
               <Feedback stationSlug={station.slug} demo={station.source === 'demo'} />
               <h2 className="section-title">模型倍率</h2>

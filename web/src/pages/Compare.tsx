@@ -80,8 +80,19 @@ export default function Compare() {
 
       <AsyncView
         state={all}
-        isEmpty={items => items.filter(station => station.source !== 'demo').length === 0}
-        empty={<Empty title="还没有可对比的站点" action={{ to: '/stations', label: '去看看中转站' }} />}
+        // 还有下一页时不敢说「空」：真实站可能就在第 2 页（与 missing 的 hasMore
+        // 守卫同一口径）。空态分两种：一站都没有 vs 全是演示——后者必须解释原因，
+        // 且不能给「去看看中转站」这种会绕回本页的死循环出口。
+        isEmpty={items => !all.hasMore && items.every(station => station.source === 'demo')}
+        empty={
+          all.data && all.data.length > 0
+            ? <Empty
+                title="演示数据不参与对比"
+                hint="当前站点都标注为演示样例，真实中转站上线后就能在这里并排比倍率。"
+                action={{ to: '/submit', label: '推荐真实中转站' }}
+              />
+            : <Empty title="还没有可对比的站点" action={{ to: '/stations', label: '去看看中转站' }} />
+        }
       >
         {(items) => {
           if (items.length === 0) return null;
@@ -122,7 +133,12 @@ export default function Compare() {
                 <p className="hint">一次最多对比 {COMPARE_LIMIT} 个站，多出的 {overflow} 个没有显示</p>
               )}
 
-              {picked.length === 0 && (
+              {candidates.length === 0 && all.hasMore && (
+                // LoadMore 是手动的（不是滚动自动加载），所以提示要指向按钮而不是说「正在加载」。
+                <p className="hint">当前页还没有真实站点，点下方「加载更多」继续找。</p>
+              )}
+
+              {picked.length === 0 && candidates.length > 0 && (
                 <p className="hint">
                   上面选两个站开始对比。
                   {chosen.length > 0 && '（地址里的站已失效，直接选上面其它站点即可）'}

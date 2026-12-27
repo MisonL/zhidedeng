@@ -59,13 +59,34 @@ describe('站点对比', () => {
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
   });
 
-  it('全是演示站时同样给空态（演示数据不参与对比）', async () => {
+  it('全是演示站时空态解释原因并给投稿出口，不给绕回本页的死循环', async () => {
     stubApi({
       'GET /api/stations': page([{ ...station, slug: 'd1', name: '虚构一', source: 'demo' as const }]),
       'GET /api/posts': page([]),
     });
     renderApp('/compare');
-    expect(await screen.findByText('还没有可对比的站点')).toBeInTheDocument();
+    expect(await screen.findByText('演示数据不参与对比')).toBeInTheDocument();
+    expect(screen.getByText(/真实中转站上线后/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '推荐真实中转站' })).toHaveAttribute('href', '/submit');
+    expect(screen.queryByText('去看看中转站')).not.toBeInTheDocument();
+  });
+
+  it('第一页全是演示站但还有下一页时不误报空态，指引点「加载更多」', async () => {
+    stubApi({
+      'GET /api/stations': ({ url }: { url: URL }) =>
+        url.searchParams.get('page') === '2'
+          ? page([realStation('late-real')], 2, 2)
+          : page([{ ...station, slug: 'd1', name: '虚构一', source: 'demo' as const }], 2, 1),
+      'GET /api/posts': page([]),
+    });
+    renderApp('/compare');
+    // 空态文案不许抢跑：真实站还在第 2 页。
+    expect(await screen.findByText('当前页还没有真实站点，点下方「加载更多」继续找。')).toBeInTheDocument();
+    expect(screen.queryByText('演示数据不参与对比')).not.toBeInTheDocument();
+    expect(screen.queryByText('还没有可对比的站点')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '加载更多' }));
+    expect(await screen.findByRole('button', { name: '真实 late-real' })).toBeInTheDocument();
   });
 
   it('站点超过一页时能加载更多，不会把后面的站漏掉', async () => {
