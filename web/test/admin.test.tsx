@@ -106,7 +106,11 @@ describe('审核台', () => {
     await unlock();
     fireEvent.click(await screen.findByRole('tab', { name: /待审文章/ }));
     expect(await screen.findByText('待审文章标题')).toBeInTheDocument();
+    // 两步确认:第一击只展开确认,不能已经把修订替换到线上。
     fireEvent.click(screen.getByRole('button', { name: '通过' }));
+    expect(await screen.findByText(/线上内容会被替换并立即公开/)).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'POST', '/api/admin/posts/post-1/review')).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: '确认通过' }));
     expect(await screen.findByText('已通过')).toBeInTheDocument();
     expect(callsTo(fetchMock, 'POST', '/api/admin/posts/post-1/review')[0].body).toEqual({ status: 'approved' });
   });

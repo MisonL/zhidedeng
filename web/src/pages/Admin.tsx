@@ -1049,12 +1049,15 @@ export default function Admin() {
                     </div>
                   )}
                   <div className="tags">
-                    <button
-                      className="btn btn-small btn-red" disabled={busy}
-                      onClick={() => act(() => admin.reviewPost(post.id, 'approved'), '已通过')}
-                    >
-                      通过
-                    </button>
+                    {/* 修订通过会立刻替换线上正文——和「下架」「撤销修改」同级的
+                        不可逆动作,按同文件既有口径统一走两步确认;列表里修订稿和
+                        新稿长得几乎一样,手滑点错就是静默改写别人的已发布内容。 */}
+                    <ConfirmButton
+                      label="通过" tone="red" busy={busy}
+                      description={`通过后《${post.title}》的线上内容会被替换并立即公开。确认？`}
+                      confirmLabel="确认通过"
+                      onConfirm={async () => { await act(() => admin.reviewPost(post.id, 'approved'), '已通过'); }}
+                    />
                     {rejectingPost === post.id ? (
                       <>
                         <button
