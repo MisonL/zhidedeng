@@ -234,6 +234,12 @@ export interface TokenShopItem {
   dailyLimit?: number;
   /** 兑换时必须带 targetId 的话，这里说明目标是什么。 */
   requiresTarget: 'post' | 'date' | null;
+  /**
+   * 此刻兑换会被哪条硬前提挡住（徽章注册未满 3 天、补签接不上连续等）。
+   * 只在 GET /me/tokens 的响应里由服务端算好填上；静态目录常量不带。
+   * null/缺省 = 没有这类前置门槛（余额/配额仍由按钮按既有字段判断）。
+   */
+  blockedReason?: string | null;
 }
 
 export interface TokenLedgerEntry {

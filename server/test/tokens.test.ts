@@ -279,6 +279,39 @@ describe('Token 账本', () => {
     expect(await noStreak.json()).toMatchObject({ error: { code: 'STREAK_UNRECOVERABLE' } });
   });
 
+  it('商店条目提前说出「现在为什么买不了」：badge 未满 3 天、makeup 接不上连续', async () => {
+    const alice = await account('alice');
+    const items = (await shop(alice)).items;
+    const badgeHint = items.find(i => i.key === 'badge')?.blockedReason;
+    const makeupHint = items.find(i => i.key === 'makeup')?.blockedReason;
+    expect(badgeHint).toBe('注册满 3 天才能购买徽章');
+    // 一条签到都没有：补签卡接不上连续,别让人白花 30 Token。
+    expect(makeupHint).toBe('再往前一天也没签到，连续天数已经断了，补不回来');
+    expect(items.find(i => i.key === 'export')?.blockedReason).toBeNull();
+    // 提示必须与服务端真正拒绝时的消息同句（前端拿它替代按钮,漂了就成两套话）。
+    const badgeDenied = await alice.redeem('badge');
+    expect(await badgeDenied.json()).toMatchObject({ error: { code: 'ACCOUNT_TOO_NEW', message: badgeHint } });
+    const makeupDenied = await alice.redeem('makeup');
+    expect(await makeupDenied.json()).toMatchObject({ error: { code: 'STREAK_UNRECOVERABLE', message: makeupHint } });
+
+    // 前天签了、昨天漏了 → 没有门槛,按钮该出现。
+    server.db.prepare('INSERT INTO checkins (userHandle,date,tokensAwarded,streak) VALUES (?,?,?,?)').run('alice', '2026-11-13', 13, 3);
+    expect((await shop(alice)).items.find(i => i.key === 'makeup')?.blockedReason).toBeNull();
+    // 昨天也补上之后 → 提前说「已经签过」。
+    server.db.prepare('INSERT INTO checkins (userHandle,date,tokensAwarded,streak) VALUES (?,?,?,?)').run('alice', '2026-11-14', 13, 4);
+    expect((await shop(alice)).items.find(i => i.key === 'makeup')?.blockedReason).toBe('昨天已经签到过了，不需要补签');
+
+    // 账号满 3 天后徽章门槛解除。
+    clock = new Date(clock.getTime() + 4 * 86_400_000);
+    expect((await shop(alice)).items.find(i => i.key === 'badge')?.blockedReason).toBeNull();
+    // 已拥有的徽章不再重复报门槛（前端按 entitlements 显示「已拥有」）。
+    server.db.prepare("UPDATE token_ledger SET balanceAfter = 1000 WHERE handle = 'alice'").run();
+    expect((await alice.redeem('badge')).status).toBe(200);
+    const after = (await shop(alice)).items.find(i => i.key === 'badge');
+    expect(after?.blockedReason).toBeNull();
+    expect((await shop(alice)).entitlements).toEqual(['supporter']);
+  });
+
   it('同一个来源事件只能入账一次（onceKey 幂等）', async () => {
     // 业务层已经挡住了重复签到，但那是「先读后写」；这条是防止并发或将来
     // 别的调用方把同一件事记两遍。要单独测这一层，否则删掉 onceKey 也照样绿。

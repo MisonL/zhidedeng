@@ -39,6 +39,44 @@ export const TOKEN_ITEMS: TokenShopItem[] = [
 ];
 
 export type TokenItemKey = 'flower' | 'badge' | 'export' | 'makeup';
+/**
+ * 这个人签过到的日期集合。
+ * 不能只看 checkins：注销会删 checkins 行、账本留着；补签过的日期也只记在兑换单里。
+ * 否则恢复账号后用卡能补一个其实签过的日期（白花 30 Token）。
+ */
+function signedDaysOf(store: Store, handle: string): Set<string> {
+  return new Set((store.db.prepare(
+    `SELECT date FROM checkins WHERE userHandle = ?
+     UNION SELECT substr(onceKey, 9) FROM token_ledger WHERE handle = ? AND onceKey LIKE 'checkin:%'
+     UNION SELECT targetId FROM redemptions WHERE handle = ? AND itemKey = 'makeup' AND targetType = 'date'`,
+  ).all(handle, handle, handle) as Array<{ date: string }>).map(row => row.date));
+}
+
+/**
+ * 商店条目此刻用不了的硬前提——和 redeem() 的校验同源，只是提前告诉用户，
+ * 别让人点了才发现（「注册满 3 天才能买」「连续断了补不回来」）。
+ * 文案与服务端 409/403 的错误消息逐字一致，用户看到的始终是同一句话。
+ */
+export function shopBlockedReason(store: Store, handle: string, key: string, now: Date): string | null {
+  if (key === 'badge') {
+    // 已拥有时前端按 entitlements 显示「已拥有」，不再重复报门槛。
+    if (store.db.prepare('SELECT 1 FROM entitlements WHERE handle = ? AND key = ?').get(handle, 'supporter')) return null;
+    const account = store.db.prepare('SELECT createdAt FROM accounts WHERE handle = ?').get(handle) as { createdAt: string } | undefined;
+    if (!account) return null;
+    if (now.getTime() - new Date(account.createdAt).getTime() < 3 * 86_400_000) return '注册满 3 天才能购买徽章';
+    return null;
+  }
+  if (key === 'makeup') {
+    const signed = signedDaysOf(store, handle);
+    const yesterday = shanghaiDay.format(new Date(now.getTime() - 86_400_000));
+    const dayBefore = shanghaiDay.format(new Date(now.getTime() - 2 * 86_400_000));
+    if (signed.has(yesterday)) return '昨天已经签到过了，不需要补签';
+    if (!signed.has(dayBefore)) return '再往前一天也没签到，连续天数已经断了，补不回来';
+    return null;
+  }
+  return null;
+}
+
 
 export function itemOf(key: string): TokenShopItem {
   const item = TOKEN_ITEMS.find(candidate => candidate.key === key);
@@ -329,11 +367,7 @@ export function redeem(store: Store, handle: string, input: {
       if (targetId !== yesterday) throw new ApiError(400, 'INVALID_INPUT', '补签卡只能补昨天');
       // 「昨天签过没有」也要把账本算进来：注销会删 checkins 行、账本留着，
       // 恢复账号后只看 checkins 会让人用卡补一个其实签过的日期（白花 30 Token）。
-      const signedDays = new Set((store.db.prepare(
-        `SELECT date FROM checkins WHERE userHandle = ?
-         UNION SELECT substr(onceKey, 9) FROM token_ledger WHERE handle = ? AND onceKey LIKE 'checkin:%'
-         UNION SELECT targetId FROM redemptions WHERE handle = ? AND itemKey = 'makeup' AND targetType = 'date'`,
-      ).all(handle, handle, handle) as Array<{ date: string }>).map(row => row.date));
+      const signedDays = signedDaysOf(store, handle);
       if (signedDays.has(targetId)) throw new ApiError(409, 'ALREADY_CHECKED_IN', '昨天已经签到过了，不需要补签');
       // 补签只恢复连续天数，不补发那天的 Token：漏签那天本来就没挣到，
       // 用完卡又拿到币，等于签到可以花钱买，签到榜就没意义了。

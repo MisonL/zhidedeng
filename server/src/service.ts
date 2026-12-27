@@ -20,7 +20,7 @@ import type { PostRecord, StationRecord } from './database.ts';
 // submissions.ts 不 import service.ts，这个方向是单向的。
 import { enqueueSubmission, findStation, hostnameOf, materializedPostId } from './submissions.ts';
 import { recordPostEvent, rejectPendingEdits } from './moderation.ts';
-import { appendLedger, balanceOf, entitlementsOf, ledgerOf, monthlyUsed, redeem, shanghaiDayRange, TOKEN_ITEMS } from './tokens.ts';
+import { appendLedger, balanceOf, entitlementsOf, ledgerOf, monthlyUsed, redeem, shanghaiDayRange, TOKEN_ITEMS, shopBlockedReason } from './tokens.ts';
 
 const dayMs = 86400000;
 /** 注销后的署名前缀。文案与注销页、管理台保持一致。 */
@@ -1567,7 +1567,10 @@ export class Service {
     return {
       balance: balanceOf(this.store, handle),
       earned: Number(totals.earned), spent: Number(totals.spent),
-      items: TOKEN_ITEMS, entitlements: entitlementsOf(this.store, handle), usedThisMonth,
+      // 徽章未满 3 天、补签接不上连续：先把「现在买不了」的原因带出去，
+      // 前端直接显示原因而不是给一个点了必报错的按钮。
+      items: TOKEN_ITEMS.map(item => ({ ...item, blockedReason: shopBlockedReason(this.store, handle, item.key, this.now()) })),
+      entitlements: entitlementsOf(this.store, handle), usedThisMonth,
     };
   }
 

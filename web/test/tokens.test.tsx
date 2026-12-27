@@ -47,6 +47,23 @@ describe('Token 页', () => {
     expect(screen.getByRole('button', { name: '本月已用完' })).toBeDisabled();
   });
 
+  it('硬前提不满足的项目不给按钮,直接说出原因', async () => {
+    // 门槛只在新用例里注入,别改共享夹具——「余额不够」用例钉的就是徽章按钮的
+    // 「还差 110」态,夹具带上 blockedReason 会让那条先红。
+    stubApi({
+      'GET /api/me/tokens': { ...shop, items: shop.items.map(i => i.key === 'badge' ? { ...i, blockedReason: '注册满 3 天才能购买徽章' } : i) },
+      'GET /api/me/tokens/ledger': ledger,
+    });
+    renderApp('/me?tab=tokens');
+    expect(await screen.findByText('注册满 3 天才能购买徽章', {}, { timeout: 8000 })).toBeTruthy();
+    // 徽章那张卡里没有可点的兑换按钮（点了必然 403,别给死按钮）。
+    const card = [...document.querySelectorAll('.card')].find(c => c.textContent!.includes('支持者徽章'))!;
+    expect(card.querySelector('button')).toBeNull();
+    // 没有 blockedReason 的导出项照常给按钮。
+    expect(card.textContent).not.toContain('花 240');
+    expect([...document.querySelectorAll('.card')].some(c => c.textContent!.includes('导出我的数据') && c.querySelector('button'))).toBe(true);
+  });
+
   it('兑换时带上项目、请求编号和目标；成功后刷新余额', async () => {
     fetchMock = stubApi({
       'GET /api/me/tokens': shop,

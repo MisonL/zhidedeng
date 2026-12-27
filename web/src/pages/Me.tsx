@@ -288,7 +288,11 @@ function TokenShop() {
                       // 送花必须指明送哪一篇，这一页没有文章可选。直接给出路径，
                       // 别在这里放一个点了必然报错的按钮。
                       ? <p className="hint">到文章页点「送一朵花」即可</p>
-                      : (
+                      // 硬前提不满足（徽章未满 3 天/补签接不上连续）时同样不给按钮：
+                      // 点了必然 Server 侧 403/409，提前说原因比让人撞一次强。
+                      : item.blockedReason
+                        ? <p className="hint">{item.blockedReason}</p>
+                        : (
                         <button
                           type="button" className="btn btn-small btn-red"
                           disabled={Boolean(busy) || exhausted || owned || !affordable}
