@@ -895,8 +895,9 @@ describe('评论举报状态刷新不丢', () => {
     expect(await screen.findByText('等人处理')).toBeInTheDocument();
     const li = (t: string) => [...document.querySelectorAll('.comment')].find(el => el.textContent!.includes(t))!;
     expect(li('等人处理').textContent).toContain('已举报，等待处理');
-    expect(li('判了不成立').textContent).toContain('管理员已判定不成立');
-    // dismissed 的文案与 409 服务端消息逐字一致（上方「举报入口的几种结局」用例锁的是同句）。
+    expect(li('判了不成立').textContent).toContain('你举报过这条内容，管理员已判定不成立；如果情况有变，请站内联系管理员');
+    // 整句钉死:这句必须与服务端 service.ts 的 ALREADY_DISMISSED 消息逐字一致,
+    // 上面「举报入口的几种结局」用例锁的是同一句——任何一侧改标点,另一侧用例会红。
     const reportBtns = [...document.querySelectorAll('.comment button')].filter(btn => btn.textContent?.trim() === '举报');
     expect(reportBtns).toHaveLength(1);
     expect(li('没报过').textContent).toContain('举报');

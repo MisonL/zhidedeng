@@ -33,7 +33,6 @@ describe('作者主页', () => {
       'GET /api/posts': page([]),
     });
     // 上面那个桩返回的是数据体，这里换成真正的 404 响应。
-    const { apiError } = await import('./helpers');
     stubApi({
       'GET /api/users/nobody': apiError(404, 'NOT_FOUND', '没有这个作者'),
       'GET /api/posts': page([]),

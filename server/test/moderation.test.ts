@@ -1374,7 +1374,9 @@ describe('举报被驳回后不能反复再报', () => {
 
     const again = await b.call('POST', '/api/reports', { targetType: 'post', targetId: post.id, reason: '内容不实或夸大' });
     expect(again.status).toBe(409);
-    expect(await again.json()).toMatchObject({ error: { code: 'ALREADY_DISMISSED' } });
+    // 整句钉死:前端 ReportButton 的 dismissed 终态文案必须与此逐字一致（web 侧
+    // pages.test 锁同一句）,一侧改标点另一侧就红。
+    expect(await again.json()).toMatchObject({ error: { code: 'ALREADY_DISMISSED', message: '你举报过这条内容，管理员已判定不成立；如果情况有变，请站内联系管理员' } });
     // 队列里不该多出一条重复的待办。
     const open = await (await server.app.request('/api/admin/reports?status=open', { headers: bearer })).json() as { total: number };
     expect(open.total).toBe(0);
