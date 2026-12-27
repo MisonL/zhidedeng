@@ -89,7 +89,7 @@ export default function Compare() {
             ? <Empty
                 title="演示数据不参与对比"
                 hint="当前站点都标注为演示样例，真实中转站上线后就能在这里并排比倍率。"
-                action={{ to: '/submit', label: '推荐真实中转站' }}
+                action={{ to: '/submit?kind=station', label: '推荐真实中转站' }}
               />
             : <Empty title="还没有可对比的站点" action={{ to: '/stations', label: '去看看中转站' }} />
         }

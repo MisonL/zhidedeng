@@ -70,10 +70,13 @@ describe('数据诚信声明', () => {
 describe('站点详情指标', () => {
   it('「社区最后确认」与列表卡片同项展示，无评论时说「还没有人聊过」', async () => {
     stubApi({ 'GET /api/stations/yunzhan': { ...station, offers: [] } });
-    renderApp('/stations/yunzhan');
+    const first = renderApp('/stations/yunzhan');
     expect(await screen.findByText('社区最后确认')).toBeInTheDocument();
     // fixtures 里 lastConfirmedAt=2026-11-20
     expect(screen.getByText('2026-11-20')).toBeInTheDocument();
+    // 必须先卸载:两棵树并存时「社区最后确认」双命中,findByText 现在能过纯粹是
+    // 第二棵树还没渲染完的时序运气(CI 快一点就红),按仓内惯例显式 unmount。
+    first.unmount();
 
     stubApi({ 'GET /api/stations/yunzhan': { ...station, lastConfirmedAt: null, offers: [] } });
     renderApp('/stations/yunzhan');

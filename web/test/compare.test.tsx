@@ -67,7 +67,7 @@ describe('站点对比', () => {
     renderApp('/compare');
     expect(await screen.findByText('演示数据不参与对比')).toBeInTheDocument();
     expect(screen.getByText(/真实中转站上线后/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '推荐真实中转站' })).toHaveAttribute('href', '/submit');
+    expect(screen.getByRole('link', { name: '推荐真实中转站' })).toHaveAttribute('href', '/submit?kind=station');
     expect(screen.queryByText('去看看中转站')).not.toBeInTheDocument();
   });
 
