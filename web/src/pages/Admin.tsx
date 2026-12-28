@@ -242,7 +242,7 @@ export default function Admin() {
   const [inviteMaxUses, setInviteMaxUses] = useState('');
   const [inviteExpires, setInviteExpires] = useState('');
   const [issuedInvite, setIssuedInvite] = useState<string>();
-  // 签发用自己的忙碌位：页级 busy 会被同页的吊销确认等动作共用,
+  // 签发用自己的忙碌位：页级 busy 会被同页的吊销确认等动作共用，
   // 借它显示「签发中…」就成了没在签发却写着签发中（文案与动作不符）。
   const [inviteBusy, setInviteBusy] = useState(false);
   const [removedPosts, setRemovedPosts] = useState<RemovedPost[]>();
@@ -401,6 +401,9 @@ export default function Admin() {
     setRemovedPosts(undefined);
     setPublished(undefined);
     postListsRef.current.approved = [];
+    setAuditRows(undefined);
+    setAuditCursor(null);
+    setMoreAudit(false);
     setInvites(undefined);
     invitesRef.current = undefined;
     setInviteTotal(0);
@@ -572,6 +575,11 @@ export default function Admin() {
       // 但也不能笼统算进「已通过」：审核员会以为这批内容都按自己看到的版本
       // 上线了。单独报出来，两者的差别对被替代的那几条是实质性的。
       // rejected 同理：那是后端写下的「已拒绝」，不是审核员点通过的。
+      if (sessionRef.current !== generation) {
+        // 批量在途时退出/换密钥：这一批的进度横幅、整表重取都不属于新会话。
+        // 服务端已经审掉的条目会由新会话自己的 load 反映出来，不需要这里补写。
+        return;
+      }
       const parts: string[] = [];
       if (approved > 0) parts.push(`已通过 ${approved} 条`);
       if (rejectedText) parts.push(rejectedText);
@@ -597,7 +605,10 @@ export default function Admin() {
       // 越重试越乱。刷新拿真实状态，失败信息另说。
       await load(tab).catch(() => undefined);
       if (caught instanceof AdminError && caught.unauthorized) {
-        setToken('');
+        // 与其余动作同法走 reset()。原先只 setToken('')：客户端在 401 时已清 token，
+        // 紧随其后的 load 才经 NO_TOKEN 推进代次，于是这里的 finally 判定「已过期」
+        // 不清 busy，而没人替新会话清——重进后按钮停在禁用态且无说明。
+        reset();
         setError('管理密钥无效，请重新输入');
         return;
       }
@@ -706,12 +717,13 @@ export default function Admin() {
     setMessage(undefined);
     try {
       await run();
+      // 单条通过/拒绝、下架、恢复都会改变「哪些站和文章在线」，目录缓存跟着失效。
+      // 这一步**不能**受会话闸管：动作在服务端已经生效，缓存失效与是不是上一个
+      // 会话点的无关——跳过它，公开页会一直显示旧站点集，直到下一次成功动作或刷新。
+      reloadCatalog();
       if (!alive()) return false;
       setMessage(done);
       await load(tab);
-      if (!alive()) return false;
-      // 单条通过/拒绝、下架、恢复都会改变「哪些站和文章在线」，目录缓存跟着失效。
-      reloadCatalog();
       return true;
     } catch (caught) {
       if (!alive()) return false;
@@ -731,8 +743,8 @@ export default function Admin() {
   }
 
   /**
-   * 签发邀请码。不走 act()：act 不回传响应,而这里的价值就在那次响应的明文
-   * （库里只有哈希,错过即永失）。错误处理与 act 同构。
+   * 签发邀请码。不走 act()：act 不回传响应，而这里的价值就在那次响应的明文
+   * （库里只有哈希，错过即永失）。错误处理与 act 同构。
    */
   async function createInvite() {
     const uses = inviteMaxUses.trim();
@@ -1333,7 +1345,7 @@ export default function Admin() {
                       label="下架" tone="red" busy={busy}
                       description={`下架《${post.title}》后读者立刻看不到。可在「已下架文章」里恢复。确认？`}
                       confirmLabel="确认下架"
-                      onConfirm={async () => { await act(async () => { await admin.withdrawPost(post.id); setTab('removedPosts'); }, '已下架，可在「已下架文章」里恢复'); }}
+                      onConfirm={async () => { if (await act(() => admin.withdrawPost(post.id), '已下架，可在「已下架文章」里恢复')) setTab('removedPosts'); }}
                     />
                     {/* 编辑稿和普通投稿在列表里长得一样，手一滑就会批错。没有这条
                         回退路径，唯一的补救是「下架」——把误操作变成一次内容删除。 */}
@@ -1578,12 +1590,21 @@ export default function Admin() {
               <button
                 type="button" className="btn btn-small btn-ghost" disabled={moreAudit}
                 onClick={async () => {
+                  // 与其它在途动作同法：退出/换密钥后这次翻页就过期了，不能把上一位
+                  // 会话的尾巴追加进新列表，也不能替新会话清 moreAudit。
+                  const generation = sessionRef.current;
                   setMoreAudit(true);
                   try {
                     const data = await admin.listAudit(auditCursor);
+                    if (sessionRef.current !== generation) return;
                     setAuditRows(current => [...(current ?? []), ...data.items]);
                     setAuditCursor(data.nextCursor);
-                  } finally { setMoreAudit(false); }
+                  } catch (caught) {
+                    if (sessionRef.current !== generation) return;
+                    setError((caught as Error).message);
+                  } finally {
+                    if (sessionRef.current === generation) setMoreAudit(false);
+                  }
                 }}
               >
                 加载更早的记录

@@ -21,6 +21,8 @@ const removed = {
   name: '已下架的示例站', url: 'https://gone.example.com/', hasRevert: false,
 };
 
+const auditRow = { id: 'a1', actor: '值班-小王', ip: '127.0.0.1', action: 'account.tokens', target: 'alice', detail: { delta: 50 }, at: '2026-11-10T03:00:00.000Z' };
+
 /** 每个用例都要先输密钥，这里统一封装。 */
 async function unlock() {
   renderApp('/admin');
@@ -108,7 +110,7 @@ describe('审核台', () => {
     expect(await screen.findByText('待审文章标题')).toBeInTheDocument();
     // 两步确认:第一击只展开确认,不能已经把修订替换到线上。
     // 夹具是无 editOf 的新稿：文案说「将立即公开」,不是「线上内容会被替换」——
-    // 新稿还没上过线,没有可被替换的东西。
+    // 新稿还没上过线，没有可被替换的东西。
     fireEvent.click(screen.getByRole('button', { name: '通过' }));
     expect(await screen.findByText(/将立即公开/)).toBeInTheDocument();
     expect(screen.queryByText(/线上内容会被替换/)).not.toBeInTheDocument();
@@ -1571,6 +1573,98 @@ describe('邀请码页签', () => {
       await new Promise(resolve => setTimeout(resolve, 0));
     });
     expect(await screen.findByDisplayValue('zdi_FRESH_ONCE')).toBeInTheDocument();
+  });
+
+  it('批量审核在途时退出，进度横幅不落在新会话上', async () => {
+    // 没有尾巴的代次闸时：上一批的「已通过 N 条」会写进新审核员的屏幕，
+    // 还会用旧闭包的 tab 无 signal 重取整表，把新会话刚翻到的页码顶回去。
+    const batch = deferred<unknown>();
+    stubApi({
+      'GET /api/admin/submissions': { items: [submission], total: 1 },
+      'POST /api/admin/submissions/batch-review': () => batch.promise,
+    });
+    await unlock();
+    confirmApproveAll();
+    await waitFor(() => expect(screen.getByRole('button', { name: /^全部通过/ })).toBeDisabled(), { timeout: 8000, interval: 100 });
+    fireEvent.click(screen.getByRole('button', { name: '退出' }));
+    fireEvent.change(await screen.findByLabelText('管理密钥'), { target: { value: 'x'.repeat(32) } });
+    fireEvent.click(screen.getByRole('button', { name: '进入' }));
+    await screen.findByRole('heading', { name: '审核台' });
+    await act(async () => {
+      batch.resolve({ results: [{ id: submission.id, status: 'approved' }] });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(screen.queryByText(/已通过 1 条/)).toBeNull();
+  });
+
+  it('批量审核撞 401 后重进，按钮不能卡在禁用态', async () => {
+    // 401 分支原先只 setToken('')：客户端在 401 时已清 token，紧随其后的 load 才经
+    // NO_TOKEN 推进代次，于是这里的 finally 判定「已过期」而不清 busy，又没人 reset
+    // ——重进后整片按钮停在禁用态且没有说明。改成 reset() 才与其余动作同法。
+    stubApi({
+      'GET /api/admin/submissions': { items: [submission], total: 1 },
+      'POST /api/admin/submissions/batch-review': apiError(401, 'UNAUTHENTICATED', '请先登录'),
+    });
+    await unlock();
+    confirmApproveAll();
+    await screen.findByText('管理密钥无效，请重新输入');
+    fireEvent.change(await screen.findByLabelText('管理密钥'), { target: { value: 'x'.repeat(32) } });
+    fireEvent.click(screen.getByRole('button', { name: '进入' }));
+    await screen.findByRole('heading', { name: '审核台' });
+    expect(await screen.findByRole('button', { name: /^全部通过/ })).toBeEnabled();
+  });
+
+  it('目录缓存失效不受会话闸管：过期动作也要让公开页重取', async () => {
+    // 动作在服务端已经生效，缓存失效与「是不是上一个会话点的」无关。把它一起闸掉，
+    // 公开页会一直显示旧站点集，直到下一次成功动作或刷新页面。
+    const restore = deferred<unknown>();
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/stations/removed': { items: [removed] },
+      'POST /api/admin/stations/gone-example-com/restore': () => restore.promise,
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: /已下架站点/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '恢复' }));
+    const before = callsTo(fetchMock, 'GET', '/api/stations').length;
+    fireEvent.click(screen.getByRole('button', { name: '退出' }));
+    fireEvent.change(await screen.findByLabelText('管理密钥'), { target: { value: 'x'.repeat(32) } });
+    fireEvent.click(screen.getByRole('button', { name: '进入' }));
+    await screen.findByRole('heading', { name: '审核台' });
+    await act(async () => {
+      restore.resolve({ slug: removed.slug, restored: true });
+      await new Promise(resolve => setTimeout(resolve, 20));
+    });
+    // 重进本身不会重取目录（Provider 没卸载），所以这里的增量只能来自 reloadCatalog。
+    expect(callsTo(fetchMock, 'GET', '/api/stations').length).toBeGreaterThan(before);
+  });
+
+  it('操作记录翻页的尾巴不落在新会话上', async () => {
+    // 这条原先整个 handler 都没设闸：旧响应会把上一位看到的记录追加进新列表，
+    // 并把游标推到下一位还没看过的位置（再点「加载更早的」就跳过了中间那段）。
+    const page2 = deferred<unknown>();
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/audit': ({ url }: StubRequest) => (
+        url.searchParams.get('cursor') ? page2.promise
+          : { items: [auditRow], nextCursor: 'c2' }
+      ),
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: '操作记录' }));
+    fireEvent.click(await screen.findByRole('button', { name: '加载更早的记录' }));
+    fireEvent.click(screen.getByRole('button', { name: '退出' }));
+    fireEvent.change(await screen.findByLabelText('管理密钥'), { target: { value: 'x'.repeat(32) } });
+    fireEvent.click(screen.getByRole('button', { name: '进入' }));
+    await screen.findByRole('heading', { name: '审核台' });
+    fireEvent.click(screen.getByRole('tab', { name: '操作记录' }));
+    await act(async () => {
+      page2.resolve({ items: [{ ...auditRow, id: 'a-stale', actor: '过期尾巴' }], nextCursor: null });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(await screen.findByText('值班-小王')).toBeInTheDocument();
+    expect(screen.queryByText('过期尾巴')).toBeNull();
+    expect(screen.getByRole('button', { name: '加载更早的记录' })).toBeEnabled();
   });
 
   it('次数不合法时前端先拦住，不发请求', async () => {
