@@ -1208,14 +1208,26 @@ describe('邀请码页签', () => {
     expect((screen.getByLabelText(/可用次数/) as HTMLInputElement).value).toBe('');
   });
 
-  it('列表超过服务端上限时说明只显示最近 N 张', async () => {
-    stubApi({
+  it('列表被截断时说明只显示最近 N 张，并给「加载更早的」按 offset 追加', async () => {
+    const older = { ...invite, id: 'inv-0', codePrefix: 'zdi_older00…', note: '更早的码' };
+    const fetchMock = stubApi({
       'GET /api/admin/submissions': { items: [], total: 0 },
-      'GET /api/admin/invite-codes': { items: [invite], total: 5 },
+      'GET /api/admin/invite-codes': ({ url }: { url: URL }) =>
+        url.searchParams.get('offset') === '1'
+          ? { items: [older], total: 2 }
+          : { items: [invite], total: 2 },
     });
     await unlock();
     fireEvent.click(screen.getByRole('tab', { name: '邀请码' }));
-    expect(await screen.findByText('已显示最近 1 张，共 5 张（更早的用 GET /api/admin/invite-codes 分页参数调大 limit 查）。')).toBeInTheDocument();
+    expect(await screen.findByText('已显示最近 1 张，共 2 张。')).toBeInTheDocument();
+    expect(screen.queryByText('zdi_older00…')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '加载更早的邀请码' }));
+    expect(await screen.findByText('zdi_older00…')).toBeInTheDocument();
+    // 追加而不是替换：第一页那条还在。
+    expect(screen.getByText('zdi_abcd123…')).toBeInTheDocument();
+    // 全部加载后提示与按钮都收起。
+    expect(screen.queryByText(/已显示最近/)).toBeNull();
+    expect(callsTo(fetchMock, 'GET', '/api/admin/invite-codes').some(call => call.url.searchParams.get('offset') === '1')).toBe(true);
   });
 
   it('没被截断时不显示「只显示最近」提示', async () => {

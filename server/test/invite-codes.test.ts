@@ -66,22 +66,32 @@ describe('邀请码管理', () => {
     expect(JSON.stringify(body)).not.toContain(created.body.code!);
   });
 
-  it('列表返回总数并支持 limit 截断：超过上限只说最近 N 张', async () => {
+  it('列表返回总数并支持 limit/offset 翻页：越界与非法 limit 回默认', async () => {
     for (let i = 0; i < 3; i += 1) await issueCode({ note: `第 ${i} 张` });
-    const full = await admin().request('/api/admin/invite-codes', { headers: { authorization: 'Bearer ' + ADMIN } });
-    const fullBody = await full.json() as { items: unknown[]; total: number };
-    expect(fullBody.items).toHaveLength(3);
-    expect(fullBody.total).toBe(3);
-    const capped = await admin().request('/api/admin/invite-codes?limit=2', { headers: { authorization: 'Bearer ' + ADMIN } });
-    const cappedBody = await capped.json() as { items: { note: string }[]; total: number };
-    expect(cappedBody.items).toHaveLength(2);
-    expect(cappedBody.total).toBe(3);
-    // 最近签发的在前：截掉的应是最早那张。
-    expect(cappedBody.items.map(item => item.note)).toEqual(['第 2 张', '第 1 张']);
-    // 非法 limit 回退默认值，不报错也不给全表。
-    const bad = await admin().request('/api/admin/invite-codes?limit=0', { headers: { authorization: 'Bearer ' + ADMIN } });
-    expect(bad.status).toBe(200);
-    expect((await bad.json() as { total: number }).total).toBe(3);
+    const get = async (query = '') => {
+      const res = await admin().request('/api/admin/invite-codes' + query, { headers: { authorization: 'Bearer ' + ADMIN } });
+      return { status: res.status, body: await res.json() as { items: { note: string }[]; total: number } };
+    };
+    const full = await get();
+    expect(full.body.items).toHaveLength(3);
+    expect(full.body.total).toBe(3);
+    // 最近签发的在前：默认排序是 createdAt DESC, rowid DESC（固定时钟下 rowid 决定）。
+    expect(full.body.items.map(item => item.note)).toEqual(['第 2 张', '第 1 张', '第 0 张']);
+    const capped = await get('?limit=2');
+    expect(capped.body.items.map(item => item.note)).toEqual(['第 2 张', '第 1 张']);
+    expect(capped.body.total).toBe(3);
+    // offset 翻到更早的那张，追加时不会与第一页重。
+    const second = await get('?limit=2&offset=2');
+    expect(second.body.items.map(item => item.note)).toEqual(['第 0 张']);
+    expect(second.body.total).toBe(3);
+    // 非法值回默认 200，不报错也不给全表（items 必须仍是 3 张——只断 status 挡不住 LIMIT 0）。
+    for (const bad of ['?limit=0', '?limit=501', '?limit=abc', '?offset=-1', '?offset=abc', '?limit=1&offset=99']) {
+      const res = await get(bad);
+      expect(res.status).toBe(200);
+      expect(res.body.total).toBe(3);
+      if (bad.includes('limit=1&offset=99')) expect(res.body.items).toHaveLength(0);
+      else expect(res.body.items).toHaveLength(3);
+    }
   });
 
   it('没有管理密钥时拒绝', async () => {

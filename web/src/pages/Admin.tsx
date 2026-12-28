@@ -229,7 +229,9 @@ export default function Admin() {
   // 页面状态里（issuedInvite），切走/刷新就没了——库里本来就只有哈希。
   const [invites, setInvites] = useState<AdminInviteCode[]>();
   // 服务端只回最近 200 张（limit 可调）；total 用来在列表尾巴说清「只看了最近 N 张」。
+  // 更早的用「加载更早的」按 offset 翻，不靠把 limit 调到 500 一次拿完。
   const [inviteTotal, setInviteTotal] = useState(0);
+  const [moreInvites, setMoreInvites] = useState(false);
   const [inviteNote, setInviteNote] = useState('');
   const [inviteMaxUses, setInviteMaxUses] = useState('');
   const [inviteExpires, setInviteExpires] = useState('');
@@ -391,6 +393,7 @@ export default function Admin() {
  setPublished(undefined);
     setInvites(undefined);
     setInviteTotal(0);
+    setMoreInvites(false);
     setIssuedInvite(undefined);
     setReports(undefined);
     setReportTotal(0);
@@ -724,6 +727,25 @@ export default function Admin() {
       } else setError((caught as Error).message);
     } finally {
       setInviteBusy(false);
+    }
+  }
+
+  /** 翻到更早的邀请码：按已加载条数做 offset,追加而不是替换。 */
+  async function loadMoreInvites() {
+    if (invites === undefined) return;
+    setMoreInvites(true);
+    setError(undefined);
+    try {
+      const data = await admin.listInviteCodes(undefined, invites.length);
+      setInvites(current => [...(current ?? []), ...data.items]);
+      setInviteTotal(data.total);
+    } catch (caught) {
+      if (caught instanceof AdminError && caught.unauthorized) {
+        reset();
+        setError('管理密钥无效，请重新输入');
+      } else setError((caught as Error).message);
+    } finally {
+      setMoreInvites(false);
     }
   }
 
@@ -1531,7 +1553,15 @@ export default function Admin() {
               </ul>
             )}
           {invites !== undefined && inviteTotal > invites.length && (
-            <p className="hint" role="status">已显示最近 {invites.length} 张，共 {inviteTotal} 张（更早的用 GET /api/admin/invite-codes 分页参数调大 limit 查）。</p>
+            <>
+              <p className="hint" role="status">已显示最近 {invites.length} 张，共 {inviteTotal} 张。</p>
+              <button
+                type="button" className="btn btn-small btn-ghost" disabled={moreInvites}
+                onClick={() => { void loadMoreInvites(); }}
+              >
+                {moreInvites ? '加载中…' : '加载更早的邀请码'}
+              </button>
+            </>
           )}
           <p className="hint">已经用码换过 Agent 凭证的账号不受吊销影响——核销过就是资格,和码后续是否有效无关。</p>
         </>

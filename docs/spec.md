@@ -184,7 +184,7 @@ channel 是队列的来源渠道，source 是物化内容的展示来源，二�
 | POST | /api/admin/stations/:slug/revert | 把站点内容与报价整体退回上一次投稿上线之前。站点投稿是整包替换（描述覆盖 + 报价全删重建），没有这条路就等于误批一次删掉报价历史；快照存 `submissions.previousPayload`（配 `targetStationSlug` 精确定位），用掉即清空，**只改 data 不动 removedAt**（否则「退回」会顺带把下架的站重新上线） |
 | GET | /api/admin/stations/removed | 已下架站点列表，含站名、url、下架时间与 hasRevert |
 | POST | /api/admin/accounts/reset-password | username + newPassword；同时清掉该账号全部会话与 Agent 凭证 |
-| POST / GET | /api/admin/invite-codes | 创建邀请码（note?、maxUses?、expiresAt?）/ 列出元数据，明文只在创建响应里出现一次；列表按签发时间倒序，默认只回最近 200 张（limit 1~500 可调，非法值回默认）并带 total，审核台在截断时说明「已显示最近 N 张，共 M 张」 |
+| POST / GET | /api/admin/invite-codes | 创建邀请码（note?、maxUses?、expiresAt?）/ 列出元数据，明文只在创建响应里出现一次；列表按签发时间倒序，默认只回最近 200 张（limit 1~500 可调、非法值回默认；offset 非负整数翻更早的、非法值归 0）并带 total，审核台在截断时说明「已显示最近 N 张，共 M 张」并给「加载更早的邀请码」按钮按 offset 追加 |
 | POST | /api/admin/invite-codes/:id/revoke | 吊销邀请码，重复调用保留首次吊销时间 |
 | POST | /api/admin/comments/:id/hide | hidden=true/false，隐藏父评论时回复也不公开 |
 | GET | /api/admin/reports | 默认 status=open；按 createdAt DESC、rowid DESC **游标分页**（pageSize 上限 50，默认 20；`cursor` 传上一页的 `nextCursor`），返回 `{items,total,pageSize,nextCursor}`。不用 offset：翻页期间有人新提交举报会重复又漏条。逐条带 targetAlive（对象是否还在线）与 targetLabel，一页最多 3 次查询（entities 的 post+station 合并一次 IN、comments 一次 IN），不随条数增长 |

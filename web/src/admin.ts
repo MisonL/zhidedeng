@@ -312,8 +312,10 @@ export const admin = {
     ),
   // 邀请码管理：明文只在签发响应里出现一次，库里只有哈希与前缀，所以界面必须
   // 在签发当场把明文交给管理员复制；之后再进这个页签只能看到元数据。
-  listInviteCodes: (signal?: AbortSignal) =>
-    request<{ items: AdminInviteCode[]; total: number }>('/api/admin/invite-codes', { signal }),
+  listInviteCodes: (signal?: AbortSignal, offset = 0) =>
+    request<{ items: AdminInviteCode[]; total: number }>(
+      offset > 0 ? `/api/admin/invite-codes?offset=${offset}` : '/api/admin/invite-codes', { signal },
+    ),
   createInviteCode: (input: { note?: string; maxUses?: number | null; expiresAt?: string | null }) =>
     request<{ code: string; inviteCode: AdminInviteCode }>('/api/admin/invite-codes', { method: 'POST', body: input }),
   revokeInviteCode: (id: string) =>

@@ -507,11 +507,14 @@ function readModelForAudit(store: Store, slug: string) {
     return c.json({ code: created.code, inviteCode: created.record });
   });
   app.get('/api/admin/invite-codes', c => {
-    // limit 可调（1~500），默认 200：签发几百张码之后,全表返回既拖慢接口也让
-    // 审核台一次渲染到底。总数一并返回,界面才能说清「只看了最近 N 张」。
+    // limit 可调（1~500），默认 200：签发几百张码之后，全表返回既拖慢接口也让
+    // 审核台一次渲染到底。总数一并返回，界面才能说清「只看了最近 N 张」；
+    // offset 让审核台能翻到更早的（码攒过 500 张时光调大 limit 不够）。
     const raw = Number(c.req.query('limit') ?? INVITE_LIST_LIMIT);
     const limit = Number.isInteger(raw) && raw >= 1 && raw <= 500 ? raw : INVITE_LIST_LIMIT;
-    return c.json(listInviteCodes(store, limit));
+    const rawOffset = Number(c.req.query('offset') ?? 0);
+    const offset = Number.isInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
+    return c.json(listInviteCodes(store, limit, offset));
   });
   app.post('/api/admin/invite-codes/:id/revoke', c => {
     const { id } = z.strictObject({ id: z.string().trim().min(1).max(200) }).parse(c.req.param());
