@@ -742,6 +742,39 @@ export default function Admin() {
   }
 
   /**
+   * 文章翻页追加。**刻意不走 act()**：act 结尾无条件 `load(tab)`，而 load 对文章
+   * 分支总是重取第一页并把 `postPages` 归位——刚翻出来的第二页会被立刻替换回
+   * 第一页，「加载更多」点了等于没点，后面的文章永远翻不到（实测卡在第一页）。
+   * 这里只追加、只推进页码，并按 id 去重防重复 key。
+   */
+  async function loadMorePosts(kind: 'pending' | 'approved') {
+    const page = postPages[kind] + 1;
+    const generation = sessionRef.current;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const data = await admin.listPosts(kind, page);
+      if (sessionRef.current !== generation) return;
+      const apply = (current: AdminPostRow[] | undefined) => {
+        const seen = new Set((current ?? []).map(row => row.id));
+        return [...(current ?? []), ...data.items.filter(row => !seen.has(row.id))];
+      };
+      if (kind === 'pending') setPosts(apply); else setPublished(apply);
+      setPostPages(current => ({ ...current, [kind]: page }));
+      setPostTotals(current => ({ ...current, [kind]: data.total }));
+      setMessage(`已载入第 ${page} 页`);
+    } catch (caught) {
+      if (sessionRef.current !== generation) return;
+      if (caught instanceof AdminError && (caught.code === 'NO_TOKEN' || caught.unauthorized)) {
+        reset();
+        setError(caught.code === 'NO_TOKEN' ? '请填写管理密钥' : '管理密钥无效，请重新输入');
+      } else setError((caught as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /**
    * 翻到更早的邀请码：按已加载条数做 offset 追加。
    *
    * 两道闸各挡一种错位，缺一不可：
@@ -1216,12 +1249,7 @@ export default function Admin() {
                 <li>
                   <button
                     className="btn btn-small btn-ghost" disabled={busy}
-                    onClick={() => act(async () => {
-                      const next = postPages.pending + 1;
-                      const data = await admin.listPosts('pending', next);
-                      setPosts(current => [...(current ?? []), ...data.items]);
-                      setPostPages(current => ({ ...current, pending: next }));
-                    }, `已载入第 ${postPages.pending + 1} 页`)}
+                    onClick={() => { void loadMorePosts('pending'); }}
                   >
                     加载更多（还有 {postTotals.pending - pendingPosts.length} 条）
                   </button>
@@ -1273,12 +1301,7 @@ export default function Admin() {
                 <li>
                   <button
                     className="btn btn-small btn-ghost" disabled={busy}
-                    onClick={() => act(async () => {
-                      const next = postPages.approved + 1;
-                      const data = await admin.listPosts('approved', next);
-                      setPublished(current => [...(current ?? []), ...data.items]);
-                      setPostPages(current => ({ ...current, approved: next }));
-                    }, `已载入第 ${postPages.approved + 1} 页`)}
+                    onClick={() => { void loadMorePosts('approved'); }}
                   >
                     加载更多（还有 {postTotals.approved - publishedPosts.length} 条）
                   </button>

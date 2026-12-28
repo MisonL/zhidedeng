@@ -118,6 +118,46 @@ describe('审核台', () => {
     expect(callsTo(fetchMock, 'POST', '/api/admin/posts/post-1/review')[0].body).toEqual({ status: 'approved' });
   });
 
+  it('待审文章「加载更多」真的往后翻一页，不会被重新拉第一页顶掉', async () => {
+    // 回归：原先这里走 act()，而 act 结尾的 load(tab) 总是重取第一页——刚追加的
+    // 第二页立刻被替换回去，「加载更多」点了等于没点，后面的文章永远翻不到。
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/posts': ({ url }: StubRequest) =>
+        url.searchParams.get('page') === '2'
+          ? { items: [{ ...post, id: 'post-2', title: '第二页的文章' }, { ...post, id: 'post-3', title: '第三页方向的文章' }], total: 3, page: 2, pageSize: 20 }
+          : { items: [post], total: 3, page: 1, pageSize: 20 },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: /待审文章/ }));
+    expect(await screen.findByText('待审文章标题')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: '加载更多（还有 2 条）' }));
+    expect(await screen.findByText('第二页的文章')).toBeInTheDocument();
+    // 第一页那条不能被换掉，页码推进到第二页后按钮收起。
+    expect(screen.getByText('待审文章标题')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /加载更多/ })).toBeNull();
+    expect(callsTo(fetchMock, 'GET', '/api/admin/posts').some(c => c.url.searchParams.get('page') === '2')).toBe(true);
+  });
+
+  it('已上线文章同样往后追加，不回到第一页', async () => {
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/posts': ({ url }: StubRequest) =>
+        url.searchParams.get('status') === 'approved'
+          ? url.searchParams.get('page') === '2'
+            ? { items: [{ ...post, id: 'live-2', title: '已上线第二页' }], total: 2, page: 2, pageSize: 20 }
+            : { items: [{ ...post, id: 'live-1', title: '已上线第一页' }], total: 2, page: 1, pageSize: 20 }
+          : { items: [], total: 0, page: 1, pageSize: 20 },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: /已上线文章/ }));
+    expect(await screen.findByText('已上线第一页')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: '加载更多（还有 1 条）' }));
+    expect(await screen.findByText('已上线第二页')).toBeInTheDocument();
+    expect(screen.getByText('已上线第一页')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /加载更多/ })).toBeNull();
+  });
+
   it('修订稿的通过确认说的是「线上内容会被替换」，新稿说「将立即公开」', async () => {
     stubApi({
       'GET /api/admin/submissions': { items: [], total: 0 },
