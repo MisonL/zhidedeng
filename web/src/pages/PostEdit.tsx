@@ -183,7 +183,13 @@ export default function PostEdit() {
               )}
               {rejected && (
                 <p className="demo-notice" role="note">
-                  上一次修改未通过{rejected.reviewReason ? `：${rejected.reviewReason}` : ''}。
+                  {/* 理由常自带句号（审核员按句子写）,模板再补一个就成了「。。」。
+                      已有句末标点就不再补。 */}
+                  {rejected.reviewReason
+                    ? `上一次修改未通过：${/[。！？.!?]$/.test(rejected.reviewReason.trim())
+                      ? rejected.reviewReason.trim()
+                      : `${rejected.reviewReason.trim()}。`}`
+                    : '上一次修改未通过。'}
                   下面预填的是被拒的那一版，改完可以重新提交。
                 </p>
               )}

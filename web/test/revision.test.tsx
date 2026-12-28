@@ -54,6 +54,22 @@ describe('编辑已发布文章页', () => {
     expect(screen.getByLabelText(/^正文/)).toHaveValue('被拒正文');
   });
 
+  it('拒绝理由自带句号时不再补一个，不出现「。。」', async () => {
+    fetchMock = stubApi({
+      'GET /api/posts/p1': live,
+      'GET /api/posts/p1/revision': {
+        revision: {
+          submissionId: 's1', status: 'rejected', reviewReason: '摘要没写清改动范围，补一版再提。',
+          submittedAt: '2026-11-02T00:00:00.000Z',
+          payload: { kind: 'community', title: '被拒的标题', summary: '被拒摘要', body: '被拒正文', stationSlug: null, modelSlug: null },
+        },
+      },
+    });
+    await edit();
+    expect(await screen.findByText(/上一次修改未通过/)).toHaveTextContent('上一次修改未通过：摘要没写清改动范围，补一版再提。');
+    expect(screen.getByText(/上一次修改未通过/).textContent).not.toContain('。。');
+  });
+
   it('被拒时预填被拒那一版，不是线上版', async () => {
     fetchMock = stubApi({
       'GET /api/posts/p1': live,
