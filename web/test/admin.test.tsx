@@ -146,7 +146,9 @@ describe('审核台', () => {
       'GET /api/admin/submissions': { items: [], total: 0 },
       'GET /api/admin/posts': ({ url }: StubRequest) =>
         url.searchParams.get('page') === '2'
-          ? { items: [], total: 1, page: 2, pageSize: 20 }
+          // total 保持与第一页一致（虚高）：早退段把计数对齐到已加载条数才收起按钮，
+          // 少了那段就会留下「还有 1 条」——这条断言因此独立判别，不靠文案兜。
+          ? { items: [], total: 2, page: 2, pageSize: 20 }
           : { items: [post], total: 2, page: 1, pageSize: 20 },
     });
     await unlock();

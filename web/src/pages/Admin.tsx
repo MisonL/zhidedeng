@@ -788,7 +788,9 @@ export default function Admin() {
         setError(caught.code === 'NO_TOKEN' ? '请填写管理密钥' : '管理密钥无效，请重新输入');
       } else setError((caught as Error).message);
     } finally {
-      setBusy(false);
+      // 与 loadMoreReports/resolveReport 同法：过期会话不能清掉新动作的 busy，
+      // 否则退出后重进立刻再操作，会出现一小段按钮可点的窗口。
+      if (sessionRef.current === generation) setBusy(false);
     }
   }
 
