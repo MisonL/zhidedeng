@@ -83,10 +83,31 @@ describe('站点一句话反馈', () => {
     expect(await screen.findByText('反馈 f2')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: '删除' })).toHaveLength(1);
 
+    // 两步确认：第一击只展开追问，不能就把今天唯一一条反馈删掉。
     fireEvent.click(screen.getByRole('button', { name: '删除' }));
+    expect(await screen.findByText(/今天的名额不会退回/)).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'DELETE', '/api/feedback/f2')).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
     await waitFor(() => expect(screen.queryByText('反馈 f2')).not.toBeInTheDocument());
     expect(callsTo(fetchMock, 'DELETE', '/api/feedback/f2')).toHaveLength(1);
   });
 });
 
 void makePost;
+describe('反馈删除的确认文案', () => {
+  it('追问说清「名额不退回」，取消不发送请求', async () => {
+    const fetchMock = stubApi({
+      'GET /api/stations/yunzhan': detail,
+      'GET /api/feedback': () => page([item('f1'), item('f2', { mine: true })]),
+      'DELETE /api/feedback/f2': { id: 'f2', deleted: true },
+    });
+    renderApp(`/stations/${station.slug}`);
+    fireEvent.click(await screen.findByRole('button', { name: '删除' }));
+    const note = await screen.findByText(/今天的名额不会退回/);
+    expect(note.textContent).toContain('同一个站当天不能再留一条');
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(screen.queryByText(/今天的名额不会退回/)).toBeNull());
+    expect(callsTo(fetchMock, 'DELETE', '/api/feedback/f2')).toHaveLength(0);
+    expect(screen.getByText('反馈 f2')).toBeInTheDocument();
+  });
+});
