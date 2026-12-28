@@ -1500,6 +1500,79 @@ describe('邀请码页签', () => {
     expect(screen.queryByDisplayValue('zdi_SECRET_ONCE')).toBeNull();
   });
 
+  it('在途动作的尾巴落不到新会话上（act 的代次闸）', async () => {
+    // 没有代次闸时：旧响应回来会写 message、按旧 tab 重取列表、把 busy 清掉——
+    // 于是新会话里正在进行的动作被上一个审核员的尾巴搅乱（短暂可重复提交）。
+    const first = deferred<unknown>();
+    const second = deferred<unknown>();
+    let mode: 'first' | 'second' = 'first';
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/stations/removed': { items: [removed] },
+      'POST /api/admin/stations/gone-example-com/restore': () => (mode === 'first' ? first.promise : second.promise),
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: /已下架站点/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '恢复' }));
+    fireEvent.click(screen.getByRole('button', { name: '退出' }));
+    fireEvent.change(await screen.findByLabelText('管理密钥'), { target: { value: 'x'.repeat(32) } });
+    fireEvent.click(screen.getByRole('button', { name: '进入' }));
+    await screen.findByRole('heading', { name: '审核台' });
+    fireEvent.click(screen.getByRole('tab', { name: /已下架站点/ }));
+    mode = 'second';
+    fireEvent.click(await screen.findByRole('button', { name: '恢复' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '恢复' })).toBeDisabled(), { timeout: 8000, interval: 100 });
+    // 上一个会话的响应现在才回来
+    await act(async () => {
+      first.resolve({ slug: removed.slug, restored: true });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    // 新动作还在途：busy 不能被旧 finally 清掉，旧文案也不能冒出来
+    expect(screen.getByRole('button', { name: '恢复' })).toBeDisabled();
+    expect(screen.queryByText('已恢复')).toBeNull();
+    await act(async () => {
+      second.resolve({ slug: removed.slug, restored: true });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(await screen.findByText('已恢复')).toBeInTheDocument();
+  });
+
+  it('退出重进后，上一位没落地的签发不再把明文写回界面', async () => {
+    // 签发比其它动作更敏感：过期响应若还写 issuedInvite，等于把上一位那次签发的
+    // 明文贴到新审核员的屏幕上（明文只该出现一次，且只给点签发的那个人）。
+    const first = deferred<unknown>();
+    const second = deferred<unknown>();
+    let mode: 'first' | 'second' = 'first';
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/invite-codes': () => ({ items: [invite], total: 1 }),
+      'POST /api/admin/invite-codes': () => (
+        mode === 'first'
+          ? first.promise
+          : second.promise
+      ),
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: '邀请码' }));
+    fireEvent.click(await screen.findByRole('button', { name: '签发邀请码' }));
+    fireEvent.click(screen.getByRole('button', { name: '退出' }));
+    fireEvent.change(await screen.findByLabelText('管理密钥'), { target: { value: 'x'.repeat(32) } });
+    fireEvent.click(screen.getByRole('button', { name: '进入' }));
+    mode = 'second';
+    fireEvent.click(await screen.findByRole('tab', { name: '邀请码' }));
+    fireEvent.click(await screen.findByRole('button', { name: '签发邀请码' }));
+    await act(async () => {
+      first.resolve({ code: 'zdi_STALE_ONCE', inviteCode: { ...invite, id: 'inv-stale' } });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(screen.queryByDisplayValue('zdi_STALE_ONCE')).toBeNull();
+    await act(async () => {
+      second.resolve({ code: 'zdi_FRESH_ONCE', inviteCode: { ...invite, id: 'inv-fresh' } });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(await screen.findByDisplayValue('zdi_FRESH_ONCE')).toBeInTheDocument();
+  });
+
   it('次数不合法时前端先拦住，不发请求', async () => {
     const fetchMock = stubApi({
       'GET /api/admin/submissions': { items: [], total: 0 },

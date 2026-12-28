@@ -434,9 +434,9 @@ export default function Admin() {
     postListsRef.current.approved = [];
     setError(undefined);
     setMessage(undefined);
-    // 在途动作的 finally 现在按代次设闸（过期响应不再动状态），所以 busy 必须
-    // 在这里清掉：否则「翻页在途时 401 / 点退出」会把按钮永久留在禁用态，而页面上
-    // 没有任何提示说明为什么点不动，只能刷新页面恢复。
+    // 翻页/处置类在途动作的 finally 按代次设闸（过期响应不再动状态），所以 busy
+    // 必须由这里清掉：否则「在途时 401 / 点退出」重进后按钮永久禁用，页面上又没有
+    // 任何说明，只能刷新页面恢复。
     setBusy(false);
     setInviteBusy(false);
     // 退出/换密钥时不能留着上一位审核员写的驳回理由。
@@ -477,6 +477,9 @@ export default function Admin() {
    * 只把错误放进 results[].error——不看它就会把部分失败报成全部成功。
    */
   async function approveAll(only?: 'remove' | 'upsert') {
+    // 批量审核一批要发好几个请求，中途退出/换密钥时这次批量就作废：
+    // 不能让它的尾巴替新会话清 busy、或把已发出去的进度写成新会话的错误。
+    const generation = sessionRef.current;
     // only 把「下架站点」和「新增/更新」分开批：下架请求通过之后站点就从线上
     // 消失，和「放一条投稿出去」是完全两种后果，混在一个「全部通过」里
     // 一点就是不可逆的删除。两个按钮各传一个值，没有「全量」入口了。
@@ -615,9 +618,9 @@ export default function Admin() {
         : '';
       const reasons = summary.failed.length > 0 ? `。未通过原因：${summary.reasons}` : '';
       // 封顶提示有独立一条横幅（见 cappedNotice），这里只报这一批的成败。
-      setError(`${(caught as Error).message}${progress}${reasons}`);
+      if (sessionRef.current === generation) setError(`${(caught as Error).message}${progress}${reasons}`);
     } finally {
-      setBusy(false);
+      if (sessionRef.current === generation) setBusy(false);
     }
   }
 
@@ -693,17 +696,25 @@ export default function Admin() {
   }
 
   async function act(run: () => Promise<unknown>, done: string): Promise<boolean> {
+    // 代次闸：退出/换密钥后这次动作就过期了。原先它回来后照旧写 message、重取列表、
+    // 清 busy——于是「在途时点退出、重进后立刻做别的」会被上一个会话的尾巴搅乱：
+    // 新动作的 busy 被旧的 finally 清掉（短暂能重复提交），列表也被旧 tab 重取打回。
+    const generation = sessionRef.current;
+    const alive = () => sessionRef.current === generation;
     setBusy(true);
     setError(undefined);
     setMessage(undefined);
     try {
       await run();
+      if (!alive()) return false;
       setMessage(done);
       await load(tab);
+      if (!alive()) return false;
       // 单条通过/拒绝、下架、恢复都会改变「哪些站和文章在线」，目录缓存跟着失效。
       reloadCatalog();
       return true;
     } catch (caught) {
+      if (!alive()) return false;
       if (caught instanceof AdminError && caught.unauthorized) {
         reset();
         // reset() 会连着把 error 清掉，这里补回来：否则密钥失效后输入框
@@ -714,7 +725,8 @@ export default function Admin() {
       setError((caught as Error).message);
       return false;
     } finally {
-      setBusy(false);
+      // 401 分支里 reset() 已经推进代次并清过 busy，这里不能再替新会话清一次。
+      if (alive()) setBusy(false);
     }
   }
 
@@ -731,6 +743,8 @@ export default function Admin() {
     const expires = inviteExpires ? new Date(inviteExpires) : null;
     if (expires && Number.isNaN(expires.getTime())) { setError('到期时间不是合法时间'); return; }
     if (expires && expires.getTime() <= Date.now()) { setError('到期时间必须晚于当前时间'); return; }
+    // 过期会话不能再把上一位的明文写回界面，也不能替新会话清 inviteBusy。
+    const generation = sessionRef.current;
     setInviteBusy(true);
     setError(undefined);
     setMessage(undefined);
@@ -740,18 +754,20 @@ export default function Admin() {
         ...(uses ? { maxUses: Number(uses) } : {}),
         ...(expires ? { expiresAt: expires.toISOString() } : {}),
       });
+      if (sessionRef.current !== generation) return;
       setIssuedInvite(created.code);
       // 表单清空:残留上一张的次数/日期是最常见的误签发来源。
       setInviteNote(''); setInviteMaxUses(''); setInviteExpires('');
       setMessage('已签发');
       await load(tab);
     } catch (caught) {
+      if (sessionRef.current !== generation) return;
       if (caught instanceof AdminError && caught.unauthorized) {
         reset();
         setError('管理密钥无效，请重新输入');
       } else setError((caught as Error).message);
     } finally {
-      setInviteBusy(false);
+      if (sessionRef.current === generation) setInviteBusy(false);
     }
   }
 
@@ -840,12 +856,13 @@ export default function Admin() {
       setInvites(next);
       setInviteTotal(data.total);
     } catch (caught) {
+      if (sessionRef.current !== generation) return;
       if (caught instanceof AdminError && caught.unauthorized) {
         reset();
         setError('管理密钥无效，请重新输入');
       } else setError((caught as Error).message);
     } finally {
-      setMoreInvites(false);
+      if (sessionRef.current === generation) setMoreInvites(false);
     }
   }
 
