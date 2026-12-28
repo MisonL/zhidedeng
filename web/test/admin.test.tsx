@@ -179,6 +179,55 @@ describe('审核台', () => {
     expect(screen.queryByRole('button', { name: /加载更多/ })).toBeNull();
   });
 
+  it('整页都是重复时不谎报读完，页码继续往后推进', async () => {
+    // 新提交排在最前会把 offset 顶偏：这一页返回的都是已看过的条目，但后面的页
+    // 还有没见过的。此时收起按钮 + 说「已经读完」等于在同一会话里永久翻不到。
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/posts': ({ url }: StubRequest) => {
+        const page = url.searchParams.get('page');
+        if (page === '3') return { items: [{ ...post, id: 'post-9', title: '第三页才出现的文章' }], total: 3, page: 3, pageSize: 20 };
+        if (page === '2') return { items: [post], total: 3, page: 2, pageSize: 20 };
+        return { items: [post], total: 3, page: 1, pageSize: 20 };
+      },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: /待审文章/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '加载更多（还有 2 条）' }));
+    expect(await screen.findByText('这一页没有新增内容，可能正在被并发调整')).toBeInTheDocument();
+    expect(screen.queryByText('后面的文章已经读完了')).toBeNull();
+    // 按钮必须留着，而且下一次点要请求第 3 页而不是重复要第 2 页。
+    const again = screen.getByRole('button', { name: '加载更多（还有 2 条）' });
+    expect(again).toBeEnabled();
+    fireEvent.click(again);
+    expect(await screen.findByText('第三页才出现的文章')).toBeInTheDocument();
+  });
+
+  it('翻页在途时退出，重进后按钮不会被永久禁用', async () => {
+    // 在途响应的 finally 按会话代次设闸后不再动状态，busy 只能由退出清；
+    // 漏掉这一步，重进后整片按钮都是禁用且没有任何解释，只能刷新页面恢复。
+    const pending = deferred<unknown>();
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/posts': ({ url }: StubRequest) => (
+        url.searchParams.get('page') === '2' ? pending.promise : { items: [post], total: 3, page: 1, pageSize: 20 }
+      ),
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: /待审文章/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '加载更多（还有 2 条）' }));
+    // 用同一个按钮看 busy：签发按钮在「邀请码」页签里，当前停在待审文章，根本不在 DOM。
+    await waitFor(() => expect(screen.getByRole('button', { name: '加载更多（还有 2 条）' })).toBeDisabled(), { timeout: 8000, interval: 100 });
+    fireEvent.click(screen.getByRole('button', { name: '退出' }));
+    // 重进不能再调 unlock()：它会再 renderApp 一次，页面上就有两个「进入」按钮了。
+    fireEvent.change(await screen.findByLabelText('管理密钥'), { target: { value: 'x'.repeat(32) } });
+    fireEvent.click(screen.getByRole('button', { name: '进入' }));
+    await screen.findByRole('heading', { name: '审核台' });
+    fireEvent.click(screen.getByRole('tab', { name: /待审文章/ }));
+    expect(await screen.findByRole('button', { name: '加载更多（还有 2 条）' })).toBeEnabled();
+    pending.resolve({ items: [], total: 3, page: 2, pageSize: 20 });
+  });
+
   it('修订稿的通过确认说的是「线上内容会被替换」，新稿说「将立即公开」', async () => {
     stubApi({
       'GET /api/admin/submissions': { items: [], total: 0 },

@@ -434,6 +434,11 @@ export default function Admin() {
     postListsRef.current.approved = [];
     setError(undefined);
     setMessage(undefined);
+    // 在途动作的 finally 现在按代次设闸（过期响应不再动状态），所以 busy 必须
+    // 在这里清掉：否则「翻页在途时 401 / 点退出」会把按钮永久留在禁用态，而页面上
+    // 没有任何提示说明为什么点不动，只能刷新页面恢复。
+    setBusy(false);
+    setInviteBusy(false);
     // 退出/换密钥时不能留着上一位审核员写的驳回理由。
     setRejecting(undefined);
     setRejectingPost(undefined);
@@ -768,11 +773,20 @@ export default function Admin() {
       const seen = new Set(current.map(row => row.id));
       const fresh = data.items.filter(row => !seen.has(row.id));
       if (fresh.length === 0) {
-        // 空页或整页都被并发挤成重复：页码不推进，total 对齐到已加载条数，按钮当场
-        // 收起。否则「还有 N 条」永远算不没、每下还回一句「已载入第 N 页」——那正是
-        // 第 120 批刚定性的「点了必然没结果」死按钮。
-        setPostTotals(prev => ({ ...prev, [kind]: current.length }));
-        setMessage('后面的文章已经读完了');
+        if (data.items.length === 0) {
+          // 服务端这一页真的空了（并发通过/下架让列表变短，total 相对虚高）：页码不
+          // 推进，total 对齐到已加载条数，按钮当场收起。否则「还有 N 条」永远算不没、
+          // 每下还回一句「已载入第 N 页」——那正是第 120 批定性的死按钮。
+          setPostTotals(prev => ({ ...prev, [kind]: current.length }));
+          setMessage('后面的文章已经读完了');
+          return;
+        }
+        // 整页返回但全是重复：新签发/新投稿把 offset 顶偏了，后面仍可能有没看过的。
+        // 这里照常推进页码继续往下找，只说这一页没有新增，不谎报「已经读完」——
+        // 收起按钮 + 页码不动会让人在同一会话里再也翻不到后面的文章。
+        setPostPages(prev => ({ ...prev, [kind]: page }));
+        setPostTotals(prev => ({ ...prev, [kind]: Math.max(data.total, current.length) }));
+        setMessage('这一页没有新增内容，可能正在被并发调整');
         return;
       }
       const next = [...current, ...fresh];
