@@ -231,6 +231,9 @@ export default function Admin() {
   // 翻页响应落地时要比对「当前已渲染条数」，而闭包里的 invites 可能是上一次渲染
   // 的旧值——用 ref 兜住最新列表，才能判断 offset 窗口是否还对得上。
   const invitesRef = useRef<AdminInviteCode[] | undefined>(undefined);
+  // loadMorePosts 要按「当前真正渲染了多少条」判断这一页有没有带来新数据，闭包里的
+  // posts/published 可能是上一次渲染的旧值——与 invitesRef 同一手法。
+  const postListsRef = useRef<{ pending: AdminPostRow[]; approved: AdminPostRow[] }>({ pending: [], approved: [] });
   // 服务端只回最近 200 张（limit 可调）；total 用来在列表尾巴说清「只看了最近 N 张」。
   // 更早的用「加载更早的」按 offset 翻，不靠把 limit 调到 500 一次拿完。
   const [inviteTotal, setInviteTotal] = useState(0);
@@ -324,6 +327,7 @@ export default function Admin() {
         const data = await admin.listPosts('pending', 1, signal);
         if (!signal?.aborted) {
           setPosts(data.items);
+          postListsRef.current.pending = data.items;
           setPostTotals(current => ({ ...current, pending: data.total }));
           setPostPages(current => ({ ...current, pending: 1 }));
         }
@@ -340,6 +344,7 @@ export default function Admin() {
         const data = await admin.listPosts('approved', 1, signal);
         if (!signal?.aborted) {
           setPublished(data.items);
+          postListsRef.current.approved = data.items;
           setPostTotals(current => ({ ...current, approved: data.total }));
           setPostPages(current => ({ ...current, approved: 1 }));
         }
@@ -391,9 +396,11 @@ export default function Admin() {
     setPendingTotal(undefined);
     setCappedNotice(undefined);
     setPosts(undefined);
+    postListsRef.current.pending = [];
     setRemoved(undefined);
- setRemovedPosts(undefined);
- setPublished(undefined);
+    setRemovedPosts(undefined);
+    setPublished(undefined);
+    postListsRef.current.approved = [];
     setInvites(undefined);
     invitesRef.current = undefined;
     setInviteTotal(0);
@@ -420,9 +427,11 @@ export default function Admin() {
     setPendingTotal(undefined);
     setCappedNotice(undefined);
     setPosts(undefined);
+    postListsRef.current.pending = [];
     setRemoved(undefined);
- setRemovedPosts(undefined);
- setPublished(undefined);
+    setRemovedPosts(undefined);
+    setPublished(undefined);
+    postListsRef.current.approved = [];
     setError(undefined);
     setMessage(undefined);
     // 退出/换密钥时不能留着上一位审核员写的驳回理由。
@@ -755,13 +764,22 @@ export default function Admin() {
     try {
       const data = await admin.listPosts(kind, page);
       if (sessionRef.current !== generation) return;
-      const apply = (current: AdminPostRow[] | undefined) => {
-        const seen = new Set((current ?? []).map(row => row.id));
-        return [...(current ?? []), ...data.items.filter(row => !seen.has(row.id))];
-      };
-      if (kind === 'pending') setPosts(apply); else setPublished(apply);
-      setPostPages(current => ({ ...current, [kind]: page }));
-      setPostTotals(current => ({ ...current, [kind]: data.total }));
+      const current = postListsRef.current[kind];
+      const seen = new Set(current.map(row => row.id));
+      const fresh = data.items.filter(row => !seen.has(row.id));
+      if (fresh.length === 0) {
+        // 空页或整页都被并发挤成重复：页码不推进，total 对齐到已加载条数，按钮当场
+        // 收起。否则「还有 N 条」永远算不没、每下还回一句「已载入第 N 页」——那正是
+        // 第 120 批刚定性的「点了必然没结果」死按钮。
+        setPostTotals(prev => ({ ...prev, [kind]: current.length }));
+        setMessage('后面的文章已经读完了');
+        return;
+      }
+      const next = [...current, ...fresh];
+      postListsRef.current[kind] = next;
+      if (kind === 'pending') setPosts(next); else setPublished(next);
+      setPostPages(prev => ({ ...prev, [kind]: page }));
+      setPostTotals(prev => ({ ...prev, [kind]: Math.max(data.total, next.length) }));
       setMessage(`已载入第 ${page} 页`);
     } catch (caught) {
       if (sessionRef.current !== generation) return;

@@ -139,6 +139,25 @@ describe('审核台', () => {
     expect(callsTo(fetchMock, 'GET', '/api/admin/posts').some(c => c.url.searchParams.get('page') === '2')).toBe(true);
   });
 
+  it('翻页遇到空页时收起按钮，不再报「已载入第 N 页」', async () => {
+    // 并发把待审列表整页挤位后，这一页可能一条新的都没有：页码不推进、total 对齐
+    // 已加载条数，按钮当场收起——否则「还有 N 条」永远算不没，每下都谎报成功。
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/posts': ({ url }: StubRequest) =>
+        url.searchParams.get('page') === '2'
+          ? { items: [], total: 1, page: 2, pageSize: 20 }
+          : { items: [post], total: 2, page: 1, pageSize: 20 },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: /待审文章/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '加载更多（还有 1 条）' }));
+    expect(await screen.findByText('后面的文章已经读完了')).toBeInTheDocument();
+    expect(screen.queryByText('已载入第 2 页')).toBeNull();
+    expect(screen.queryByRole('button', { name: /加载更多/ })).toBeNull();
+    expect(screen.getByText('待审文章标题')).toBeInTheDocument();
+  });
+
   it('已上线文章同样往后追加，不回到第一页', async () => {
     stubApi({
       'GET /api/admin/submissions': { items: [], total: 0 },

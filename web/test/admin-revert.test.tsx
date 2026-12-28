@@ -29,7 +29,7 @@ describe('撤销上次修改', () => {
       'GET /api/admin/submissions': { items: [], total: 0 },
       'GET /api/admin/posts': ({ url }: { url: URL }) => (
         url.searchParams.get('status') === 'approved'
-          ? { items: [post(), post({ id: 'p2', title: '没改过的', contentVersion: 1 })] }
+          ? { items: [post(), post({ id: 'p2', title: '没改过的', contentVersion: 1 })], total: 2 }
           : { items: [], total: 0 }
       ),
       'POST /api/admin/posts/p1/revert': { postId: 'p1', restoredVersion: 3, title: '初版标题' },
