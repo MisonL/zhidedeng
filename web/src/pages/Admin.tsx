@@ -228,6 +228,8 @@ export default function Admin() {
   // 邀请码。列表只有前缀与元数据；明文在签发那一刻由接口返回一次，只活在
   // 页面状态里（issuedInvite），切走/刷新就没了——库里本来就只有哈希。
   const [invites, setInvites] = useState<AdminInviteCode[]>();
+  // 服务端只回最近 200 张（limit 可调）；total 用来在列表尾巴说清「只看了最近 N 张」。
+  const [inviteTotal, setInviteTotal] = useState(0);
   const [inviteNote, setInviteNote] = useState('');
   const [inviteMaxUses, setInviteMaxUses] = useState('');
   const [inviteExpires, setInviteExpires] = useState('');
@@ -346,8 +348,8 @@ export default function Admin() {
         if (!signal?.aborted) setDeletedAccounts(data);
       }
       if (active === 'invites') {
-        const data = (await admin.listInviteCodes(signal)).items;
-        if (!signal?.aborted) setInvites(data);
+        const data = await admin.listInviteCodes(signal);
+        if (!signal?.aborted) { setInvites(data.items); setInviteTotal(data.total ?? data.items.length); }
       }
       if (active === 'audit') {
         const data = await admin.listAudit(null, signal);
@@ -388,6 +390,7 @@ export default function Admin() {
  setRemovedPosts(undefined);
  setPublished(undefined);
     setInvites(undefined);
+    setInviteTotal(0);
     setIssuedInvite(undefined);
     setReports(undefined);
     setReportTotal(0);
@@ -1527,6 +1530,9 @@ export default function Admin() {
                 ))}
               </ul>
             )}
+          {invites !== undefined && inviteTotal > invites.length && (
+            <p className="hint" role="status">已显示最近 {invites.length} 张，共 {inviteTotal} 张（更早的用 GET /api/admin/invite-codes 分页参数调大 limit 查）。</p>
+          )}
           <p className="hint">已经用码换过 Agent 凭证的账号不受吊销影响——核销过就是资格,和码后续是否有效无关。</p>
         </>
       )}

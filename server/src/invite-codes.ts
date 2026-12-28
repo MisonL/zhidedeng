@@ -51,9 +51,15 @@ export function createInviteCode(store: Store, input: InviteCodeInput, now: Date
   return { code, record };
 }
 
-export function listInviteCodes(store: Store): InviteCodeRecord[] {
-  return store.db.prepare('SELECT id, codePrefix, note, maxUses, usedCount, createdAt, expiresAt, revokedAt FROM invite_codes ORDER BY createdAt DESC, rowid DESC')
-    .all() as unknown as InviteCodeRecord[];
+/** 默认返回最近的多少张：邀请码会被批量签发，全表返回等于让审核台一次渲染到底。 */
+export const INVITE_LIST_LIMIT = 200;
+
+export function listInviteCodes(store: Store, limit = INVITE_LIST_LIMIT): { items: InviteCodeRecord[]; total: number } {
+  const total = (store.db.prepare('SELECT count(*) AS n FROM invite_codes').get() as { n: number }).n;
+  const items = store.db.prepare(
+    'SELECT id, codePrefix, note, maxUses, usedCount, createdAt, expiresAt, revokedAt FROM invite_codes ORDER BY createdAt DESC, rowid DESC LIMIT ?',
+  ).all(limit) as unknown as InviteCodeRecord[];
+  return { items, total };
 }
 
 export function revokeInviteCode(store: Store, id: string, now: Date): InviteCodeRecord {

@@ -1208,6 +1208,27 @@ describe('邀请码页签', () => {
     expect((screen.getByLabelText(/可用次数/) as HTMLInputElement).value).toBe('');
   });
 
+  it('列表超过服务端上限时说明只显示最近 N 张', async () => {
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/invite-codes': { items: [invite], total: 5 },
+    });
+    await unlock();
+    fireEvent.click(screen.getByRole('tab', { name: '邀请码' }));
+    expect(await screen.findByText('已显示最近 1 张，共 5 张（更早的用 GET /api/admin/invite-codes 分页参数调大 limit 查）。')).toBeInTheDocument();
+  });
+
+  it('没被截断时不显示「只显示最近」提示', async () => {
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/invite-codes': { items: [invite], total: 1 },
+    });
+    await unlock();
+    fireEvent.click(screen.getByRole('tab', { name: '邀请码' }));
+    expect(await screen.findByText('zdi_abcd123…')).toBeInTheDocument();
+    expect(screen.queryByText(/已显示最近/)).toBeNull();
+  });
+
   it('吊销两步确认；成功后行内转「已吊销」、按钮收起、写明吊销时间', async () => {
     // 列表桩可变：吊销成功后服务端会回 revokedAt,刷新后的行必须能看到状态翻转。
     // 之前只断 findByText('已吊销')——命中的其实是 toast,行内标签/按钮收起/时间

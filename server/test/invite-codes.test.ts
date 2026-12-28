@@ -66,6 +66,24 @@ describe('邀请码管理', () => {
     expect(JSON.stringify(body)).not.toContain(created.body.code!);
   });
 
+  it('列表返回总数并支持 limit 截断：超过上限只说最近 N 张', async () => {
+    for (let i = 0; i < 3; i += 1) await issueCode({ note: `第 ${i} 张` });
+    const full = await admin().request('/api/admin/invite-codes', { headers: { authorization: 'Bearer ' + ADMIN } });
+    const fullBody = await full.json() as { items: unknown[]; total: number };
+    expect(fullBody.items).toHaveLength(3);
+    expect(fullBody.total).toBe(3);
+    const capped = await admin().request('/api/admin/invite-codes?limit=2', { headers: { authorization: 'Bearer ' + ADMIN } });
+    const cappedBody = await capped.json() as { items: { note: string }[]; total: number };
+    expect(cappedBody.items).toHaveLength(2);
+    expect(cappedBody.total).toBe(3);
+    // 最近签发的在前：截掉的应是最早那张。
+    expect(cappedBody.items.map(item => item.note)).toEqual(['第 2 张', '第 1 张']);
+    // 非法 limit 回退默认值，不报错也不给全表。
+    const bad = await admin().request('/api/admin/invite-codes?limit=0', { headers: { authorization: 'Bearer ' + ADMIN } });
+    expect(bad.status).toBe(200);
+    expect((await bad.json() as { total: number }).total).toBe(3);
+  });
+
   it('没有管理密钥时拒绝', async () => {
     // 这个实例没配 syncToken，管理接口整体关闭，返回 403 而不是 401。
     const response = await server.app.request('/api/admin/invite-codes', {

@@ -18,7 +18,7 @@ import { authorizeAdmin, adminSlug, createModel, createVendor, deleteModel, impo
 import type { Store } from './database.ts';
 import { Service, isReservedNickname, normalizeNickname } from './service.ts';
 import { ApiError, isDatabaseBusyError } from './errors.ts';
-import { createInviteCode, listInviteCodes, revokeInviteCode } from './invite-codes.ts';
+import { createInviteCode, INVITE_LIST_LIMIT, listInviteCodes, revokeInviteCode } from './invite-codes.ts';
 import { adjustTokens, auditAdmin, listAudit, listDeletedAccounts, listPosts, revertRevision, revertStation, listReports, resolveReport, restoreAccount, restorePost, reviewPost, setAccountDisabled, setCommentHidden, withdrawPost } from './moderation.ts';
 import { autoApproveEnabled, FEISHU_DUPLICATE_LIMIT, enqueueBatch, enqueueSubmission, listSubmissions, reviewSubmission, setAutoApprove, submissionBatchReviewSchema, submissionBatchSchema, submissionQuerySchema, submissionReviewSchema, submissionState } from './submissions.ts';
 
@@ -506,7 +506,13 @@ function readModelForAudit(store: Store, slug: string) {
     audit(c, 'invite.create', created.record.id, { prefix: created.record.codePrefix, maxUses: created.record.maxUses });
     return c.json({ code: created.code, inviteCode: created.record });
   });
-  app.get('/api/admin/invite-codes', c => c.json({ items: listInviteCodes(store) }));
+  app.get('/api/admin/invite-codes', c => {
+    // limit 可调（1~500），默认 200：签发几百张码之后,全表返回既拖慢接口也让
+    // 审核台一次渲染到底。总数一并返回,界面才能说清「只看了最近 N 张」。
+    const raw = Number(c.req.query('limit') ?? INVITE_LIST_LIMIT);
+    const limit = Number.isInteger(raw) && raw >= 1 && raw <= 500 ? raw : INVITE_LIST_LIMIT;
+    return c.json(listInviteCodes(store, limit));
+  });
   app.post('/api/admin/invite-codes/:id/revoke', c => {
     const { id } = z.strictObject({ id: z.string().trim().min(1).max(200) }).parse(c.req.param());
     const revoked = revokeInviteCode(store, id, now());
