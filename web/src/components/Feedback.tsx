@@ -123,7 +123,7 @@ export default function Feedback({ stationSlug, demo }: { stationSlug: string; d
                   /* 删除要二次确认：反馈删掉之后前台就没了，而**当天名额不会退回**
                      （配额按含墓碑的行数算），误点等于把这个站今天的话彻底丢掉。 */
                   <ConfirmButton
-                    label="删除" busy={busy}
+                    label="删除" tone="red" busy={busy}
                     description="删除后这条反馈立刻从前台消失，但今天的名额不会退回——同一个站当天不能再留一条。确认删除？"
                     confirmLabel="确认删除"
                     onConfirm={async () => { await remove(item.id); }}

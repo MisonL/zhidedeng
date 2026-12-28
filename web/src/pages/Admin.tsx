@@ -228,8 +228,8 @@ export default function Admin() {
   // 邀请码。列表只有前缀与元数据；明文在签发那一刻由接口返回一次，只活在
   // 页面状态里（issuedInvite），切走/刷新就没了——库里本来就只有哈希。
   const [invites, setInvites] = useState<AdminInviteCode[]>();
-  // setInviteTotal 的 updater 里要读「当前已渲染条数」,而闭包里的 invites 可能是
-  // 上一次渲染的旧值——用 ref 兜住最新列表,判断窗口是否还对得上。
+  // 翻页响应落地时要比对「当前已渲染条数」，而闭包里的 invites 可能是上一次渲染
+  // 的旧值——用 ref 兜住最新列表，才能判断 offset 窗口是否还对得上。
   const invitesRef = useRef<AdminInviteCode[] | undefined>(undefined);
   // 服务端只回最近 200 张（limit 可调）；total 用来在列表尾巴说清「只看了最近 N 张」。
   // 更早的用「加载更早的」按 offset 翻，不靠把 limit 调到 500 一次拿完。
@@ -354,7 +354,7 @@ export default function Admin() {
       }
       if (active === 'invites') {
         const data = await admin.listInviteCodes(signal);
-        if (!signal?.aborted) { setInvites(data.items); invitesRef.current = data.items; setInviteTotal(data.total ?? data.items.length); }
+        if (!signal?.aborted) { setInvites(data.items); invitesRef.current = data.items; setInviteTotal(data.total); }
       }
       if (active === 'audit') {
         const data = await admin.listAudit(null, signal);
@@ -399,11 +399,6 @@ export default function Admin() {
     setInviteTotal(0);
     setMoreInvites(false);
     setIssuedInvite(undefined);
-    setInvites(undefined);
-    invitesRef.current = undefined;
-    setInviteTotal(0);
-    setMoreInvites(false);
-    setIssuedInvite(undefined);
     setReports(undefined);
     setReportTotal(0);
     setReportCursor(null);
@@ -442,6 +437,13 @@ export default function Admin() {
     setMoreReports(false);
     setOpenReportId(undefined);
     setReportNotes({});
+    // 邀请码同样要清：退出或密钥失效后，上一位审核员拿到的明文（issuedInvite）
+    // 和列表不能留在组件里等下次 effect 顺带清掉。
+    setInvites(undefined);
+    invitesRef.current = undefined;
+    setInviteTotal(0);
+    setMoreInvites(false);
+    setIssuedInvite(undefined);
   }
 
   function unlock(event: FormEvent) {
@@ -740,13 +742,15 @@ export default function Admin() {
   }
 
   /**
-   * 翻到更早的邀请码：按已加载条数做 offset，追加而不是替换。
+   * 翻到更早的邀请码：按已加载条数做 offset 追加。
    *
-   * 邀请码表只增不删，新签发的排在最前，所以 offset 翻页最多让同一张码重复
-   * 出现，不会漏条（举报列表不同：处置会把条目移出集合，那里用游标）。
-   * 重复行仍然要挡：重复的 key 会让 React 直接报错，而且「已显示最近 N 张」
-   * 会虚高。同时按会话代次丢弃过期响应——签发后 load() 会整表替换第一页，
-   * 在途的翻页响应属于上一代，不该再往新列表里追加。
+   * 两道闸各挡一种错位，缺一不可：
+   * - 会话代次（sessionRef）只挡「退出/换密钥后重进」——同会话里点签发不会推进
+   *   代次，所以它挡不住签发触发的整表替换；
+   * - 窗口比对（已加载条数是否仍等于请求时的 offset）挡的就是这一种：新码插在
+   *   最前会让旧窗口错位，直接追加不是重复，而是把中间那段码永久跳过。
+   * 同一张码重复出现仍按 id 去重：重复的 key 会让 React 直接报错，
+   * 「已显示最近 N 张」也会虚高。
    */
   async function loadMoreInvites() {
     if (invites === undefined) return;
@@ -767,7 +771,7 @@ export default function Admin() {
       const next = [...current, ...data.items.filter(code => !seen.has(code.id))];
       invitesRef.current = next;
       setInvites(next);
-      setInviteTotal(data.total ?? next.length);
+      setInviteTotal(data.total);
     } catch (caught) {
       if (caught instanceof AdminError && caught.unauthorized) {
         reset();

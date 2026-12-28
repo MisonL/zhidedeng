@@ -1172,7 +1172,7 @@ describe('邀请码页签', () => {
   it('列出邀请码元数据：前缀、用量、备注、状态，明文不落列表', async () => {
     stubApi({
       'GET /api/admin/submissions': { items: [], total: 0 },
-      'GET /api/admin/invite-codes': { items: [invite] },
+      'GET /api/admin/invite-codes': { items: [invite], total: 1 },
     });
     await unlock();
     fireEvent.click(screen.getByRole('tab', { name: '邀请码' }));
@@ -1186,7 +1186,7 @@ describe('邀请码页签', () => {
     let items: (typeof invite)[] = [];
     const fetchMock = stubApi({
       'GET /api/admin/submissions': { items: [], total: 0 },
-      'GET /api/admin/invite-codes': () => ({ items }),
+      'GET /api/admin/invite-codes': () => ({ items, total: items.length }),
       'POST /api/admin/invite-codes': () => {
         items = [{ ...invite, id: 'inv-2', codePrefix: 'zdi_new00000…', note: '新码', maxUses: 3, usedCount: 0 }];
         return { code: 'zdi_SECRET_PLAINTEXT', inviteCode: items[0] };
@@ -1248,7 +1248,7 @@ describe('邀请码页签', () => {
     let revoked = false;
     const fetchMock = stubApi({
       'GET /api/admin/submissions': { items: [], total: 0 },
-      'GET /api/admin/invite-codes': () => ({ items: [revoked ? { ...invite, revokedAt: '2026-12-27T00:00:00.000Z' } : invite] }),
+      'GET /api/admin/invite-codes': () => ({ items: [revoked ? { ...invite, revokedAt: '2026-12-27T00:00:00.000Z' } : invite], total: 1 }),
       'POST /api/admin/invite-codes/inv-1/revoke': () => { revoked = true; return { inviteCode: { ...invite, revokedAt: '2026-12-27T00:00:00.000Z' } }; },
     });
     await unlock();
@@ -1270,7 +1270,7 @@ describe('邀请码页签', () => {
     const pending = deferred<unknown>();
     const fetchMock = stubApi({
       'GET /api/admin/submissions': { items: [], total: 0 },
-      'GET /api/admin/invite-codes': { items: [invite] },
+      'GET /api/admin/invite-codes': { items: [invite], total: 1 },
       'POST /api/admin/invite-codes/inv-1/revoke': () => pending.promise,
     });
     await unlock();
@@ -1367,10 +1367,32 @@ describe('邀请码页签', () => {
     expect(screen.getByRole('button', { name: '加载更早的邀请码' })).toBeEnabled();
   });
 
+  it('退出后重进，上一位审核员拿到的明文不残留', async () => {
+    // 明文（issuedInvite）只在签发那一刻返回一次。退出时 reset() 要把它连同列表
+    // 一起清掉（rev-b115 观察到当时只清在 effect 里，reset 漏了这组）：重进后
+    // 上一位的明文不能还能看见。这条用例锁的是这个**行为**——effect 与 reset
+    // 任一路径退化都要红，不绑定具体由谁实现。
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/invite-codes': () => ({ items: [invite], total: 1 }),
+      'POST /api/admin/invite-codes': () => ({ code: 'zdi_SECRET_ONCE', inviteCode: { ...invite, id: 'inv-new' } }),
+    });
+    await unlock();
+    fireEvent.click(screen.getByRole('tab', { name: '邀请码' }));
+    fireEvent.click(await screen.findByRole('button', { name: '签发邀请码' }));
+    expect(await screen.findByDisplayValue('zdi_SECRET_ONCE')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '退出' }));
+    expect(await screen.findByLabelText('管理密钥')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('管理密钥'), { target: { value: 'x'.repeat(32) } });
+    fireEvent.click(screen.getByRole('button', { name: '进入' }));
+    expect(await screen.findByRole('tab', { name: '邀请码' })).toBeInTheDocument();
+    expect(screen.queryByDisplayValue('zdi_SECRET_ONCE')).toBeNull();
+  });
+
   it('次数不合法时前端先拦住，不发请求', async () => {
     const fetchMock = stubApi({
       'GET /api/admin/submissions': { items: [], total: 0 },
-      'GET /api/admin/invite-codes': { items: [] },
+      'GET /api/admin/invite-codes': { items: [], total: 0 },
     });
     await unlock();
     fireEvent.click(screen.getByRole('tab', { name: '邀请码' }));

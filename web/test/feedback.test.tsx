@@ -105,6 +105,8 @@ describe('反馈删除的确认文案', () => {
     fireEvent.click(await screen.findByRole('button', { name: '删除' }));
     const note = await screen.findByText(/今天的名额不会退回/);
     expect(note.textContent).toContain('同一个站当天不能再留一条');
+    // 与其它破坏性操作同色调：不可撤销的删除不能是中性灰态（仓内 删除/撤下/注销 都是 btn-red）。
+    expect(screen.getByRole('button', { name: '确认删除' }).className).toContain('btn-red');
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     await waitFor(() => expect(screen.queryByText(/今天的名额不会退回/)).toBeNull());
     expect(callsTo(fetchMock, 'DELETE', '/api/feedback/f2')).toHaveLength(0);
