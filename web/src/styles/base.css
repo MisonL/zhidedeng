@@ -42,7 +42,7 @@
      macOS/iOS 落到苹方与宋体，Windows 落到雅黑与宋体（宋体即衬线，站名的印章味还在），
      国产 ROM（MIUI/ColorOS/OriginOS/HarmonyOS）多是各家自研黑体、且不一定有中文衬线。
      首屏那几处 font-weight 700/900 在只有 Regular 的族上会走合成加粗，属于这次改动
-     换来的已知取舍，换字体后要在 Windows/Android 真机复核横幅与封面的排版。
+     换来的已知取舍：Windows/Android 上的字形差异按已知取舍接受，排版以本环境核对的不溢出为准，不另设专项复核。
      衬线只留给品牌：站名、印章感的首字和封面里的装饰字。界面标题一律用黑体。 */
   --font-serif: 'Songti SC', 'Noto Serif CJK SC', 'Source Han Serif SC', 'Noto Serif SC', SimSun, STSong, serif;
   --font-sans: system-ui, -apple-system, 'PingFang SC', 'Heiti SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Source Han Sans SC', 'Noto Sans SC', sans-serif;

@@ -1208,11 +1208,15 @@ describe('邀请码页签', () => {
     expect((screen.getByLabelText(/可用次数/) as HTMLInputElement).value).toBe('');
   });
 
-  it('吊销两步确认，第一击只展开追问', async () => {
+  it('吊销两步确认；成功后行内转「已吊销」、按钮收起、写明吊销时间', async () => {
+    // 列表桩可变：吊销成功后服务端会回 revokedAt,刷新后的行必须能看到状态翻转。
+    // 之前只断 findByText('已吊销')——命中的其实是 toast,行内标签/按钮收起/时间
+    // 这条分支根本没被锁。
+    let revoked = false;
     const fetchMock = stubApi({
       'GET /api/admin/submissions': { items: [], total: 0 },
-      'GET /api/admin/invite-codes': { items: [invite] },
-      'POST /api/admin/invite-codes/inv-1/revoke': { inviteCode: { ...invite, revokedAt: '2026-12-27T00:00:00.000Z' } },
+      'GET /api/admin/invite-codes': () => ({ items: [revoked ? { ...invite, revokedAt: '2026-12-27T00:00:00.000Z' } : invite] }),
+      'POST /api/admin/invite-codes/inv-1/revoke': () => { revoked = true; return { inviteCode: { ...invite, revokedAt: '2026-12-27T00:00:00.000Z' } }; },
     });
     await unlock();
     fireEvent.click(screen.getByRole('tab', { name: '邀请码' }));
@@ -1220,8 +1224,32 @@ describe('邀请码页签', () => {
     expect(await screen.findByText(/不能再拿「zdi_abcd123…」换凭证/)).toBeInTheDocument();
     expect(callsTo(fetchMock, 'POST', '/api/admin/invite-codes/inv-1/revoke')).toHaveLength(0);
     fireEvent.click(screen.getByRole('button', { name: '确认吊销' }));
-    expect(await screen.findByText('已吊销')).toBeInTheDocument();
+    const row = within(screen.getByText('zdi_abcd123…').closest('li') as HTMLElement);
+    await waitFor(() => expect(row.getByText('已吊销')).toBeInTheDocument(), { timeout: 8000, interval: 100 });
+    expect(row.getByText(/已于 2026\/12\/27/)).toBeInTheDocument();
+    expect(row.queryByRole('button', { name: '吊销' })).toBeNull();
     expect(callsTo(fetchMock, 'POST', '/api/admin/invite-codes/inv-1/revoke')).toHaveLength(1);
+  });
+
+  it('吊销进行中时，签发按钮不冒充「签发中…」', async () => {
+    // 两个动作共用页级 busy 时,吊销的忙碌态会把签发按钮写成「签发中…」,
+    // 可并没有在签发——文案必须跟真实动作走。
+    const pending = deferred<unknown>();
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/invite-codes': { items: [invite] },
+      'POST /api/admin/invite-codes/inv-1/revoke': () => pending.promise,
+    });
+    await unlock();
+    fireEvent.click(screen.getByRole('tab', { name: '邀请码' }));
+    fireEvent.click(await screen.findByRole('button', { name: '吊销' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认吊销' }));
+    await waitFor(() => expect(callsTo(fetchMock, 'POST', '/api/admin/invite-codes/inv-1/revoke')).toHaveLength(1));
+    const issueButton = screen.getByRole('button', { name: '签发邀请码' });
+    expect(issueButton).toBeDisabled();
+    expect(screen.queryByRole('button', { name: '签发中…' })).toBeNull();
+    pending.resolve({ inviteCode: { ...invite, revokedAt: '2026-12-27T00:00:00.000Z' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: '签发邀请码' })).not.toBeDisabled(), { timeout: 8000, interval: 100 });
   });
 
   it('次数不合法时前端先拦住，不发请求', async () => {

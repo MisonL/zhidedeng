@@ -232,6 +232,9 @@ export default function Admin() {
   const [inviteMaxUses, setInviteMaxUses] = useState('');
   const [inviteExpires, setInviteExpires] = useState('');
   const [issuedInvite, setIssuedInvite] = useState<string>();
+  // 签发用自己的忙碌位：页级 busy 会被同页的吊销确认等动作共用,
+  // 借它显示「签发中…」就成了没在签发却写着签发中（文案与动作不符）。
+  const [inviteBusy, setInviteBusy] = useState(false);
   const [removedPosts, setRemovedPosts] = useState<RemovedPost[]>();
   const [published, setPublished] = useState<AdminPostRow[]>();
   // 文章列表按页加载：已上线文章会一直增长，服务端也不再返回正文。
@@ -697,7 +700,7 @@ export default function Admin() {
     const expires = inviteExpires ? new Date(inviteExpires) : null;
     if (expires && Number.isNaN(expires.getTime())) { setError('到期时间不是合法时间'); return; }
     if (expires && expires.getTime() <= Date.now()) { setError('到期时间必须晚于当前时间'); return; }
-    setBusy(true);
+    setInviteBusy(true);
     setError(undefined);
     setMessage(undefined);
     try {
@@ -717,7 +720,7 @@ export default function Admin() {
         setError('管理密钥无效，请重新输入');
       } else setError((caught as Error).message);
     } finally {
-      setBusy(false);
+      setInviteBusy(false);
     }
   }
 
@@ -1472,8 +1475,8 @@ export default function Admin() {
             <label className="field-label" htmlFor="invite-expires">到期时间（留空＝不过期）</label>
             <input id="invite-expires" type="datetime-local" value={inviteExpires} onChange={event => setInviteExpires(event.target.value)} />
           </div>
-          <button type="button" className="btn btn-small btn-red" disabled={busy} onClick={() => { void createInvite(); }}>
-            {busy ? '签发中…' : '签发邀请码'}
+          <button type="button" className="btn btn-small btn-red" disabled={busy || inviteBusy} onClick={() => { void createInvite(); }}>
+            {inviteBusy ? '签发中…' : '签发邀请码'}
           </button>
           {issuedInvite && (
             <div className="field">
