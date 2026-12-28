@@ -730,15 +730,29 @@ export default function Admin() {
     }
   }
 
-  /** 翻到更早的邀请码：按已加载条数做 offset,追加而不是替换。 */
+  /**
+   * 翻到更早的邀请码：按已加载条数做 offset，追加而不是替换。
+   *
+   * 邀请码表只增不删，新签发的排在最前，所以 offset 翻页最多让同一张码重复
+   * 出现，不会漏条（举报列表不同：处置会把条目移出集合，那里用游标）。
+   * 重复行仍然要挡：重复的 key 会让 React 直接报错，而且「已显示最近 N 张」
+   * 会虚高。同时按会话代次丢弃过期响应——签发后 load() 会整表替换第一页，
+   * 在途的翻页响应属于上一代，不该再往新列表里追加。
+   */
   async function loadMoreInvites() {
     if (invites === undefined) return;
+    const offset = invites.length;
+    const generation = sessionRef.current;
     setMoreInvites(true);
     setError(undefined);
     try {
-      const data = await admin.listInviteCodes(undefined, invites.length);
-      setInvites(current => [...(current ?? []), ...data.items]);
-      setInviteTotal(data.total);
+      const data = await admin.listInviteCodes(undefined, offset);
+      if (sessionRef.current !== generation) return;
+      setInvites((current) => {
+        const seen = new Set((current ?? []).map(code => code.id));
+        return [...(current ?? []), ...data.items.filter(code => !seen.has(code.id))];
+      });
+      setInviteTotal(data.total ?? data.items.length);
     } catch (caught) {
       if (caught instanceof AdminError && caught.unauthorized) {
         reset();

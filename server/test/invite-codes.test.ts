@@ -85,7 +85,7 @@ describe('邀请码管理', () => {
     expect(second.body.items.map(item => item.note)).toEqual(['第 0 张']);
     expect(second.body.total).toBe(3);
     // 非法值回默认 200，不报错也不给全表（items 必须仍是 3 张——只断 status 挡不住 LIMIT 0）。
-    for (const bad of ['?limit=0', '?limit=501', '?limit=abc', '?offset=-1', '?offset=abc', '?limit=1&offset=99']) {
+    for (const bad of ['?limit=0', '?limit=501', '?limit=abc', '?offset=-1', '?offset=abc', '?offset=1000001', '?offset=1e21', '?limit=1&offset=99']) {
       const res = await get(bad);
       expect(res.status).toBe(200);
       expect(res.body.total).toBe(3);

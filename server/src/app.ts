@@ -512,8 +512,10 @@ function readModelForAudit(store: Store, slug: string) {
     // offset 让审核台能翻到更早的（码攒过 500 张时光调大 limit 不够）。
     const raw = Number(c.req.query('limit') ?? INVITE_LIST_LIMIT);
     const limit = Number.isInteger(raw) && raw >= 1 && raw <= 500 ? raw : INVITE_LIST_LIMIT;
+    // 上界同 limit 一样要挡：Number.isInteger(1e21) 为 true，不挡就把天文数字
+    // 直接绑进 SQLite（仓内其它数值守卫都带上限）。
     const rawOffset = Number(c.req.query('offset') ?? 0);
-    const offset = Number.isInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
+    const offset = Number.isSafeInteger(rawOffset) && rawOffset >= 0 && rawOffset <= 1_000_000 ? rawOffset : 0;
     return c.json(listInviteCodes(store, limit, offset));
   });
   app.post('/api/admin/invite-codes/:id/revoke', c => {

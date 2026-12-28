@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { admin, adminToken } from '../src/admin';
 import { apiError, callsTo, deferred, renderApp, stubApi } from './helpers';
@@ -1283,6 +1283,50 @@ describe('邀请码页签', () => {
     expect(screen.queryByRole('button', { name: '签发中…' })).toBeNull();
     pending.resolve({ inviteCode: { ...invite, revokedAt: '2026-12-27T00:00:00.000Z' } });
     await waitFor(() => expect(screen.getByRole('button', { name: '签发邀请码' })).not.toBeDisabled(), { timeout: 8000, interval: 100 });
+  });
+
+  it('翻页返回与第一页重复的条目时按 id 去重，不产生重复行', async () => {
+    // 新签发的码排在最前,以「已加载条数」为 offset 翻页会让同一张码第二次出现。
+    // 重复的 key 会让 React 直接报错,必须按 id 挡掉。
+    const older = { ...invite, id: 'inv-9', codePrefix: 'zdi_older99…', note: '更早的码' };
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/invite-codes': ({ url }: { url: URL }) =>
+        url.searchParams.get('offset')
+          ? { items: [invite, older], total: 3 }
+          : { items: [invite], total: 3 },
+    });
+    await unlock();
+    fireEvent.click(screen.getByRole('tab', { name: '邀请码' }));
+    fireEvent.click(await screen.findByRole('button', { name: '加载更早的邀请码' }));
+    expect(await screen.findByText('zdi_older99…')).toBeInTheDocument();
+    expect(screen.getAllByText('zdi_abcd123…')).toHaveLength(1);
+  });
+
+  it('翻页的在途响应落在新会话上时不追加（会话代次校验）', async () => {
+    // 退出后用同一个密钥重进:代次已经 +1,上一代的在途响应不能落进新列表,
+    // 否则新审核员会看到一份混进来的旧页数据（total 也会被旧响应改写）。
+    const pending = deferred<unknown>();
+    const stale = { ...invite, id: 'inv-8', codePrefix: 'zdi_gone008…', note: '过期响应' };
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/invite-codes': ({ url }: StubRequest) =>
+        url.searchParams.get('offset') ? pending.promise : { items: [invite], total: 3 },
+    });
+    await unlock();
+    fireEvent.click(screen.getByRole('tab', { name: '邀请码' }));
+    fireEvent.click(await screen.findByRole('button', { name: '加载更早的邀请码' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '加载中…' })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: '退出' }));
+    fireEvent.change(await screen.findByLabelText('管理密钥'), { target: { value: 'x'.repeat(32) } });
+    fireEvent.click(screen.getByRole('button', { name: '进入' }));
+    expect(await screen.findByText('zdi_abcd123…')).toBeInTheDocument();
+    await act(async () => {
+      pending.resolve({ items: [stale], total: 7 });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(screen.queryByText('zdi_gone008…')).toBeNull();
+    expect(screen.getByText('已显示最近 1 张，共 3 张。')).toBeInTheDocument();
   });
 
   it('次数不合法时前端先拦住，不发请求', async () => {
