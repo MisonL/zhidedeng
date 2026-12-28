@@ -858,6 +858,23 @@ describe('我的投稿里的撤下状态', () => {
   });
 });
 
+describe('未通过提示的标点', () => {
+  it('未通过提示给理由补句末标点：没带句号的补一个，自带的不重复', async () => {
+    stubApi({ 'GET /api/posts/p1': makePost('p1', { status: 'rejected', reviewReason: '正文里写了绝对价格' }) });
+    renderApp('/posts/p1');
+    const notice = await screen.findByText(/未通过审核，目前只有你自己看得到/);
+    expect(notice).toHaveTextContent('未通过审核，目前只有你自己看得到：正文里写了绝对价格。改完可以修改后重投。');
+  });
+
+  it('理由自带句号时不重复，也不靠空格分隔', async () => {
+    stubApi({ 'GET /api/posts/p1': makePost('p1', { status: 'rejected', reviewReason: '正文里写了绝对价格。' }) });
+    renderApp('/posts/p1');
+    const notice = await screen.findByText(/未通过审核，目前只有你自己看得到/);
+    expect(notice).toHaveTextContent('未通过审核，目前只有你自己看得到：正文里写了绝对价格。改完可以修改后重投。');
+    expect(notice.textContent).not.toContain('。。');
+  });
+});
+
 describe('举报入口的几种结局', () => {
   it('被判定「不成立」时，收起表单并说明原因，而不是报红让人反复点', async () => {
     stubApi({

@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import type { PostKind } from '@zhidedeng/shared';
 import { api } from '../api';
-import { displayTime, formatDate, loginPath } from '../format';
+import { displayTime, formatDate, loginPath, withPeriod } from '../format';
 import AsyncView, { Empty } from '../components/AsyncView';
 import ConfirmButton from '../components/ConfirmButton';
 import PostFields, { EMPTY_POST_FORM } from '../components/PostFields';
@@ -183,12 +183,10 @@ export default function PostEdit() {
               )}
               {rejected && (
                 <p className="demo-notice" role="note">
-                  {/* 理由常自带句号（审核员按句子写）,模板再补一个就成了「。。」。
-                      已有句末标点就不再补。 */}
+                  {/* 理由常自带句号（审核员按句子写），模板再补一个就成了「。。」。
+                      统一走 withPeriod：已有句末标点就不再补。 */}
                   {rejected.reviewReason
-                    ? `上一次修改未通过：${/[。！？.!?]$/.test(rejected.reviewReason.trim())
-                      ? rejected.reviewReason.trim()
-                      : `${rejected.reviewReason.trim()}。`}`
+                    ? `上一次修改未通过：${withPeriod(rejected.reviewReason)}`
                     : '上一次修改未通过。'}
                   下面预填的是被拒的那一版，改完可以重新提交。
                 </p>

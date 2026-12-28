@@ -10,7 +10,7 @@ import ReportButton from '../components/ReportButton';
 import AuthorName from '../components/AuthorName';
 import { Avatar } from '../components/visuals';
 import VoteButtons from '../components/VoteButtons';
-import { formatDate, formatRate, isUntrustedSource, KIND_LABEL, sourceLabel } from '../format';
+import { KIND_LABEL, formatDate, formatRate, isUntrustedSource, sourceLabel, withPeriod } from '../format';
 import { useAsync } from '../hooks';
 import { useCatalog, useMe } from '../state';
 
@@ -44,8 +44,10 @@ export default function PostDetail() {
       {state.data?.status === 'rejected' && (
         <p className="demo-notice" role="note">
           未通过审核，目前只有你自己看得到
-          {state.data.reviewReason ? `：${state.data.reviewReason}` : ''}
-          {' '}改完可以<Link to={`/posts/${id}/edit`}>修改后重投</Link>。
+          {/* 理由同样可能自带句号：统一 withPeriod 补标点，句与句之间不再靠空格
+              分隔（缺标点时读起来像被截断）。 */}
+          {state.data.reviewReason ? `：${withPeriod(state.data.reviewReason)}` : '。'}
+          改完可以<Link to={`/posts/${id}/edit`}>修改后重投</Link>。
         </p>
       )}
       <article className="module page article">

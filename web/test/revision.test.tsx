@@ -70,6 +70,23 @@ describe('编辑已发布文章页', () => {
     expect(screen.getByText(/上一次修改未通过/).textContent).not.toContain('。。');
   });
 
+  it('被拒理由为空时只显示「上一次修改未通过。」不出现冒号句号', async () => {
+    fetchMock = stubApi({
+      'GET /api/posts/p1': live,
+      'GET /api/posts/p1/revision': {
+        revision: {
+          submissionId: 's1', status: 'rejected', reviewReason: null,
+          submittedAt: '2026-11-02T00:00:00.000Z',
+          payload: { kind: 'community', title: '被拒的标题', summary: '被拒摘要', body: '被拒正文', stationSlug: null, modelSlug: null },
+        },
+      },
+    });
+    await edit();
+    const note = await screen.findByText(/上一次修改未通过/);
+    expect(note).toHaveTextContent('上一次修改未通过。');
+    expect(note.textContent).not.toContain('：。');
+  });
+
   it('被拒时预填被拒那一版，不是线上版', async () => {
     fetchMock = stubApi({
       'GET /api/posts/p1': live,
@@ -86,7 +103,8 @@ describe('编辑已发布文章页', () => {
     expect(screen.getByLabelText('摘要')).toHaveValue('被拒摘要');
     // 线上版的内容一个都不该出现在表单里——预填线上版等于让作者白改一遍。
     expect(screen.getByLabelText(/^正文/)).not.toHaveValue('线上正文');
-    expect(screen.getByText(/正文里写了绝对价格/)).toBeTruthy();
+    // 整句钉死：理由没带句末标点时模板补一个「。」（锁住补标点这一分支）。
+    expect(screen.getByText(/上一次修改未通过/)).toHaveTextContent('上一次修改未通过：正文里写了绝对价格。');
   });
 
   it('待审修改还在时禁用提交并给撤回入口', async () => {
