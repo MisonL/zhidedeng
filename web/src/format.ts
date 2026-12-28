@@ -128,13 +128,14 @@ export const displayTime = (iso: string) => {
 };
 
 /**
- * 给一句可能自带句末标点的说明补齐句号：理由常是审核员按句子写的（自带「。」）,
+ * 给一句可能自带句末标点的说明补齐句号：理由常是审核员按句子写的（自带「。」），
  * 模板再追加一个就成了「。。」。已有句末标点（。！？.!?）就原样返回。
  */
 export const withPeriod = (text: string) => {
   const trimmed = text.trim();
   return /[。！？.!?]$/.test(trimmed) ? trimmed : `${trimmed}。`;
 };
+
 /**
  * 展示前清掉会破坏排版的不可见字符。
  *

@@ -10,7 +10,7 @@ import ReportButton from '../components/ReportButton';
 import AuthorName from '../components/AuthorName';
 import { Avatar } from '../components/visuals';
 import VoteButtons from '../components/VoteButtons';
-import { KIND_LABEL, formatDate, formatRate, isUntrustedSource, sourceLabel, withPeriod } from '../format';
+import { formatDate, formatRate, isUntrustedSource, KIND_LABEL, sourceLabel, withPeriod } from '../format';
 import { useAsync } from '../hooks';
 import { useCatalog, useMe } from '../state';
 

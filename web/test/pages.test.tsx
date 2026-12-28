@@ -873,6 +873,14 @@ describe('未通过提示的标点', () => {
     expect(notice).toHaveTextContent('未通过审核，目前只有你自己看得到：正文里写了绝对价格。改完可以修改后重投。');
     expect(notice.textContent).not.toContain('。。');
   });
+
+  it('没有理由时补句号，不留「：」', async () => {
+    stubApi({ 'GET /api/posts/p1': makePost('p1', { status: 'rejected', reviewReason: null }) });
+    renderApp('/posts/p1');
+    const notice = await screen.findByText(/未通过审核，目前只有你自己看得到/);
+    expect(notice).toHaveTextContent('未通过审核，目前只有你自己看得到。改完可以修改后重投。');
+    expect(notice.textContent).not.toContain('：');
+  });
 });
 
 describe('举报入口的几种结局', () => {
