@@ -228,6 +228,9 @@ export default function Admin() {
   // 邀请码。列表只有前缀与元数据；明文在签发那一刻由接口返回一次，只活在
   // 页面状态里（issuedInvite），切走/刷新就没了——库里本来就只有哈希。
   const [invites, setInvites] = useState<AdminInviteCode[]>();
+  // setInviteTotal 的 updater 里要读「当前已渲染条数」,而闭包里的 invites 可能是
+  // 上一次渲染的旧值——用 ref 兜住最新列表,判断窗口是否还对得上。
+  const invitesRef = useRef<AdminInviteCode[] | undefined>(undefined);
   // 服务端只回最近 200 张（limit 可调）；total 用来在列表尾巴说清「只看了最近 N 张」。
   // 更早的用「加载更早的」按 offset 翻，不靠把 limit 调到 500 一次拿完。
   const [inviteTotal, setInviteTotal] = useState(0);
@@ -351,7 +354,7 @@ export default function Admin() {
       }
       if (active === 'invites') {
         const data = await admin.listInviteCodes(signal);
-        if (!signal?.aborted) { setInvites(data.items); setInviteTotal(data.total ?? data.items.length); }
+        if (!signal?.aborted) { setInvites(data.items); invitesRef.current = data.items; setInviteTotal(data.total ?? data.items.length); }
       }
       if (active === 'audit') {
         const data = await admin.listAudit(null, signal);
@@ -392,6 +395,12 @@ export default function Admin() {
  setRemovedPosts(undefined);
  setPublished(undefined);
     setInvites(undefined);
+    invitesRef.current = undefined;
+    setInviteTotal(0);
+    setMoreInvites(false);
+    setIssuedInvite(undefined);
+    setInvites(undefined);
+    invitesRef.current = undefined;
     setInviteTotal(0);
     setMoreInvites(false);
     setIssuedInvite(undefined);
@@ -748,11 +757,17 @@ export default function Admin() {
     try {
       const data = await admin.listInviteCodes(undefined, offset);
       if (sessionRef.current !== generation) return;
-      setInvites((current) => {
-        const seen = new Set((current ?? []).map(code => code.id));
-        return [...(current ?? []), ...data.items.filter(code => !seen.has(code.id))];
-      });
-      setInviteTotal(data.total ?? data.items.length);
+      // 只接「窗口仍然对得上」的那一批。翻页期间有人签发新码时 load() 已把第一页
+      // 整表替换，offset 快照不再紧接当前列表：直接追加会让中间那段码被永久跳过
+      // （比重复更严重），而旧响应的较小 total 写回去会把「加载更早的」按钮压没。
+      // 所以窗口不符就整批丢弃，让管理员再点一次。
+      const current = invitesRef.current ?? [];
+      if (current.length !== offset) return;
+      const seen = new Set(current.map(code => code.id));
+      const next = [...current, ...data.items.filter(code => !seen.has(code.id))];
+      invitesRef.current = next;
+      setInvites(next);
+      setInviteTotal(data.total ?? next.length);
     } catch (caught) {
       if (caught instanceof AdminError && caught.unauthorized) {
         reset();

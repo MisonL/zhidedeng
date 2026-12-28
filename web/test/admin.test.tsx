@@ -1286,8 +1286,8 @@ describe('邀请码页签', () => {
   });
 
   it('翻页返回与第一页重复的条目时按 id 去重，不产生重复行', async () => {
-    // 新签发的码排在最前,以「已加载条数」为 offset 翻页会让同一张码第二次出现。
-    // 重复的 key 会让 React 直接报错,必须按 id 挡掉。
+    // 新签发的码排在最前，以「已加载条数」为 offset 翻页会让同一张码第二次出现。
+    // 重复的 key 会让 React 直接报错，必须按 id 挡掉。
     const older = { ...invite, id: 'inv-9', codePrefix: 'zdi_older99…', note: '更早的码' };
     stubApi({
       'GET /api/admin/submissions': { items: [], total: 0 },
@@ -1304,7 +1304,7 @@ describe('邀请码页签', () => {
   });
 
   it('翻页的在途响应落在新会话上时不追加（会话代次校验）', async () => {
-    // 退出后用同一个密钥重进:代次已经 +1,上一代的在途响应不能落进新列表,
+    // 退出后用同一个密钥重进：代次已经 +1，上一代的在途响应不能落进新列表，
     // 否则新审核员会看到一份混进来的旧页数据（total 也会被旧响应改写）。
     const pending = deferred<unknown>();
     const stale = { ...invite, id: 'inv-8', codePrefix: 'zdi_gone008…', note: '过期响应' };
@@ -1327,6 +1327,44 @@ describe('邀请码页签', () => {
     });
     expect(screen.queryByText('zdi_gone008…')).toBeNull();
     expect(screen.getByText('已显示最近 1 张，共 3 张。')).toBeInTheDocument();
+  });
+
+  it('翻页期间列表被整表替换（签发）时，丢弃窗口对不上的那一批', async () => {
+    // 新码插在最前，会让旧 offset 的窗口错位：直接追加不是重复，而是把中间那段
+    // 码永久跳过，还会把较小的旧 total 写回去、把「加载更早的」按钮压没。
+    const pending = deferred<unknown>();
+    const dropped = { ...invite, id: 'inv-lost', codePrefix: 'zdi_lost00…', note: '窗口错位的响应' };
+    const secondPage = { ...invite, id: 'inv-2', codePrefix: 'zdi_second…', note: '第二页' };
+    let reloaded = false;
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/invite-codes': ({ url }: StubRequest) =>
+        url.searchParams.get('offset')
+          ? pending.promise
+          : reloaded
+            ? { items: [invite, secondPage], total: 4 }
+            : { items: [invite], total: 3 },
+      'POST /api/admin/invite-codes': () => {
+        reloaded = true;
+        return { code: 'zdi_plain_new', inviteCode: secondPage };
+      },
+    });
+    await unlock();
+    fireEvent.click(screen.getByRole('tab', { name: '邀请码' }));
+    expect(await screen.findByText('已显示最近 1 张，共 3 张。')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '加载更早的邀请码' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '加载中…' })).toBeInTheDocument());
+    // 签发会让 load() 整表替换第一页：窗口（offset=1）不再紧接当前列表。
+    fireEvent.click(screen.getByRole('button', { name: '签发邀请码' }));
+    expect(await screen.findByText('已显示最近 2 张，共 4 张。')).toBeInTheDocument();
+    await act(async () => {
+      pending.resolve({ items: [dropped], total: 2 });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    // 丢弃而非追加：错位响应里的码不出现，total 也没被旧值改小。
+    expect(screen.queryByText('zdi_lost00…')).toBeNull();
+    expect(screen.getByText('已显示最近 2 张，共 4 张。')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '加载更早的邀请码' })).toBeEnabled();
   });
 
   it('次数不合法时前端先拦住，不发请求', async () => {
