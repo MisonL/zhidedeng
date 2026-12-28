@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { ApiError, api } from '../api';
 import { useMe, useToast } from '../state';
 
@@ -20,6 +21,9 @@ export default function FlowerButton({ postId, hasFlowered = false, flowerCount 
   const me = useMe();
   const toast = useToast();
   const [sent, setSent] = useState(hasFlowered);
+  // 送花的两条时间性上限（本月送满 20 朵 / 这位作者今天收满 50 朵）不会在本次会话里
+  // 变回去：报过一次就把按钮收起换成说明，否则等于留一个点了必然 429 的死按钮。
+  const [capped, setCapped] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -43,6 +47,7 @@ export default function FlowerButton({ postId, hasFlowered = false, flowerCount 
       // 切到「已送花」比留一个点了永远报错的按钮更诚实。
       // 判断用错误码而不是文案：文案会改，码不会。
       if (cause instanceof ApiError && cause.code === 'ALREADY_TIPPED') setSent(true);
+      else if (cause instanceof ApiError && (cause.code === 'MONTHLY_LIMIT' || cause.code === 'RECIPIENT_LIMIT')) setCapped(cause.message);
       else setError((cause as Error).message);
     } finally {
       setBusy(false);
@@ -51,6 +56,7 @@ export default function FlowerButton({ postId, hasFlowered = false, flowerCount 
 
   // 送花成功后按钮消失、换成一句结果，必须播报（同 ReportButton 的理由）。
   if (sent) return <span className="hint" role="status">已送花 🌸{flowerCount > 0 ? `　共 ${flowerCount} 朵` : ''}</span>;
+  if (capped) return <span className="hint" role="status">{capped}　<Link className="text-btn" to="/me?tab=tokens">看本月用量</Link></span>;
   return (
     <span className="flower-button">
       <button type="button" className="btn btn-small btn-ghost" disabled={busy || balance < COST} onClick={send}>

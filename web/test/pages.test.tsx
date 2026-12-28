@@ -858,6 +858,37 @@ describe('我的投稿里的撤下状态', () => {
   });
 });
 
+describe('文章页送花的两条时间性上限', () => {
+  const other = { handle: 'written-by', nickname: '别人写的', avatar: '' };
+
+  it('本月送满 20 朵后收起按钮，换成说明与用量入口', async () => {
+    // 月度上限在本次会话里不会变回去：留着按钮等于点了必然 429 的死按钮。
+    const fetchMock = stubApi({
+      'GET /api/posts/p1': makePost('p1', { author: other }),
+      'GET /api/comments': page([]),
+      'POST /api/me/tokens/redeem': apiError(429, 'MONTHLY_LIMIT', '送一朵花每月最多 20 次，本月已经用完了'),
+    });
+    renderApp('/posts/p1');
+    fireEvent.click(await screen.findByRole('button', { name: '送一朵花（5 Token）' }));
+    expect(await screen.findByText(/本月已经用完了/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /送一朵花/ })).toBeNull();
+    expect(screen.getByRole('link', { name: '看本月用量' })).toHaveAttribute('href', '/me?tab=tokens');
+    expect(callsTo(fetchMock, 'POST', '/api/me/tokens/redeem')).toHaveLength(1);
+  });
+
+  it('这位作者今天收满 50 朵时同样不再留按钮', async () => {
+    stubApi({
+      'GET /api/posts/p1': makePost('p1', { author: other }),
+      'GET /api/comments': page([]),
+      'POST /api/me/tokens/redeem': apiError(429, 'RECIPIENT_LIMIT', '这位作者今天收到的花已经够多了，明天再来吧'),
+    });
+    renderApp('/posts/p1');
+    fireEvent.click(await screen.findByRole('button', { name: '送一朵花（5 Token）' }));
+    expect(await screen.findByText(/明天再来吧/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /送一朵花/ })).toBeNull();
+  });
+});
+
 describe('未通过提示的标点', () => {
   it('未通过提示给理由补句末标点：没带句号的补一个，自带的不重复', async () => {
     stubApi({ 'GET /api/posts/p1': makePost('p1', { status: 'rejected', reviewReason: '正文里写了绝对价格' }) });
