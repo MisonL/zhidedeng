@@ -100,7 +100,7 @@ describe('审核台', () => {
   it('切到文章页签取待审文章，并能通过', async () => {
     const fetchMock = stubApi({
       'GET /api/admin/submissions': { items: [], total: 0 },
-      'GET /api/admin/posts': { items: [post] },
+      'GET /api/admin/posts': { items: [post], total: 1 },
       'POST /api/admin/posts/post-1/review': { id: 'post-1', status: 'approved' },
     });
     await unlock();
@@ -121,7 +121,7 @@ describe('审核台', () => {
   it('修订稿的通过确认说的是「线上内容会被替换」，新稿说「将立即公开」', async () => {
     stubApi({
       'GET /api/admin/submissions': { items: [], total: 0 },
-      'GET /api/admin/posts': { items: [{ ...post, editOf: 'post-1', targetTitle: '原稿标题', changedFields: ['body'] }] },
+      'GET /api/admin/posts': { items: [{ ...post, editOf: 'post-1', targetTitle: '原稿标题', changedFields: ['body'] }], total: 1 },
     });
     await unlock();
     fireEvent.click(await screen.findByRole('tab', { name: /待审文章/ }));
@@ -204,7 +204,7 @@ describe('审核台', () => {
     const live = { ...post, id: 'post-1', status: 'approved' as const };
     const fetchMock = stubApi({
       'GET /api/admin/submissions': { items: [], total: 0 },
-      'GET /api/admin/posts': { items: [live] },
+      'GET /api/admin/posts': { items: [live], total: 1 },
       'GET /api/admin/posts/removed': { items: [] },
       'POST /api/admin/posts/post-1/withdraw': { id: 'post-1', removed: true },
     });
@@ -243,7 +243,7 @@ describe('审核台', () => {
     // 而作者会以为投稿被删了——撤回只对已上线内容有意义。
     stubApi({
       'GET /api/admin/submissions': { items: [], total: 0 },
-      'GET /api/admin/posts': { items: [post] },
+      'GET /api/admin/posts': { items: [post], total: 1 },
     });
     await unlock();
     fireEvent.click(await screen.findByRole('tab', { name: /待审文章/ }));
@@ -605,7 +605,7 @@ describe('审核台的批量语义', () => {
     const review = deferred<unknown>();
     stubApi({
       'GET /api/admin/submissions': { items: first, total: 100 },
-      'GET /api/admin/posts': { items: [] },
+      'GET /api/admin/posts': { items: [], total: 0 },
       'POST /api/admin/submissions/batch-review': () => review.promise,
     });
     await unlock();
@@ -1369,9 +1369,10 @@ describe('邀请码页签', () => {
 
   it('退出后重进，上一位审核员拿到的明文不残留', async () => {
     // 明文（issuedInvite）只在签发那一刻返回一次。退出时 reset() 要把它连同列表
-    // 一起清掉（rev-b115 观察到当时只清在 effect 里，reset 漏了这组）：重进后
-    // 上一位的明文不能还能看见。这条用例锁的是这个**行为**——effect 与 reset
-    // 任一路径退化都要红，不绑定具体由谁实现。
+    // 一起清掉（rev-b115 观察到当时只清在 effect 里，reset 漏了这组）：重进之后
+    // 不该还能看见上一位刚拿到的明文。这条用例锁的是这个**行为**：effect 与 reset
+    // 两处互为兜底——单删任一处仍绿（另一处兜住），两处同时退化才红（已验红）。
+    // 因此它是行为锁，不是「某条路径被锁住」的路径锁。
     stubApi({
       'GET /api/admin/submissions': { items: [], total: 0 },
       'GET /api/admin/invite-codes': () => ({ items: [invite], total: 1 }),

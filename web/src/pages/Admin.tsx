@@ -324,7 +324,7 @@ export default function Admin() {
         const data = await admin.listPosts('pending', 1, signal);
         if (!signal?.aborted) {
           setPosts(data.items);
-          setPostTotals(current => ({ ...current, pending: data.total ?? data.items.length }));
+          setPostTotals(current => ({ ...current, pending: data.total }));
           setPostPages(current => ({ ...current, pending: 1 }));
         }
       }
@@ -340,7 +340,7 @@ export default function Admin() {
         const data = await admin.listPosts('approved', 1, signal);
         if (!signal?.aborted) {
           setPublished(data.items);
-          setPostTotals(current => ({ ...current, approved: data.total ?? data.items.length }));
+          setPostTotals(current => ({ ...current, approved: data.total }));
           setPostPages(current => ({ ...current, approved: 1 }));
         }
       }
