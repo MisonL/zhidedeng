@@ -20,7 +20,7 @@ import type { PostRecord, StationRecord } from './database.ts';
 // submissions.ts 不 import service.ts，这个方向是单向的。
 import { enqueueSubmission, findStation, hostnameOf, materializedPostId } from './submissions.ts';
 import { recordPostEvent, rejectPendingEdits } from './moderation.ts';
-import { appendLedger, balanceOf, entitlementsOf, ledgerOf, monthlyUsed, redeem, shanghaiDayRange, TOKEN_ITEMS, shopBlockedReason } from './tokens.ts';
+import { appendLedger, balanceOf, entitlementsOf, ledgerOf, monthlyUsed, redeem, shanghaiDayRange, signedDaysOf, TOKEN_ITEMS, shopBlockedReason } from './tokens.ts';
 
 const dayMs = 86400000;
 /** 注销后的署名前缀。文案与注销页、管理台保持一致。 */
@@ -233,23 +233,11 @@ export class Service {
   }
 
   /**
-   * 签过到的日期集合 = checkins 行 ∪ 账本里的 checkin:<date>。
-   *
-   * 一次性读全量：原来按单日查两次、连续天数又只看 checkins 的最后一行，
-   * 于是注销再恢复（checkins 被删、账本留着）之后：
-   *  - 连续天数恒为 0（getMe 找不到最后一行）；
-   *  - 补签卡的「前一天必须签过」永远不成立，直接 409 STREAK_UNRECOVERABLE。
-   * 账本才是资金事实，签到记录可以从它还原。
+   * 签过到的日期集合。与商店/补签走同一份实现（tokens.ts 的 `signedDaysOf`）：
+   * 原先这里另写了一份同样的三表并集，改一处漏一处，现已收敛。
    */
   private checkinDays(): Set<string> {
-    const rows = this.store.db.prepare(
-      `SELECT date FROM checkins WHERE userHandle = ?
-       UNION SELECT substr(onceKey, 9) FROM token_ledger WHERE handle = ? AND onceKey LIKE 'checkin:%'
-       -- 补签只写 checkins（不补 Token，所以没有账本行）；注销会删掉 checkins，
-       -- 恢复后这一天会从并集里消失、连续天数回退。兑换单一直留着，也算一处判据。
-       UNION SELECT targetId FROM redemptions WHERE handle = ? AND itemKey = 'makeup' AND targetType = 'date'`,
-    ).all(this.user, this.user, this.user) as Array<{ date: string }>;
-    return new Set(rows.map(row => row.date));
+    return signedDaysOf(this.store, this.user);
   }
 
   /** 以 day 结尾的连续签到天数（day 当天必须签过）。 */

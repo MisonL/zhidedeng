@@ -40,11 +40,19 @@ export const TOKEN_ITEMS: TokenShopItem[] = [
 
 export type TokenItemKey = 'flower' | 'badge' | 'export' | 'makeup';
 /**
- * 这个人签过到的日期集合。
- * 不能只看 checkins：注销会删 checkins 行、账本留着；补签过的日期也只记在兑换单里。
- * 否则恢复账号后用卡能补一个其实签过的日期（白花 30 Token）。
+ * 这个人签过到的日期集合 = checkins 行 ∪ 账本里的 `checkin:<日期>` ∪ 补签兑换单。
+ *
+ * 三条腿少一条都会出错，且都是真发生过的：
+ *  - 只看 checkins：注销会删这些行、账本留着，于是恢复账号后连续天数恒为 0（getMe
+ *    找不到最后一行），补签卡的「前一天必须签过」永远不成立，直接 409
+ *    STREAK_UNRECOVERABLE；而账本才是资金事实，签到记录可以从它还原。
+ *  - 不看兑换单：补签只写 checkins（不补 Token，所以没有账本行），一旦注销再恢复，
+ *    那一天就从并集里消失、连续天数回退，用卡还能补一个其实签过的日期（白花 30 Token）。
+ *
+ * 商店的 blockedReason、redeem 的补签校验与 getMe 的连续天数**必须同源**：原先
+ * service.ts 里另有一份同样的 SQL，改一处漏一处，现已收敛到这里。
  */
-function signedDaysOf(store: Store, handle: string): Set<string> {
+export function signedDaysOf(store: Store, handle: string): Set<string> {
   return new Set((store.db.prepare(
     `SELECT date FROM checkins WHERE userHandle = ?
      UNION SELECT substr(onceKey, 9) FROM token_ledger WHERE handle = ? AND onceKey LIKE 'checkin:%'
