@@ -98,6 +98,10 @@ const FEEDBACK_MAX_LENGTH = 140;
 const REPORTS_PER_HOUR = 20;
 const POSTS_PER_HOUR = 10;
 const MAX_PENDING_POSTS = 20;
+// 提出来是为了让 /api/me 能把同一句话提前给前端。两处各写一遍字符串,
+// 迟早会改成两句不一样的话——那时用户看到的提示和真正报错就对不上了。
+const RATE_LIMITED_MESSAGE = '投稿太频繁了，请稍后再试';
+const PENDING_LIMIT_MESSAGE = '待审核的投稿太多了，请等审核后再提交';
 const MIN_OFFERS_FOR_RATE = 3;
 /**
  * 按发布时间比较，**按真实时刻**而不是字符串。
@@ -652,8 +656,8 @@ export class Service {
 
   /** 投稿限流校验。站内投稿走队列后，路由层要先调这个再入队。 */
   assertCanSubmitPost(): void {
-    if (this.postsInLastHour() >= POSTS_PER_HOUR) throw new ApiError(429, 'RATE_LIMITED', '投稿太频繁了，请稍后再试');
-    if (this.pendingOwnPosts() >= MAX_PENDING_POSTS) throw new ApiError(429, 'PENDING_LIMIT', '待审核的投稿太多了，请等审核后再提交');
+    if (this.postsInLastHour() >= POSTS_PER_HOUR) throw new ApiError(429, 'RATE_LIMITED', RATE_LIMITED_MESSAGE);
+    if (this.pendingOwnPosts() >= MAX_PENDING_POSTS) throw new ApiError(429, 'PENDING_LIMIT', PENDING_LIMIT_MESSAGE);
   }
 
   /** 队列里的站内投稿转成 PostRecord 形状，物化前也要能读。 */
@@ -700,6 +704,10 @@ export class Service {
       // 收藏了一篇后来被撤下的文章，收藏数不该还把那一条算进去。
       favoriteCount: this.countVisibleFavorites(),
       shareCount: this.countOwnPosts(),
+      // 投稿的两道硬门槛提前说，别让人填完整篇才撞 429。与 Token 商店的
+      // blockedReason 同源做法：消息由服务端算好,前端只负责显示与设闸。
+      submitQueueBlocked: this.pendingOwnPosts() >= MAX_PENDING_POSTS ? PENDING_LIMIT_MESSAGE : null,
+      submitRateHint: this.postsInLastHour() >= POSTS_PER_HOUR ? RATE_LIMITED_MESSAGE : null,
     };
   }
 

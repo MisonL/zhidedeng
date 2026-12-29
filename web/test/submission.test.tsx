@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Station, StationDetail } from '@zhidedeng/shared';
 import PostCard from '../src/components/PostCard';
 import StationCard from '../src/components/StationCard';
-import { makePost, page, station } from './fixtures';
+import { makePost, me, page, station } from './fixtures';
 import { renderApp, renderWithProviders, stubApi } from './helpers';
 
 const submitted: Station = {
@@ -190,5 +190,37 @@ describe('演示来源也有标签', () => {
     return screen.findByRole('heading', { name: '演示标题' }).then((heading) => {
       expect(heading).toBeInTheDocument();
     });
+  });
+});
+describe('投稿门槛要在填表之前就说明', () => {
+  const QUEUE = '待审核的投稿太多了，请等审核后再提交';
+  const RATE = '投稿太频繁了，请稍后再试';
+
+  it('队列满时提示原文并禁用提交，同时给出去向', async () => {
+    // 服务端只在点提交后才回 429；用户得先填完整篇才知道被限。
+    // 队列满不会在这一轮会话里自己恢复，所以这里真的拦住入口。
+    stubApi({ 'GET /api/me': { ...me, submitQueueBlocked: QUEUE, submitRateHint: null } });
+    renderApp('/submit');
+    expect(await screen.findByText(QUEUE, { exact: false })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '提交审核' })).toBeDisabled();
+    expect(screen.getByRole('link', { name: '看我的投稿' })).toHaveAttribute('href', '/me?tab=submissions');
+  });
+
+  it('小时窗口用满只提示，按钮仍可点', async () => {
+    // 这条会随时间自愈：禁用按钮等于告诉人已无出路。
+    stubApi({ 'GET /api/me': { ...me, submitQueueBlocked: null, submitRateHint: RATE } });
+    renderApp('/submit');
+    expect(await screen.findByText(RATE)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '提交审核' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: '提交审核' })).not.toBeDisabled();
+  });
+
+  it('没有门槛时不出现任何提示', async () => {
+    stubApi({ 'GET /api/me': me });
+    renderApp('/submit');
+    await screen.findByRole('button', { name: '提交审核' });
+    expect(screen.queryByText(QUEUE, { exact: false })).toBeNull();
+    expect(screen.queryByText(RATE)).toBeNull();
+    expect(screen.getByRole('button', { name: '提交审核' })).toBeEnabled();
   });
 });

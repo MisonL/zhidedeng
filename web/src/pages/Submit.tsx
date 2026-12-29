@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import type { PostKind, RateBasis } from '@zhidedeng/shared';
 import { api } from '../api';
 import PostFields from '../components/PostFields';
@@ -377,8 +377,21 @@ export default function Submit() {
             catalog={catalog} preview={preview} onTogglePreview={() => setPreview((value) => !value)}
           />
         )}
+        {me.data?.submitQueueBlocked && (
+          <p className="demo-notice" role="note">
+            {me.data.submitQueueBlocked}
+            <Link className="text-btn" to="/me?tab=submissions">看我的投稿</Link>
+          </p>
+        )}
+        {/* 小时窗口会自己过去，所以只提示不禁用；队列满不会在这一轮恢复，才真的拦住按钮。 */}
+        {me.data?.submitRateHint && <p className="hint" role="status">{me.data.submitRateHint}</p>}
         {serverError && <p className="form-error" role="alert">{serverError}</p>}
-        <button type="submit" className="btn btn-red submit-btn" disabled={submitting}>{submitting ? '提交中…' : '提交审核'}</button>
+        <button
+          type="submit" className="btn btn-red submit-btn"
+          disabled={submitting || Boolean(me.data?.submitQueueBlocked)}
+        >
+          {submitting ? '提交中…' : '提交审核'}
+        </button>
       </form>
     </section>
   );

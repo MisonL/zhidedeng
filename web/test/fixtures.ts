@@ -5,6 +5,7 @@ import type {
 export const me: CurrentUser = {
   handle: 'demo-pedal', nickname: '虚构踏板', avatar: '', bio: '蹬得开心', tokens: 1280,
   checkedInToday: false, streak: 3, favoriteCount: 2, shareCount: 1,
+  submitQueueBlocked: null, submitRateHint: null,
 };
 
 export const banners: Banner[] = [

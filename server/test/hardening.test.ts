@@ -210,6 +210,51 @@ describe('投稿限制', () => {
     expect((await post('/api/posts', newPost('腾出位置后'), '203.0.113.1', alice)).status).toBe(200);
   }, 30_000);
 
+  it('投稿门槛在 /api/me 就说清：队列满才拦，小时窗口只提示', async () => {
+    // 原先只有点「提交审核」撞 429 才知道被限：用户得先把整篇填完。
+    // 队列满不会在这一轮会话里自己恢复,所以前端可以据此禁用入口；
+    // 小时窗口会随时间过去,只提示,不能让人以为再也提交不了。
+    const alice = await register('alice');
+    const ids: string[] = [];
+    for (let index = 0; index < 20; index++) {
+      clock = new Date(clock.getTime() + 361_000);
+      const response = await post('/api/posts', newPost(`q${index}`), '203.0.113.4', alice);
+      expect(response.status).toBe(200);
+      ids.push((await response.json() as Post).id);
+    }
+    clock = new Date(clock.getTime() + 3601_000);
+    let me = await server.app.request('/api/me', { headers: { cookie: alice } });
+    let body = await me.json() as CurrentUser;
+    expect(body.submitQueueBlocked).toBe('待审核的投稿太多了，请等审核后再提交');
+    // 与真正抛出的那句逐字一致：两处文案分叉的话,前端提示就成了谎话。
+    const rejected = await post('/api/posts', newPost('超额'), '203.0.113.4', alice);
+    expect(rejected.status).toBe(429);
+    expect(((await rejected.json()) as { error: { message: string } }).error.message).toBe(body.submitQueueBlocked);
+    expect(body.submitRateHint).toBeNull();
+
+    await server.app.request(`/api/admin/posts/${ids[0]}/review`, { method: 'POST', headers: admin, body: '{"status":"rejected","reason":"测试拒绝"}' });
+    me = await server.app.request('/api/me', { headers: { cookie: alice } });
+    body = await me.json() as CurrentUser;
+    expect(body.submitQueueBlocked).toBeNull();
+
+    const bob = await register('bob');
+    for (let index = 0; index < 10; index++) {
+      clock = new Date(clock.getTime() + 1_000);
+      expect((await post('/api/posts', newPost(`h${index}`), '203.0.113.5', bob)).status).toBe(200);
+    }
+    const hourly = await server.app.request('/api/me', { headers: { cookie: bob } });
+    const hourlyBody = await hourly.json() as CurrentUser;
+    expect(hourlyBody.submitRateHint).toBe('投稿太频繁了，请稍后再试');
+    expect(hourlyBody.submitQueueBlocked).toBeNull();
+    const blocked = await post('/api/posts', newPost('第 11 篇'), '203.0.113.5', bob);
+    expect(blocked.status).toBe(429);
+    expect(((await blocked.json()) as { error: { message: string } }).error.message).toBe(hourlyBody.submitRateHint);
+
+    clock = new Date(clock.getTime() + 3601_000);
+    const after = await server.app.request('/api/me', { headers: { cookie: bob } });
+    expect((await after.json() as CurrentUser).submitRateHint).toBeNull();
+  }, 60_000);
+
   it('shareCount 不再全表读文章', async () => {
     const alice = await register('alice');
     await post('/api/posts', newPost('t'), '203.0.113.1', alice);

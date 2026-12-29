@@ -63,6 +63,14 @@ export interface CurrentUser extends User {
   streak: number;
   favoriteCount: number;
   shareCount: number;
+  /**
+   * 待审队列已满时给前端的原文提示（与服务端 429 `PENDING_LIMIT` 同一句话）。
+   * 队列满不会在这一轮会话里自己恢复，所以前端可以直接禁用提交入口；
+   * 小时窗口会随时间过去，只走 submitRateHint 提示，不禁用。
+   */
+  submitQueueBlocked: string | null;
+  /** 一小时投稿窗口用满时的提示（服务端 429 `RATE_LIMITED` 原文），会自行过期。 */
+  submitRateHint: string | null;
 }
 
 export interface Target {

@@ -226,7 +226,7 @@ channel 是队列的来源渠道，source 是物化内容的展示来源，二�
 - `POST /auth/register`（username、password、nickname?）、`POST /auth/login`、`POST /auth/logout`、`POST /auth/password`（currentPassword、newPassword）
 - `POST /account/agent-tokens`（label、inviteCode?）签发；`GET /account/agent-tokens` 列出本人凭证元数据；`DELETE /account/agent-tokens/:id` 软吊销，重复吊销保留首次 revokedAt。均需会话，不需要管理员权限；准入不足返回 403 ELIGIBILITY_REQUIRED，活跃凭证超限返回 409 TOKEN_LIMIT
 - `GET /me`、`PATCH /me`（nickname、bio、avatar）—— avatar 只接受预设集合里的图案或空串（空串=默认），不做上传、不接收外链
-- `POST /me/checkin`（当天重复调用返回 409 ALREADY_CHECKED_IN）；`GET /me` 含 tokens、checkedInToday、streak、favoriteCount、shareCount
+- `POST /me/checkin`（当天重复调用返回 409 ALREADY_CHECKED_IN）；`GET /me` 含 tokens、checkedInToday、streak、favoriteCount、shareCount，以及投稿两道门槛的提前提示：`submitQueueBlocked`（待审满 20 篇，**不会在本轮会话自愈**，提交页据此禁用入口并给「看我的投稿」去向）与 `submitRateHint`（每小时 10 篇用满，**会自愈**，只提示不拦按钮）。两条文案由服务端算好下发，与真正抛出的 429 `PENDING_LIMIT`/`RATE_LIMITED` 逐字同源（`server/src/service.ts` 的 `getMe` 常量），避免「提示一句话、报错另一句」
 - `GET /me/favorites`、`GET /me/posts`
 - `GET /me/submissions` —— 「我的投稿」：文章、模型、站点三类统一返回，带状态与驳回理由；已通过的给出可点的详情链接。此前补录模型和推荐站点这两条通道的审核结果，提交人完全看不到
 - `GET /me/tokens`、`GET /me/tokens/ledger`、`POST /me/tokens/redeem`（itemKey、idempotencyKey、targetId?）—— Token 消耗。**只卖不影响内容准入的东西**：送花 5/朵（一篇一人一朵、不能送自己、每人每月送出 20 朵、每位作者每天最多收到 50 朵）、支持者徽章 240（永久、注册满 3 天、一项一枚）、导出自己的数据 30/次（每月 2 次）、补签卡 30/张（只补昨天、不补 Token）。买排名 / 审核通过 / 举报优先 / 认证标记一律不做——能买就不再是真实体验。余额由 `token_ledger` 流水派生（`user.tokens` 只是缓存），注册与签到都记流水且带幂等键；`redemptions` 的 `(handle, idempotencyKey)` 唯一，同一个键重放返回**原来那张单**而不是再扣一次，同一个键换项目才 409。响应条目带 `blockedReason`：徽章注册未满 3 天、补签接不上连续这类硬前提由服务端算好提前给出（与 403/409 的错误消息逐字同句），前端据此不给必报错的按钮；余额/配额/「已拥有」仍由按钮的禁用态表达
