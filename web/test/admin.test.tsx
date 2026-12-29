@@ -1793,8 +1793,8 @@ describe('邀请码页签', () => {
   });
 
   it('隐藏评论走两步确认：第一击不发请求，取消不隐藏', async () => {
-    // 隐藏评论让公开内容立刻消失，而且界面上没有「取消隐藏」的入口——
-    // 这种动作不能是单击。
+    // 隐藏评论让公开内容立刻消失，这种动作不能是单击（取消隐藏的入口见
+    // 「已隐藏的评论在举报上标出来」用例：公开内容重新可见同样两步确认）。
     const fetchMock = stubApi({
       'GET /api/admin/submissions': { items: [], total: 0 },
       'GET /api/admin/reports': { items: [{ id: 'rep-9', targetType: 'comment', targetId: 'c-42', reporterHandle: 'demo-pedal', reason: '理由 rep-9', detail: null, status: 'open', createdAt: '2026-11-20T00:00:00.000Z', handledAt: null, targetAlive: true, targetLabel: '评论 rep-9' }], total: 1, pageSize: 20, nextCursor: null },
