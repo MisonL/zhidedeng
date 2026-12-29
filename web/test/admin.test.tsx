@@ -1526,14 +1526,20 @@ describe('邀请码页签', () => {
     mode = 'second';
     fireEvent.click(await screen.findByRole('button', { name: '恢复' }));
     fireEvent.click(await screen.findByRole('button', { name: '确认恢复' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: '恢复' })).toBeDisabled(), { timeout: 8000, interval: 100 });
+    // busy 判定要落在确认钮上：ConfirmButton 的触发钮 disabled={busy||open}，
+    // 展开期间它本来就禁用，判不出「busy 被旧尾巴清掉」。确认钮在 busy 时
+    // 显示「处理中…」并禁用；旧尾巴若把 busy 清了，它会变回「确认恢复」可点。
+    await waitFor(() => expect(screen.getByRole('button', { name: '处理中…' })).toBeDisabled(), { timeout: 8000, interval: 100 });
     // 上一个会话的响应现在才回来
     await act(async () => {
       first.resolve({ slug: removed.slug, restored: true });
-      await new Promise(resolve => setTimeout(resolve, 0));
+      // 给旧尾巴足够的时钟数：它的 setBusy(false) 要走完整条 promise 链才会落，
+      // 一拍 0ms 不够的话这条断言会假绿。
+      await new Promise(resolve => setTimeout(resolve, 30));
     });
     // 新动作还在途：busy 不能被旧 finally 清掉，旧文案也不能冒出来
-    expect(screen.getByRole('button', { name: '恢复' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '处理中…' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: '确认恢复' })).toBeNull();
     expect(screen.queryByText('已恢复')).toBeNull();
     await act(async () => {
       second.resolve({ slug: removed.slug, restored: true });
