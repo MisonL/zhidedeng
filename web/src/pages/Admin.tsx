@@ -296,7 +296,14 @@ export default function Admin() {
   // 才看得到刚恢复的站点，用户会以为操作没生效。
   const { stationBySlug, reload: reloadCatalog } = useCatalog();
 
-  function tailSignal() {
+  function tailSignal(generation: number) {
+    // 调用方的会话已经过期时，直接给一只已中止的信号：写不进状态，也不会把
+    // 新建的 controller 占住——下一个动作要拿到的是干净的。
+    if (sessionRef.current !== generation) {
+      const stale = new AbortController();
+      stale.abort();
+      return stale.signal;
+    }
     if (!tailAbort.current) tailAbort.current = new AbortController();
     return tailAbort.current.signal;
   }
@@ -445,8 +452,8 @@ export default function Admin() {
     setRemovedPosts(undefined);
     setPublished(undefined);
     postListsRef.current.approved = [];
-    // 操作记录也在退出时清掉：上一位看到的记录含 actor 与 IP,不该驻留到下一位
-    // 首次重取落地之前。原先这三行写在 [token, tab] 的 effect 里,等于「重进才清」,
+    // 操作记录也在退出时清掉：上一位看到的记录含 actor 与 IP，不该驻留到下一位
+    // 首次重取落地之前。原先这三行写在 [token, tab] 的 effect 里，等于「重进才清」，
     // 与文档承诺的「退出即清」不符。
     setAuditRows(undefined);
     setAuditCursor(null);
@@ -615,19 +622,26 @@ export default function Admin() {
         const tail = unsent > 0 ? `；另有 ${unsent} 条未发出` : '';
         setError(`${failed.length} 条未通过：${reasons}${tail}`);
       }
-      await load(tab, tailSignal());
+      await load(tab, tailSignal(generation));
     } catch (caught) {
       // 半途失败也要失效目录：分块是逐块提交的，前面几块已经让内容上线了。
       reloadCatalog();
+      // 这条 401 是不是「本会话的」要在下面的 load 之前判：load 自己撞 NO_TOKEN
+      // 会 reset() 推进代次，之后再判就永远判不中了。
+      const stillCurrent = sessionRef.current === generation;
       // 分块中途炸了，前面几块其实已经审过：不刷新的话列表还显示全部待审，
       // 审核员重试一次就会把「早已通过」的行报成「已审核或被新版本替代」，
       // 越重试越乱。刷新拿真实状态，失败信息另说。
-      await load(tab, tailSignal()).catch(() => undefined);
+      await load(tab, tailSignal(generation)).catch(() => undefined);
       if (caught instanceof AdminError && caught.unauthorized) {
-        // 与其余动作同法走 reset()。这不算修 bug：客户端 request() 在 401 时已经
-        // adminToken.clear()，上面那句 load 会经 NO_TOKEN 分支自己 reset()——旧写法既
-        // 不会把过期签发贴给下一位，也不会把按钮卡在禁用态（两条都实测过）。这里是把
-        // 「退出」收回本处，不依赖 load 的兜底顺序。
+        // 旧会话在途分块的迟到 401 到这里必须闭嘴：共享单凭据下，request() 的 401
+        // 会把当前密钥从 sessionStorage 一并清掉，新会话正在用的也是这把钥匙，
+        // 再 reset() 就把刚进来的新会话踢回输入态了。
+        if (!stillCurrent) return;
+        // 已知竞态（rev-b123 观察、rev-b124 确认仍成立）：同一标签页里换密钥后，
+        // 旧在途请求才返回 401——上面的代次闸挡住了尾巴的 reset，但那次 401 仍会
+        // 清掉新密钥，下一次请求才把新会话踢回输入态。根因是共享单凭据 + 客户端
+        // 全局清，本批不改行为，先如实记账。
         reset();
         setError('管理密钥无效，请重新输入');
         return;
@@ -743,7 +757,7 @@ export default function Admin() {
       reloadCatalog();
       if (!alive()) return false;
       setMessage(done);
-      await load(tab, tailSignal());
+      await load(tab, tailSignal(generation));
       return true;
     } catch (caught) {
       if (!alive()) return false;
@@ -791,7 +805,7 @@ export default function Admin() {
       // 表单清空:残留上一张的次数/日期是最常见的误签发来源。
       setInviteNote(''); setInviteMaxUses(''); setInviteExpires('');
       setMessage('已签发');
-      await load(tab, tailSignal());
+      await load(tab, tailSignal(generation));
     } catch (caught) {
       if (sessionRef.current !== generation) return;
       if (caught instanceof AdminError && caught.unauthorized) {

@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { callsTo, renderApp, stubApi } from './helpers';
 
 // 不用 vi.mock：README 的本地测试命令用 --no-isolate 跑，模块 mock 会跨文件泄漏，
@@ -8,6 +8,14 @@ import { callsTo, renderApp, stubApi } from './helpers';
 describe('注销账号的危险区域', () => {
   let fetchMock: ReturnType<typeof stubApi>;
   const assign = vi.fn();
+  const realLocation = window.location;
+
+  // --no-isolate 下 jsdom 环境跨文件复用：这里换掉的假 location 若不还原，
+  // 后面跑到的文件（如 route-split）拿到的 window.location 没有 hash 字段，
+  // 会在特定文件顺序下拿到 undefined——最难查的那种偶发红。
+  afterEach(() => {
+    Object.defineProperty(window, 'location', { configurable: true, writable: true, value: realLocation });
+  });
 
   beforeEach(() => {
     fetchMock = stubApi({

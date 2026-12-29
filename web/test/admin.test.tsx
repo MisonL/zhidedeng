@@ -1,8 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { admin, adminToken } from '../src/admin';
-import { apiError, callsTo, deferred, renderApp, stubApi } from './helpers';
-import type { StubRequest } from './helpers';
+import { apiError, callsTo, deferred, renderApp, stubApi, type StubRequest } from './helpers';
 
 const submission = {
   id: 'sub-1', kind: 'station', channel: 'feishu', originKey: 'a.example.com', batchId: 'batch-1',
@@ -1675,6 +1674,66 @@ describe('邀请码页签', () => {
     expect(screen.queryByText(/过期尾巴重取/)).toBeNull();
   });
 
+  it('旧会话在途分块的迟到 401 不许把新会话踢回输入态', async () => {
+    // 共享单凭据下，request() 撞 401 会把当前密钥从 sessionStorage 一并清掉——
+    // 新会话正在用的也是这把钥匙。过期尾巴若不判代次就 reset()，刚进来的人
+    // 会莫名被踢回解锁表单。
+    const batch = deferred<Response>();
+    stubApi({
+      'GET /api/admin/submissions': { items: [submission], total: 1 },
+      'POST /api/admin/submissions/batch-review': () => batch.promise,
+    });
+    await unlock();
+    await confirmApproveAll();
+    fireEvent.click(screen.getByRole('button', { name: '退出' }));
+    fireEvent.change(await screen.findByLabelText('管理密钥'), { target: { value: 'x'.repeat(32) } });
+    fireEvent.click(screen.getByRole('button', { name: '进入' }));
+    await screen.findByRole('heading', { name: '审核台' });
+    // 必须重进之后再让 401 落地：先拒绝的话，踢回输入态发生在重进之前，
+    // 重进照样成功，这条就测不出「新会话被过期尾巴踢走」。
+    await act(async () => {
+      // resolve 一个带状态码的 Response,而不是 reject：reject 走 fetch 异常路径，
+      // 会被包装成「网络连接失败」，401 的分支根本不会触发。
+      batch.resolve(apiError(401, 'UNAUTHENTICATED', '请先登录'));
+      await new Promise(resolve => setTimeout(resolve, 30));
+    });
+    // 新会话还站在审核台上；解锁表单与「密钥无效」都不许出现。
+    expect(screen.getByRole('heading', { name: '审核台' })).toBeInTheDocument();
+    expect(screen.queryByText('管理密钥无效，请重新输入')).toBeNull();
+    expect(screen.queryByLabelText('管理密钥')).toBeNull();
+  });
+
+  it('过期动作尾巴的重取拿不到新会话的信号', async () => {
+    // tailSignal 按代次发放：过期尾巴直接领一只已中止的信号，既写不进状态，
+    // 也不会把新建的 controller 占住（不然下一个动作要跟它共用）。
+    // 用 500 而不是 401 触发尾巴：401 会先被客户端清掉 token,尾巴的 load 死在
+    // NO_TOKEN,根本发不出网络请求，信号闸就无从考验收不收。
+    // 判别口径数「活信号的 GET」：进面板一次、重进一次，共两次；过期尾巴若是
+    // 变异稿那样领到活信号，就会多出第三次。
+    let liveCalls = 0;
+    const batch = deferred<Response>();
+    stubApi({
+      'GET /api/admin/submissions': ({ signal }: StubRequest) => {
+        if (signal?.aborted) return { items: [submission], total: 1 };
+        liveCalls += 1;
+        return { items: [submission], total: 1 };
+      },
+      'POST /api/admin/submissions/batch-review': () => batch.promise,
+    });
+    await unlock();
+    await confirmApproveAll();
+    fireEvent.click(screen.getByRole('button', { name: '退出' }));
+    await act(async () => {
+      batch.resolve(apiError(500, 'INTERNAL', '服务器开小差了'));
+      await new Promise(resolve => setTimeout(resolve, 30));
+    });
+    fireEvent.change(await screen.findByLabelText('管理密钥'), { target: { value: 'x'.repeat(32) } });
+    fireEvent.click(screen.getByRole('button', { name: '进入' }));
+    await screen.findByRole('heading', { name: '审核台' });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+    expect(liveCalls).toBe(2);
+  });
+
   it('批量审核的目录失效也不受会话闸管', async () => {
     // 批量里有内容上线，公开页的站点集就脏了——与单条动作同法，退出后补的
     // reloadCatalog() 不能被代次闸一起闸掉。
@@ -1684,8 +1743,8 @@ describe('邀请码页签', () => {
       'POST /api/admin/submissions/batch-review': () => batch.promise,
     });
     await unlock();
-    // 必须等确认弹层真正展开再往下走：不 await 的话,后面几行会在弹层出现前
-    // 就把会话切走,批量请求根本没发出去。
+    // 必须等确认弹层真正展开再往下走：不 await 的话，后面几行会在弹层出现前
+    // 就把会话切走，批量请求根本没发出去。
     await confirmApproveAll();
     const before = callsTo(fetchMock, 'GET', '/api/stations').length;
     fireEvent.click(screen.getByRole('button', { name: '退出' }));

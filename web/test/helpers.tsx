@@ -6,7 +6,7 @@ import App from '../src/App';
 import { Providers } from '../src/state';
 import { banners, makePost, me, page, rankings, station, vendors } from './fixtures';
 
-export interface StubRequest { url: URL; body: unknown }
+export interface StubRequest { url: URL; body: unknown; signal?: AbortSignal }
 type Handler = unknown | ((req: StubRequest) => unknown);
 
 export function json(data: unknown, status = 200) {
@@ -49,7 +49,7 @@ export function stubApi(routes: Record<string, Handler> = {}) {
     if (!(key in table)) return apiError(404, 'NOT_FOUND', `未桩接口 ${key}`);
     const handler = table[key];
     const body = init?.body ? JSON.parse(init.body as string) : undefined;
-    const result = await (typeof handler === 'function' ? handler({ url, body }) : handler);
+    const result = await (typeof handler === 'function' ? handler({ url, body, signal: init?.signal }) : handler);
     return result instanceof Response ? result : json(result);
   });
   vi.stubGlobal('fetch', fetchMock);
