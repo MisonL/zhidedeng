@@ -1813,6 +1813,8 @@ describe('邀请码页签', () => {
     });
     await unlock();
     fireEvent.click(await screen.findByRole('tab', { name: '举报' }));
+    // 空举报时空态在位：与上一条一起钉住「三选一」的分支语义。
+    expect(await screen.findByText('没有待处理的举报')).toBeInTheDocument();
     expect(await screen.findByText('已隐藏的评论（共 1）')).toBeInTheDocument();
     expect(screen.getByText('被误伤的评论')).toBeInTheDocument();
     // displayTime 按 Asia/Shanghai 渲染，形如 2026/11/21 08:00（00:00Z 即当地 08:00）。
@@ -1855,7 +1857,9 @@ describe('邀请码页签', () => {
     });
     await unlock();
     fireEvent.click(await screen.findByRole('tab', { name: '举报' }));
+    // P0 锁定：三元被 fragment 当文本的话，空态 p 会无条件渲染（有举报也在）。
     expect(await screen.findByText('已隐藏')).toBeInTheDocument();
+    expect(screen.queryByText('没有待处理的举报')).toBeNull();
     // 已隐藏的不再给「隐藏」。
     expect(screen.queryByRole('button', { name: '隐藏举报的评论（c-9）' })).toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: '取消隐藏举报的评论（c-9）' }));
