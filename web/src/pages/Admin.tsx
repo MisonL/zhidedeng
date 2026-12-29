@@ -693,9 +693,12 @@ export default function Admin() {
       setReportTotal(data.total);
       setReportCursor(data.nextCursor);
     } catch (caught) {
-      // 密钥在翻页途中失效（401/403）：必须和 load/act 一样退回输入态，
-      // 否则旧列表还留在屏幕上，而之后每个请求都会失败。
-      if (caught instanceof AdminError && (caught.code === 'NO_TOKEN' || caught.unauthorized)) {
+      // 密钥在翻页途中失效（401/403）：先判这条失效是不是「本会话的」——
+      // 旧会话在途翻页的迟到 401 不许把刚进来的新会话踢回输入态（共享单凭据下，
+      // request() 撞 401 会把当前密钥从 sessionStorage 一并清掉，新会话用的也是它）。
+      // 与本会话的失效则和 load/act 一样退回输入态，否则旧列表还留在屏幕上。
+      const stillCurrent = sessionRef.current === generation;
+      if (stillCurrent && caught instanceof AdminError && (caught.code === 'NO_TOKEN' || caught.unauthorized)) {
         reset();
         setError(caught.code === 'NO_TOKEN' ? '请填写管理密钥' : '管理密钥无效，请重新输入');
         return;

@@ -212,8 +212,8 @@ describe('投稿限制', () => {
 
   it('投稿门槛在 /api/me 就说清：队列满才拦，小时窗口只提示', async () => {
     // 原先只有点「提交审核」撞 429 才知道被限：用户得先把整篇填完。
-    // 队列满不会在这一轮会话里自己恢复,所以前端可以据此禁用入口；
-    // 小时窗口会随时间过去,只提示,不能让人以为再也提交不了。
+    // 队列满不会在这一轮会话里自己恢复，所以前端可以据此禁用入口；
+    // 小时窗口会随时间过去，只提示，不能让人以为再也提交不了。
     const alice = await register('alice');
     const ids: string[] = [];
     for (let index = 0; index < 20; index++) {
@@ -226,7 +226,7 @@ describe('投稿限制', () => {
     let me = await server.app.request('/api/me', { headers: { cookie: alice } });
     let body = await me.json() as CurrentUser;
     expect(body.submitQueueBlocked).toBe('待审核的投稿太多了，请等审核后再提交');
-    // 与真正抛出的那句逐字一致：两处文案分叉的话,前端提示就成了谎话。
+    // 与真正抛出的那句逐字一致：两处文案分叉的话，前端提示就成了谎话。
     const rejected = await post('/api/posts', newPost('超额'), '203.0.113.4', alice);
     expect(rejected.status).toBe(429);
     expect(((await rejected.json()) as { error: { message: string } }).error.message).toBe(body.submitQueueBlocked);

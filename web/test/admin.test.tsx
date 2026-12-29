@@ -1692,7 +1692,7 @@ describe('邀请码页签', () => {
     // 必须重进之后再让 401 落地：先拒绝的话，踢回输入态发生在重进之前，
     // 重进照样成功，这条就测不出「新会话被过期尾巴踢走」。
     await act(async () => {
-      // resolve 一个带状态码的 Response,而不是 reject：reject 走 fetch 异常路径，
+      // resolve 一个带状态码的 Response，而不是 reject：reject 走 fetch 异常路径，
       // 会被包装成「网络连接失败」，401 的分支根本不会触发。
       batch.resolve(apiError(401, 'UNAUTHENTICATED', '请先登录'));
       await new Promise(resolve => setTimeout(resolve, 30));
@@ -1706,8 +1706,8 @@ describe('邀请码页签', () => {
   it('过期动作尾巴的重取拿不到新会话的信号', async () => {
     // tailSignal 按代次发放：过期尾巴直接领一只已中止的信号，既写不进状态，
     // 也不会把新建的 controller 占住（不然下一个动作要跟它共用）。
-    // 用 500 而不是 401 触发尾巴：401 会先被客户端清掉 token,尾巴的 load 死在
-    // NO_TOKEN,根本发不出网络请求，信号闸就无从考验收不收。
+    // 用 500 而不是 401 触发尾巴：401 会先被客户端清掉 token，尾巴的 load 死在
+    // NO_TOKEN，根本发不出网络请求，信号闸就无从考验收不收。
     // 判别口径数「活信号的 GET」：进面板一次、重进一次，共两次；过期尾巴若是
     // 变异稿那样领到活信号，就会多出第三次。
     let liveCalls = 0;
@@ -1732,6 +1732,32 @@ describe('邀请码页签', () => {
     await screen.findByRole('heading', { name: '审核台' });
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
     expect(liveCalls).toBe(2);
+  });
+
+  it('举报翻页的迟到 401 不许把新会话踢回输入态', async () => {
+    // loadMoreReports 的 401 分支原先不判代次就 reset：共享单凭据下，旧会话
+    // 在途翻页的迟到 401 会把刚进来的新会话一起踢回解锁表单。
+    const page2 = deferred<Response>();
+    stubApi({
+      'GET /api/admin/reports': ({ url }: StubRequest) => (
+        url.searchParams.get('cursor') ? page2.promise
+          : { items: [{ id: 'rep-1', targetType: 'comment', targetId: 'c-1', reporterHandle: 'demo-pedal', reason: '理由 rep-1', detail: null, status: 'open', createdAt: '2026-11-20T00:00:00.000Z', handledAt: null, targetAlive: true, targetLabel: '评论 rep-1' }], total: 1, pageSize: 20, nextCursor: 'r2' }
+      ),
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: '举报' }));
+    fireEvent.click(await screen.findByRole('button', { name: /加载更多/ }));
+    fireEvent.click(screen.getByRole('button', { name: '退出' }));
+    fireEvent.change(await screen.findByLabelText('管理密钥'), { target: { value: 'x'.repeat(32) } });
+    fireEvent.click(screen.getByRole('button', { name: '进入' }));
+    await screen.findByRole('heading', { name: '审核台' });
+    await act(async () => {
+      page2.resolve(apiError(401, 'UNAUTHENTICATED', '请先登录'));
+      await new Promise(resolve => setTimeout(resolve, 30));
+    });
+    expect(screen.getByRole('heading', { name: '审核台' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('管理密钥')).toBeNull();
+    expect(screen.queryByText('管理密钥无效，请重新输入')).toBeNull();
   });
 
   it('批量审核的目录失效也不受会话闸管', async () => {
