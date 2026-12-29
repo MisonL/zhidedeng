@@ -394,10 +394,78 @@ export function setAccountDisabled(store: Store, handle: string, disabled: boole
   });
 }
 
-export function setCommentHidden(store: Store, id: string, hidden: boolean) {
+export function setCommentHidden(store: Store, id: string, hidden: boolean, now: () => Date) {
   if (!store.db.prepare('SELECT 1 FROM comments WHERE id = ?').get(id)) throw new ApiError(404, 'NOT_FOUND', '评论不存在');
-  store.db.prepare('UPDATE comments SET hidden = ? WHERE id = ?').run(hidden ? 1 : 0, id);
+  // hiddenAt 让「已隐藏列表」有排序键与可见的处理时间；取消隐藏时清空，
+  // 列表随之不再出现这一条。
+  store.db.prepare('UPDATE comments SET hidden = ?, hiddenAt = ? WHERE id = ?')
+    .run(hidden ? 1 : 0, hidden ? now().toISOString() : null, id);
   return { id, hidden };
+}
+
+/** 已隐藏的评论行。「取消隐藏」的入口靠它：举报处置掉之后，误伤的仍能从这里救回。 */
+export interface HiddenCommentRow {
+  id: string;
+  targetType: 'post' | 'station';
+  targetId: string;
+  /** 所属文章标题 / 站点名（与举报列表同口径）。 */
+  targetLabel: string;
+  /** 正文前 40 字（与举报列表同口径）。 */
+  content: string;
+  /** 隐藏的时刻；取消隐藏即从列表消失。 */
+  hiddenAt: string;
+}
+
+export interface HiddenCommentPage {
+  items: HiddenCommentRow[];
+  total: number;
+  pageSize: number;
+  /** 下一页的游标；null 表示没有更多。 */
+  nextCursor: string | null;
+}
+
+/** 已隐藏的评论列表。单页游标分页与 reports 同法（hiddenAt|rowid 定位）。 */
+export function listHiddenComments(store: Store, pageSize = 20, cursor?: string | null): HiddenCommentPage {
+  const visible = 'hidden = 1 AND deletedAt IS NULL';
+  const total = Number((store.db.prepare(`SELECT count(*) AS count FROM comments WHERE ${visible}`).get() as { count: number }).count);
+  const after = parseCursor(cursor);
+  const rows = (after === null
+    ? store.db.prepare(
+      `SELECT rowid, id, targetType, targetId, content, hiddenAt FROM comments WHERE ${visible} ORDER BY hiddenAt DESC, rowid DESC LIMIT ?`,
+    ).all(pageSize)
+    : store.db.prepare(
+      `SELECT rowid, id, targetType, targetId, content, hiddenAt FROM comments WHERE ${visible} AND (hiddenAt < ? OR (hiddenAt = ? AND rowid < ?)) ORDER BY hiddenAt DESC, rowid DESC LIMIT ?`,
+    ).all(after.createdAt, after.createdAt, after.rowid, pageSize)) as unknown as Array<{
+      rowid: number; id: string; targetType: 'post' | 'station'; targetId: string; content: string; hiddenAt: string | null;
+    }>;
+
+  // 所属对象的标题一次查完（与 listReports 的 entities IN 同法）。
+  const idsOf = (type: string) => [...new Set(rows.filter(row => row.targetType === type).map(row => row.targetId))];
+  const entityIds = [...idsOf('post'), ...idsOf('station')];
+  const labels = new Map<string, string>();
+  if (entityIds.length > 0) {
+    const inList = entityIds.map(() => '?').join(', ');
+    const found = store.db.prepare(
+      `SELECT kind, id, data FROM entities WHERE kind IN ('post','station') AND id IN (${inList})`,
+    ).all(...entityIds) as Array<{ kind: string; id: string; data: string }>;
+    for (const row of found) {
+      const data = JSON.parse(row.data) as { title?: string; name?: string };
+      labels.set(`${row.kind}:${row.id}`, (row.kind === 'post' ? data.title : data.name) ?? row.id);
+    }
+  }
+  const items = rows.map(({ rowid: _rowid, ...row }) => ({
+    ...row,
+    hiddenAt: row.hiddenAt ?? '',
+    targetLabel: labels.get(`${row.targetType}:${row.targetId}`) ?? row.targetId,
+    content: row.content.slice(0, 40),
+  }));
+  const last = rows.at(-1);
+  return {
+    items,
+    total,
+    pageSize,
+    nextCursor: rows.length < pageSize || last === undefined ? null : `${last.hiddenAt ?? ''}|${last.rowid}`,
+  };
 }
 
 /** 举报的展示行。管理台一次看一条，同时带出被举报对象是否还在线。 */

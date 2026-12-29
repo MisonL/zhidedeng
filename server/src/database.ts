@@ -53,6 +53,8 @@ export const SCHEMA = `
     id TEXT PRIMARY KEY, userHandle TEXT NOT NULL, targetType TEXT NOT NULL CHECK(targetType IN ('post','station')),
     targetId TEXT NOT NULL, content TEXT NOT NULL, parentId TEXT REFERENCES comments(id), createdAt TEXT NOT NULL,
     hidden INTEGER NOT NULL DEFAULT 0,
+    -- 隐藏的时刻（取消隐藏时清空）。举报处置掉之后，已隐藏列表要按它排序展示。
+    hiddenAt TEXT,
     -- 作者自删。有别人回复时不能物理删（会连带删掉别人的话，也会撞 parentId 外键），
     -- 于是正文清空、留一行墓碑。deletedAt 只被「这条是不是墓碑」用到。
     deletedAt TEXT
@@ -487,6 +489,7 @@ export function ensureCommentColumns(store: Store) {
   if (!table) return;
   store.transaction(() => {
     ensureColumn(store.db, 'deletedAt', 'TEXT', 'comments');
+    ensureColumn(store.db, 'hiddenAt', 'TEXT', 'comments');
   });
 }
 

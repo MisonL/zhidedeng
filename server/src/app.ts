@@ -19,7 +19,7 @@ import type { Store } from './database.ts';
 import { Service, isReservedNickname, normalizeNickname } from './service.ts';
 import { ApiError, isDatabaseBusyError } from './errors.ts';
 import { createInviteCode, INVITE_LIST_LIMIT, listInviteCodes, revokeInviteCode } from './invite-codes.ts';
-import { adjustTokens, auditAdmin, listAudit, listDeletedAccounts, listPosts, revertRevision, revertStation, listReports, resolveReport, restoreAccount, restorePost, reviewPost, setAccountDisabled, setCommentHidden, withdrawPost } from './moderation.ts';
+import { adjustTokens, auditAdmin, listAudit, listDeletedAccounts, listHiddenComments, listPosts, revertRevision, revertStation, listReports, resolveReport, restoreAccount, restorePost, reviewPost, setAccountDisabled, setCommentHidden, withdrawPost } from './moderation.ts';
 import { autoApproveEnabled, FEISHU_DUPLICATE_LIMIT, enqueueBatch, enqueueSubmission, listSubmissions, reviewSubmission, setAutoApprove, submissionBatchReviewSchema, submissionBatchSchema, submissionQuerySchema, submissionReviewSchema, submissionState } from './submissions.ts';
 
 /**
@@ -863,9 +863,13 @@ function orderByMaterializeDependency(store: Store, ids: string[]): string[] {
     audit(c, 'account.disable', c.req.param('handle'), { disabled });
     return c.json(result);
   });
+  // 已隐藏的评论列表：「取消隐藏」的入口。挂在 hide 路由旁，因为两者是同一件事的两半。
+  app.get('/api/admin/comments/hidden', c => {
+    return c.json(listHiddenComments(store, clampInt(c.req.query('pageSize'), 20, 1, 50), c.req.query('cursor') ?? null));
+  });
   app.post('/api/admin/comments/:id/hide', async c => {
     const { hidden } = z.strictObject({ hidden: z.boolean() }).parse(await c.req.json());
-    const result = setCommentHidden(store, c.req.param('id'), hidden);
+    const result = setCommentHidden(store, c.req.param('id'), hidden, now);
     audit(c, 'comment.hide', c.req.param('id'), { hidden });
     return c.json(result);
   });

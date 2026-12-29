@@ -1771,6 +1771,31 @@ describe('邀请码页签', () => {
     expect(screen.queryByText('管理密钥无效，请重新输入')).toBeNull();
   });
 
+  it('已隐藏的评论在举报页签下单独列出，可两步救回', async () => {
+    // 举报处置掉之后，误隐藏的评论没有别的出口——这个列表就是救回入口。
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/reports': { items: [], total: 0, pageSize: 20, nextCursor: null },
+      'GET /api/admin/comments/hidden': { items: [{ id: 'c-7', targetType: 'station', targetId: 'whale-demo', targetLabel: '大肥鱼试验站', content: '被误伤的评论', hiddenAt: '2026-11-21T00:00:00.000Z' }], total: 1, pageSize: 20, nextCursor: null },
+      'POST /api/admin/comments/c-7/hide': { id: 'c-7', hidden: false },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: '举报' }));
+    expect(await screen.findByText('已隐藏的评论（1）')).toBeInTheDocument();
+    expect(screen.getByText('被误伤的评论')).toBeInTheDocument();
+    // displayTime 按 Asia/Shanghai 渲染：00:00Z 即当地 08:00。
+    // displayTime 按 Asia/Shanghai 渲染，形如 2026/11/21 08:00（00:00Z 即当地 08:00）。
+    expect(screen.getByText(/隐藏于 2026\/11\/21 08:00/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '取消隐藏评论（c-7）' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认取消隐藏' }));
+    expect(await screen.findByText('已取消隐藏')).toBeInTheDocument();
+    const calls = callsTo(fetchMock, 'POST', '/api/admin/comments/c-7/hide');
+    expect(calls[0].body).toEqual({ hidden: false });
+    // 成功后本地移除：列表标题与该行都消失。
+    await waitFor(() => expect(screen.queryByText('已隐藏的评论（1）')).toBeNull());
+    expect(screen.queryByText('被误伤的评论')).toBeNull();
+  });
+
   it('已隐藏的评论在举报上标出来，可两步取消隐藏', async () => {
     // 隐藏之后没有任何可见状态的话，审核员会把同一举报再处置一遍；
     // 「取消隐藏」让误隐藏可从界面救回（公开内容重新可见，两步确认）。

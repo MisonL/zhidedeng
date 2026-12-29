@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { feishuHostnameKey } from '@zhidedeng/shared';
 import type { Station, SubmissionRecord } from '@zhidedeng/shared';
 import { admin, adminOperator, adminToken, AdminError } from '../admin';
-import type { AdminAuditRow, AdminDeletedAccount, AdminInviteCode, AdminPostRow, AdminReport, RemovedPost, RemovedStation, RevertibleStation } from '../admin';
+import type { AdminAuditRow, AdminDeletedAccount, AdminHiddenComment, AdminInviteCode, AdminPostRow, AdminReport, RemovedPost, RemovedStation, RevertibleStation } from '../admin';
 import { displayTime } from '../format';
 import { Skeleton } from '../components/AsyncView';
 import ConfirmButton from '../components/ConfirmButton';
@@ -256,6 +256,8 @@ export default function Admin() {
   const [postTotals, setPostTotals] = useState<{ pending: number; approved: number }>({ pending: 0, approved: 0 });
   const [postPages, setPostPages] = useState<{ pending: number; approved: number }>({ pending: 1, approved: 1 });
   const [reports, setReports] = useState<AdminReport[]>();
+  // 已隐藏的评论：取消隐藏的入口（举报处置掉之后，误伤的仍能从这里救回）。
+  const [hiddenComments, setHiddenComments] = useState<AdminHiddenComment[]>();
   // 举报是唯一会无限增长的列表，必须分页。用**游标**而不是页码：
   // offset 在「翻页期间有人新提交举报」时会重复上一条、并永久漏掉真正该出现的那条。
   const [reportTotal, setReportTotal] = useState(0);
@@ -389,6 +391,9 @@ export default function Admin() {
           setReportTotal(data.total);
           setReportCursor(data.nextCursor);
         }
+        // 已隐藏列表与举报同源同屏：隐藏的入口在举报卡上，出口也该在同处。
+        const hidden = await admin.listHiddenComments(signal);
+        if (!signal?.aborted) setHiddenComments(hidden.items);
       }
     } catch (caught) {
       if (signal?.aborted) return;
@@ -1442,6 +1447,7 @@ export default function Admin() {
       )}
 
       {tab === 'reports' && (
+        <>
         reports === undefined ? <Skeleton /> : openReports.length === 0
           ? <p className="state">没有待处理的举报</p>
           : (
@@ -1537,7 +1543,41 @@ export default function Admin() {
                 </li>
               )}
             </ul>
-          )
+
+          {hiddenComments !== undefined && hiddenComments.length > 0 && (
+            <>
+              <h2 className="section-title">已隐藏的评论（{hiddenComments.length}）</h2>
+              {/* 举报处置掉之后，误隐藏的评论没有别的出口——这里按隐藏时间列出，
+                  取消隐藏＝重新公开，与其他发布类动作一样两步确认。 */}
+              <ul className="card-list">
+                {hiddenComments.map(hc => (
+                  <li key={hc.id}>
+                    <p>{hc.content}</p>
+                    <p className="hint">
+                      {TARGET_LABEL[hc.targetType]}：{hc.targetLabel}　隐藏于 {displayTime(hc.hiddenAt)}
+                    </p>
+                    <div className="tags">
+                      <ConfirmButton
+                        label="取消隐藏" busy={busy}
+                        ariaLabel={`取消隐藏评论（${hc.id}）`}
+                        description="把这条评论恢复为公开？恢复后立刻对读者可见。"
+                        confirmLabel="确认取消隐藏"
+                        onConfirm={async () => {
+                          const generation = sessionRef.current;
+                          await act(() => admin.hideComment(hc.id, false), '已取消隐藏');
+                          // 本地同步移除：act 的尾巴重取只刷新举报，不刷这份列表。
+                          if (sessionRef.current === generation) {
+                            setHiddenComments(current => (current ?? []).filter(item => item.id !== hc.id));
+                          }
+                        }}
+                      />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </>
       )}
 
       {tab === 'accounts' && (

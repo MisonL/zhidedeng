@@ -1105,6 +1105,27 @@ describe('举报最小闭环', () => {
     expect((await read()).targetAlive).toBe(true);
   });
 
+  it('已隐藏评论列表：隐藏后出现并带 hiddenAt，取消隐藏即消失；删除的评论不出现', async () => {
+    // 取消隐藏的入口靠这个列表：举报处置掉之后，误伤的评论仍要能从这里救回。
+    const a = await account('alice');
+    const target = { targetType: 'station', targetId: 'whale-demo' };
+    const comment = await (await a.call('POST', '/api/comments', { ...target, content: '被误伤的评论' })).json() as Comment;
+    const gone = await (await a.call('POST', '/api/comments', { ...target, content: '作者自删的评论' })).json() as Comment;
+    expect((await admin(`/api/admin/comments/${gone.id}/hide`, { hidden: true })).status).toBe(200);
+    await a.call('DELETE', `/api/comments/${gone.id}`);
+    expect((await admin(`/api/admin/comments/${comment.id}/hide`, { hidden: true })).status).toBe(200);
+
+    const list = await (await server.app.request('/api/admin/comments/hidden', { headers: bearer })).json() as { items: Array<{ id: string; targetType: string; targetId: string; targetLabel: string; content: string; hiddenAt: string }>; total: number };
+    expect(list.total).toBe(1);
+    expect(list.items[0]).toMatchObject({ id: comment.id, targetType: 'station', targetId: 'whale-demo', targetLabel: '虚构·大肥鱼试验站', content: '被误伤的评论' });
+    expect(list.items[0].hiddenAt).toBeTruthy();
+
+    expect((await admin(`/api/admin/comments/${comment.id}/hide`, { hidden: false })).status).toBe(200);
+    const after = await (await server.app.request('/api/admin/comments/hidden', { headers: bearer })).json() as { items: unknown[]; total: number };
+    expect(after.total).toBe(0);
+    expect(after.items).toHaveLength(0);
+  });
+
   it('管理台看到举报列表，处置后从 open 里消失', async () => {
     const a = await account('alice');
     const b = await account('bobby');

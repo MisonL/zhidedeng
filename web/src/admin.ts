@@ -142,6 +142,17 @@ export interface AdminDeletedAccount {
   postCount: number;
 }
 
+export interface AdminHiddenComment {
+  id: string;
+  targetType: 'post' | 'station';
+  targetId: string;
+  targetLabel: string;
+  /** 正文前 40 字（与举报列表同口径）。 */
+  content: string;
+  /** 隐藏的时刻；取消隐藏即从列表消失。 */
+  hiddenAt: string;
+}
+
 export interface AdminReport {
   id: string;
   targetType: 'post' | 'station' | 'comment';
@@ -288,6 +299,10 @@ export const admin = {
   hideComment: (id: string, hidden: boolean) =>
     request<{ id: string; hidden: boolean }>(`/api/admin/comments/${encodeURIComponent(id)}/hide`, { method: 'POST', body: { hidden } }),
   // 撤销最近一次站点投稿上线：整包替换不可逆，误批会删掉报价历史。
+  listHiddenComments: (signal?: AbortSignal) =>
+    request<{ items: AdminHiddenComment[]; total: number; pageSize: number; nextCursor: string | null }>(
+      '/api/admin/comments/hidden', { signal },
+    ),
   revertStation: (slug: string) =>
     request<{ slug: string; restoredName: string; offerCount: number }>(`/api/admin/stations/${encodeURIComponent(slug)}/revert`, { method: 'POST' }),
   // 撤销最近一次编辑上线：误批之后退回上一版，而不是只能下架。

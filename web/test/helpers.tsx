@@ -38,6 +38,8 @@ const defaults: Record<string, Handler> = {
   'GET /api/posts': page([makePost('p1'), makePost('p2')]),
   'GET /api/comments': page([]),
   'GET /api/rankings': ({ url }: StubRequest) => rankings(url.searchParams.get('tab') as 'model'),
+  // 举报页签的「已隐藏的评论」小节：默认空列表，用例按需覆盖。
+  'GET /api/admin/comments/hidden': { items: [], total: 0, pageSize: 20, nextCursor: null },
 };
 
 /** 用路由表替换全局 fetch；处理器可返回数据、Response、或 Promise。 */
