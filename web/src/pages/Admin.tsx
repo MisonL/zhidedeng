@@ -1452,12 +1452,25 @@ export default function Admin() {
                     <span className="tag">{TARGET_LABEL[report.targetType]}</span>
                     <span className="tag">{report.reporterHandle}</span>
                     {/* 举报的是评论时，最小处置是隐藏这条评论；原来只能下架
-                        整篇文章，处罚比问题本身重得多。 */}
-                    {report.targetType === 'comment' && (
+                        整篇文章，处罚比问题本身重得多。已隐藏的不再给「隐藏」，
+                        改给「取消隐藏」——公开内容重新可见，同样两步确认。 */}
+                    {report.targetType === 'comment' && report.targetHidden === true && (
+                      <>
+                        <span className="tag">已隐藏</span>
+                        <ConfirmButton
+                          label="取消隐藏" busy={busy}
+                          ariaLabel={`取消隐藏举报的评论（${report.targetId}）`}
+                          description={`把评论「${report.targetLabel}…」恢复为公开？恢复后立刻对读者可见。`}
+                          confirmLabel="确认取消隐藏"
+                          onConfirm={async () => { await act(() => admin.hideComment(report.targetId, false), '已取消隐藏'); }}
+                        />
+                      </>
+                    )}
+                    {report.targetType === 'comment' && report.targetHidden !== true && (
                       <ConfirmButton
                         label="隐藏评论" tone="red" busy={busy}
                         ariaLabel={`隐藏举报的评论（${report.targetId}）`}
-                        description="这条评论会立刻从详情页消失。界面上暂时没有「取消隐藏」的入口，恢复要走管理接口。确认？"
+                        description="这条评论会立刻从详情页消失。可在同一条举报上「取消隐藏」。确认？"
                         confirmLabel="确认隐藏"
                         onConfirm={async () => { await act(() => admin.hideComment(report.targetId, true), '已隐藏这条评论'); }}
                       />

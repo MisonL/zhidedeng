@@ -153,7 +153,9 @@ export interface AdminReport {
   createdAt: string;
   handledAt: string | null;
   targetAlive: boolean;
-  targetLabel: string;
+
+  /** 被举报的评论当前是否被隐藏。仅评论目标有值，其余为 null。 */
+  targetHidden: boolean | null;  targetLabel: string;
   /** 举报那一刻文章是第几版；与 currentVersion 不同说明内容已经改过。 */
   targetVersion: number | null;
   currentVersion: number | null;

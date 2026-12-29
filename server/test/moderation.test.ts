@@ -1078,6 +1078,33 @@ describe('举报最小闭环', () => {
     expect((await anonymous.call('POST', '/api/reports', { targetType: 'post', targetId: post.id, reason: 'x' })).status).toBe(401);
   });
 
+  it('评论举报带 targetHidden：隐藏后变 true，取消隐藏变回 false', async () => {
+    // 界面上「取消隐藏」入口靠这个字段：隐藏之后不标出来，同一举报会被重复处置。
+    const a = await account('alice');
+    const b = await account('bobby');
+    const target = { targetType: 'station', targetId: 'whale-demo' };
+    const comment = await (await a.call('POST', '/api/comments', { ...target, content: '被举报的评论' })).json() as Comment;
+    // 不能举报自己的评论：举报人得是另一个人。
+    const created = await b.call('POST', '/api/reports', { targetType: 'comment', targetId: comment.id, reason: '辱骂' });
+    expect(created.status).toBe(200);
+    const { id: reportId } = await created.json() as { id: string };
+    type Row = { id: string; targetHidden: boolean | null; targetAlive: boolean };
+    const read = async () => {
+      const list = await (await server.app.request('/api/admin/reports', { headers: bearer })).json() as { items: Row[] };
+      return list.items.find(item => item.id === reportId)!;
+    };
+    expect((await read()).targetHidden).toBe(false);
+    expect((await read()).targetAlive).toBe(true);
+
+    await admin(`/api/admin/comments/${comment.id}/hide`, { hidden: true });
+    expect((await read()).targetHidden).toBe(true);
+    expect((await read()).targetAlive).toBe(false);
+
+    await admin(`/api/admin/comments/${comment.id}/hide`, { hidden: false });
+    expect((await read()).targetHidden).toBe(false);
+    expect((await read()).targetAlive).toBe(true);
+  });
+
   it('管理台看到举报列表，处置后从 open 里消失', async () => {
     const a = await account('alice');
     const b = await account('bobby');

@@ -1771,6 +1771,27 @@ describe('邀请码页签', () => {
     expect(screen.queryByText('管理密钥无效，请重新输入')).toBeNull();
   });
 
+  it('已隐藏的评论在举报上标出来，可两步取消隐藏', async () => {
+    // 隐藏之后没有任何可见状态的话，审核员会把同一举报再处置一遍；
+    // 「取消隐藏」让误隐藏可从界面救回（公开内容重新可见，两步确认）。
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/reports': { items: [{ id: 'rep-8', targetType: 'comment', targetId: 'c-9', reporterHandle: 'demo-pedal', reason: '理由 rep-8', detail: null, status: 'open', createdAt: '2026-11-20T00:00:00.000Z', handledAt: null, targetAlive: false, targetHidden: true, targetLabel: '被误伤的评论' }], total: 1, pageSize: 20, nextCursor: null },
+      'POST /api/admin/comments/c-9/hide': { id: 'c-9', hidden: false },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: '举报' }));
+    expect(await screen.findByText('已隐藏')).toBeInTheDocument();
+    // 已隐藏的不再给「隐藏」。
+    expect(screen.queryByRole('button', { name: '隐藏举报的评论（c-9）' })).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: '取消隐藏举报的评论（c-9）' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认取消隐藏' }));
+    expect(await screen.findByText('已取消隐藏')).toBeInTheDocument();
+    const calls = callsTo(fetchMock, 'POST', '/api/admin/comments/c-9/hide');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].body).toEqual({ hidden: false });
+  });
+
   it('隐藏评论走两步确认：第一击不发请求，取消不隐藏', async () => {
     // 隐藏评论让公开内容立刻消失，而且界面上没有「取消隐藏」的入口——
     // 这种动作不能是单击。

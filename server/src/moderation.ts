@@ -413,6 +413,8 @@ export interface ReportRow {
   handledAt: string | null;
   /** 被举报对象当前是否仍然可见。已下架的再处理一次没有意义。 */
   targetAlive: boolean;
+  /** 被举报的评论当前是否被隐藏。仅评论目标有值，其余为 null。 */
+  targetHidden: boolean | null;
   /** 展示用的一句摘要（文章标题/站点名/评论正文前 40 字）。 */
   targetLabel: string;
   /**
@@ -475,7 +477,8 @@ export function listReports(
   const inList = (ids: readonly string[]) => ids.map(() => '?').join(', ');
 
   // post 与 station 都是 entities 里的行，一次查完两种 kind。
-  const entityInfo = new Map<string, { alive: boolean; label: string; version: number | null }>();
+  // hidden 恒为 false：post/station 没有隐藏态（它们走 removedAt）。两把 Map 同型，映射处才不用收窄。
+  const entityInfo = new Map<string, { alive: boolean; hidden: boolean; label: string; version: number | null }>();
   const entityIds = [...postIds, ...stationIds];
   if (entityIds.length > 0) {
     const found = store.db.prepare(
@@ -485,6 +488,7 @@ export function listReports(
       const data = JSON.parse(row.data) as { title?: string; name?: string; contentVersion?: number };
       entityInfo.set(`${row.kind}:${row.id}`, {
         alive: row.removedAt === null,
+        hidden: false,
         label: (row.kind === 'post' ? data.title : data.name) ?? row.id,
         // 当前是第几版：举报如果对着旧版提的，审核员得知道「现在看到的已经不是
         // 被举报的那一版」，否则会按新版内容下判断。
@@ -492,7 +496,7 @@ export function listReports(
       });
     }
   }
-  const commentInfo = new Map<string, { alive: boolean; label: string; version: number | null }>();
+  const commentInfo = new Map<string, { alive: boolean; hidden: boolean; label: string; version: number | null }>();
   if (commentIds.length > 0) {
     const found = store.db.prepare(
       `SELECT id, content, hidden, deletedAt FROM comments WHERE id IN (${inList(commentIds)})`,
@@ -500,6 +504,7 @@ export function listReports(
     for (const comment of found) {
       commentInfo.set(comment.id, {
         alive: comment.hidden === 0 && comment.deletedAt === null,
+        hidden: comment.hidden === 1,
         label: comment.content.slice(0, 40) || '（已删除的评论）',
         version: null,
       });
@@ -514,6 +519,8 @@ export function listReports(
     // 让审核员一眼看出这是个已经消失的对象。
     return {
       ...row, targetAlive: info?.alive ?? false, targetLabel: info?.label ?? row.targetId,
+      // 评论目标才带隐藏态；其余为 null，前端据此不渲染「取消隐藏」。
+      targetHidden: row.targetType === 'comment' ? (info?.hidden ?? false) : null,
       targetVersion: row.targetVersion ?? null,
       // 举报时是第 N 版、现在第 M 版：两者不同说明内容已经改过。
       currentVersion: info?.version ?? null,
