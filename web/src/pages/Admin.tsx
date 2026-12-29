@@ -211,6 +211,11 @@ export default function Admin() {
    * 上一会话的翻页响应照样会落进新列表（实测 20 条变 40 条）。
    */
   const sessionRef = useRef(0);
+  // 动作尾巴里的 load(tab) 不带 signal 时，代次闸只挡得住「发起」——已在途的那次
+  // 仍会落地写进新会话。给它一只随退出中止的 controller，承诺才是真的。
+  // 同一会话内复用同一只（不逐次中止），否则连续两个动作会把前一个的重取掐成
+  // 「请求已取消」的错误横幅。
+  const tailAbort = useRef<AbortController | null>(null);
   const [draft, setDraft] = useState('');
   const [tab, setTab] = useState<Tab>('submissions');
   const [submissions, setSubmissions] = useState<SubmissionRecord[]>();
@@ -290,6 +295,11 @@ export default function Admin() {
   // reload 用来在恢复/下架/审核通过后失效目录缓存：否则公开页要手动刷新浏览器
   // 才看得到刚恢复的站点，用户会以为操作没生效。
   const { stationBySlug, reload: reloadCatalog } = useCatalog();
+
+  function tailSignal() {
+    if (!tailAbort.current) tailAbort.current = new AbortController();
+    return tailAbort.current.signal;
+  }
 
   async function load(active: string, signal?: AbortSignal) {
     // 不在这里清错误：调用方可能刚设好一条操作结果，清掉就等于把它吞了。
@@ -401,9 +411,6 @@ export default function Admin() {
     setRemovedPosts(undefined);
     setPublished(undefined);
     postListsRef.current.approved = [];
-    setAuditRows(undefined);
-    setAuditCursor(null);
-    setMoreAudit(false);
     setInvites(undefined);
     invitesRef.current = undefined;
     setInviteTotal(0);
@@ -425,6 +432,9 @@ export default function Admin() {
   /** 退出或密钥失效时把内存里的列表也清掉，不留残留数据。 */
   function reset() {
     sessionRef.current += 1;
+    // 在途的尾巴重取一并中止；下一次动作再建新的 controller。
+    tailAbort.current?.abort();
+    tailAbort.current = null;
     setToken('');
     setSubmissions(undefined);
     setPendingTotal(undefined);
@@ -435,6 +445,12 @@ export default function Admin() {
     setRemovedPosts(undefined);
     setPublished(undefined);
     postListsRef.current.approved = [];
+    // 操作记录也在退出时清掉：上一位看到的记录含 actor 与 IP,不该驻留到下一位
+    // 首次重取落地之前。原先这三行写在 [token, tab] 的 effect 里,等于「重进才清」,
+    // 与文档承诺的「退出即清」不符。
+    setAuditRows(undefined);
+    setAuditCursor(null);
+    setMoreAudit(false);
     setError(undefined);
     setMessage(undefined);
     // 翻页/处置类在途动作的 finally 按代次设闸（过期响应不再动状态），所以 busy
@@ -575,9 +591,12 @@ export default function Admin() {
       // 但也不能笼统算进「已通过」：审核员会以为这批内容都按自己看到的版本
       // 上线了。单独报出来，两者的差别对被替代的那几条是实质性的。
       // rejected 同理：那是后端写下的「已拒绝」，不是审核员点通过的。
+      // 目录失效不受会话闸管（与 act 同法）：这一批里有内容上线，公开页的站点集已经
+      // 脏了；跳过它就得等下一次成功动作或刷新才恢复。
+      reloadCatalog();
       if (sessionRef.current !== generation) {
-        // 批量在途时退出/换密钥：这一批的进度横幅、整表重取都不属于新会话。
-        // 服务端已经审掉的条目会由新会话自己的 load 反映出来，不需要这里补写。
+        // 批量在途时退出/换密钥：这一批的进度横幅不属于新会话，尾巴里的整表重取
+        // 也随 tailSignal 一起中止。服务端已审掉的条目由新会话自己的 load 反映。
         return;
       }
       const parts: string[] = [];
@@ -596,18 +615,19 @@ export default function Admin() {
         const tail = unsent > 0 ? `；另有 ${unsent} 条未发出` : '';
         setError(`${failed.length} 条未通过：${reasons}${tail}`);
       }
-      await load(tab);
-      // 审核通过会让新站/新文章上线，目录缓存必须失效。
-      reloadCatalog();
+      await load(tab, tailSignal());
     } catch (caught) {
+      // 半途失败也要失效目录：分块是逐块提交的，前面几块已经让内容上线了。
+      reloadCatalog();
       // 分块中途炸了，前面几块其实已经审过：不刷新的话列表还显示全部待审，
       // 审核员重试一次就会把「早已通过」的行报成「已审核或被新版本替代」，
       // 越重试越乱。刷新拿真实状态，失败信息另说。
-      await load(tab).catch(() => undefined);
+      await load(tab, tailSignal()).catch(() => undefined);
       if (caught instanceof AdminError && caught.unauthorized) {
-        // 与其余动作同法走 reset()。原先只 setToken('')：客户端在 401 时已清 token，
-        // 紧随其后的 load 才经 NO_TOKEN 推进代次，于是这里的 finally 判定「已过期」
-        // 不清 busy，而没人替新会话清——重进后按钮停在禁用态且无说明。
+        // 与其余动作同法走 reset()。这不算修 bug：客户端 request() 在 401 时已经
+        // adminToken.clear()，上面那句 load 会经 NO_TOKEN 分支自己 reset()——旧写法既
+        // 不会把过期签发贴给下一位，也不会把按钮卡在禁用态（两条都实测过）。这里是把
+        // 「退出」收回本处，不依赖 load 的兜底顺序。
         reset();
         setError('管理密钥无效，请重新输入');
         return;
@@ -723,7 +743,7 @@ export default function Admin() {
       reloadCatalog();
       if (!alive()) return false;
       setMessage(done);
-      await load(tab);
+      await load(tab, tailSignal());
       return true;
     } catch (caught) {
       if (!alive()) return false;
@@ -771,7 +791,7 @@ export default function Admin() {
       // 表单清空:残留上一张的次数/日期是最常见的误签发来源。
       setInviteNote(''); setInviteMaxUses(''); setInviteExpires('');
       setMessage('已签发');
-      await load(tab);
+      await load(tab, tailSignal());
     } catch (caught) {
       if (sessionRef.current !== generation) return;
       if (caught instanceof AdminError && caught.unauthorized) {
@@ -1601,6 +1621,13 @@ export default function Admin() {
                     setAuditCursor(data.nextCursor);
                   } catch (caught) {
                     if (sessionRef.current !== generation) return;
+                    // 与其余动作同法：密钥失效就直接退出，而不是停在面板上等下一次
+                    // 请求才把人踢回输入态。
+                    if (caught instanceof AdminError && (caught.code === 'NO_TOKEN' || caught.unauthorized)) {
+                      reset();
+                      setError('管理密钥无效，请重新输入');
+                      return;
+                    }
                     setError((caught as Error).message);
                   } finally {
                     if (sessionRef.current === generation) setMoreAudit(false);

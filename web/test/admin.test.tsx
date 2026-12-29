@@ -1597,10 +1597,11 @@ describe('邀请码页签', () => {
     expect(screen.queryByText(/已通过 1 条/)).toBeNull();
   });
 
-  it('批量审核撞 401 后重进，按钮不能卡在禁用态', async () => {
-    // 401 分支原先只 setToken('')：客户端在 401 时已清 token，紧随其后的 load 才经
-    // NO_TOKEN 推进代次，于是这里的 finally 判定「已过期」而不清 busy，又没人 reset
-    // ——重进后整片按钮停在禁用态且没有说明。改成 reset() 才与其余动作同法。
+  it('批量审核撞 401 后重进，会话正常结束且界面可用', async () => {
+    // 401 分支改成 reset() 与其余动作同法（rev-b123 P3-4 订正：这不算修 bug——客户端
+    // request() 在 401 时已清 token，紧随其后的 load 会经 NO_TOKEN 分支自己 reset()，
+    // 旧写法两条症状都不可达）。这条锁的是合起来的行为：单看 401 分支那行，换回旧
+    // 写法它同样绿——单点变异不红，已在 PR 正文如实登记。
     stubApi({
       'GET /api/admin/submissions': { items: [submission], total: 1 },
       'POST /api/admin/submissions/batch-review': apiError(401, 'UNAUTHENTICATED', '请先登录'),
@@ -1636,6 +1637,66 @@ describe('邀请码页签', () => {
       await new Promise(resolve => setTimeout(resolve, 20));
     });
     // 重进本身不会重取目录（Provider 没卸载），所以这里的增量只能来自 reloadCatalog。
+    expect(callsTo(fetchMock, 'GET', '/api/stations').length).toBeGreaterThan(before);
+  });
+
+  it('动作尾巴里的整表重取随退出中止，过期数据不落新会话', async () => {
+    // 代次闸挡得住「发起」，挡不住已经在途的那次 load——它不带 signal 时照样把
+    // 过期数据写进新会话。尾巴重取现在带随退出中止的 AbortSignal。
+    let submissionCalls = 0;
+    const tailLoad = deferred<unknown>();
+    stubApi({
+      'GET /api/admin/submissions': () => {
+        submissionCalls += 1;
+        // 第 1 次是进面板的 effect load；第 2 次是动作尾巴；第 3 次起是重进后的新会话。
+        if (submissionCalls === 2) return tailLoad.promise;
+        return { items: [submission], total: 1 };
+      },
+      [`POST /api/admin/submissions/${submission.id}/review`]: { id: submission.id, status: 'approved' },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('button', { name: '通过' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认通过' }));
+    await waitFor(() => expect(submissionCalls).toBe(2), { timeout: 8000, interval: 100 });
+    fireEvent.click(screen.getByRole('button', { name: '退出' }));
+    fireEvent.change(await screen.findByLabelText('管理密钥'), { target: { value: 'x'.repeat(32) } });
+    fireEvent.click(screen.getByRole('button', { name: '进入' }));
+    await screen.findByRole('heading', { name: '审核台' });
+    expect(submissionCalls).toBeGreaterThanOrEqual(3);
+    await act(async () => {
+      tailLoad.resolve({
+        items: [{ ...submission, id: 'stale-tail', payload: { ...submission.payload, name: '过期尾巴重取' } }],
+        total: 2,
+      });
+      await new Promise(resolve => setTimeout(resolve, 30));
+    });
+    // 新会话自己的重取（第 3 次）落地的是原始列表；被中止的那次不许再写。
+    expect(await screen.findByText('示例站 · https://a.example.com/')).toBeInTheDocument();
+    expect(screen.queryByText(/过期尾巴重取/)).toBeNull();
+  });
+
+  it('批量审核的目录失效也不受会话闸管', async () => {
+    // 批量里有内容上线，公开页的站点集就脏了——与单条动作同法，退出后补的
+    // reloadCatalog() 不能被代次闸一起闸掉。
+    const batch = deferred<unknown>();
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: [submission], total: 1 },
+      'POST /api/admin/submissions/batch-review': () => batch.promise,
+    });
+    await unlock();
+    // 必须等确认弹层真正展开再往下走：不 await 的话,后面几行会在弹层出现前
+    // 就把会话切走,批量请求根本没发出去。
+    await confirmApproveAll();
+    const before = callsTo(fetchMock, 'GET', '/api/stations').length;
+    fireEvent.click(screen.getByRole('button', { name: '退出' }));
+    fireEvent.change(await screen.findByLabelText('管理密钥'), { target: { value: 'x'.repeat(32) } });
+    fireEvent.click(screen.getByRole('button', { name: '进入' }));
+    await screen.findByRole('heading', { name: '审核台' });
+    await act(async () => {
+      batch.resolve({ results: [{ id: submission.id, status: 'approved' }] });
+      await new Promise(resolve => setTimeout(resolve, 30));
+    });
+    // 重进本身不重取目录（Provider 常驻），增量只能来自批量审核的失效调用。
     expect(callsTo(fetchMock, 'GET', '/api/stations').length).toBeGreaterThan(before);
   });
 
