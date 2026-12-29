@@ -1426,12 +1426,14 @@ export default function Admin() {
                     {post.authorHandle ?? '匿名'}　下架于 {displayTime(post.removedAt)}　<span className="num">{post.id}</span>
                   </p>
                   <div className="tags">
-                    <button
-                      className="btn btn-small btn-red" disabled={busy}
-                      onClick={() => act(() => admin.restorePost(post.id), '已恢复')}
-                    >
-                      恢复
-                    </button>
+                    {/* 恢复就是重新发布：内容立刻对读者可见。和下架一样给两步，
+                        防止在已下架列表里清点时手滑把还没核对完的稿子放出去。 */}
+                    <ConfirmButton
+                      label="恢复" busy={busy}
+                      description={`把《${post.title}》恢复上架？恢复后立刻对读者可见。`}
+                      confirmLabel="确认恢复"
+                      onConfirm={async () => { await act(() => admin.restorePost(post.id), '已恢复'); }}
+                    />
                   </div>
                 </li>
               ))}
@@ -1452,12 +1454,13 @@ export default function Admin() {
                     {/* 举报的是评论时，最小处置是隐藏这条评论；原来只能下架
                         整篇文章，处罚比问题本身重得多。 */}
                     {report.targetType === 'comment' && (
-                      <button
-                        className="btn btn-small btn-ghost" disabled={busy}
-                        onClick={() => act(() => admin.hideComment(report.targetId, true), '已隐藏这条评论')}
-                      >
-                        隐藏评论
-                      </button>
+                      <ConfirmButton
+                        label="隐藏评论" tone="red" busy={busy}
+                        ariaLabel={`隐藏举报的评论（${report.targetId}）`}
+                        description="这条评论会立刻从详情页消失。界面上暂时没有「取消隐藏」的入口，恢复要走管理接口。确认？"
+                        confirmLabel="确认隐藏"
+                        onConfirm={async () => { await act(() => admin.hideComment(report.targetId, true), '已隐藏这条评论'); }}
+                      />
                     )}
                     {/* 举报后文章可能又改过：不标出来，审核员会拿新版内容去判断
                         旧版的问题（甚至把已经修好的问题当成还在）。 */}
@@ -1575,12 +1578,13 @@ export default function Admin() {
                     {station.url ?? station.slug}　下架于 {displayTime(station.removedAt)}
                   </p>
                   <div className="tags">
-                    <button
-                      className="btn btn-small btn-red" disabled={busy}
-                      onClick={() => act(() => admin.restoreStation(station.slug), '已恢复')}
-                    >
-                      恢复
-                    </button>
+                    {/* 恢复站点同样是重新发布：整站立刻回到目录与检索。两步确认。 */}
+                    <ConfirmButton
+                      label="恢复" busy={busy}
+                      description={`把「${station.name}」恢复上架？恢复后整站立刻对读者可见。`}
+                      confirmLabel="确认恢复"
+                      onConfirm={async () => { await act(() => admin.restoreStation(station.slug), '已恢复'); }}
+                    />
                     {/* 站点投稿是整包替换：误批之后内容与报价都被覆盖了，「恢复」
                         只能恢复下架状态，恢复不了上一版内容。这里给撤回上一版投稿；
                         没有快照的站（例如目录导入写进来的）不显示按钮。 */}

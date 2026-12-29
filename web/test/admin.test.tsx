@@ -241,7 +241,7 @@ describe('审核台', () => {
     expect(await screen.findByText(/线上内容会被替换并立即公开/)).toBeInTheDocument();
   });
 
-  it('已下架站点可以一键恢复', async () => {
+  it('已下架站点两步确认后恢复', async () => {
     const fetchMock = stubApi({
       'GET /api/admin/submissions': { items: [], total: 0 },
       'GET /api/admin/stations/removed': { items: [removed] },
@@ -255,6 +255,7 @@ describe('审核台', () => {
     // 下架时间是排障信息，必须显示出来。
     expect(screen.getByText(/下架于/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '恢复' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认恢复' }));
     expect(await screen.findByText('已恢复')).toBeInTheDocument();
     expect(callsTo(fetchMock, 'POST', '/api/admin/stations/gone-example-com/restore')).toHaveLength(1);
   });
@@ -290,7 +291,7 @@ describe('审核台', () => {
     expect(screen.queryByRole('button', { name: '退回上次投稿前' })).not.toBeInTheDocument();
   });
 
-  it('已下架文章可以一键恢复', async () => {
+  it('已下架文章两步确认后恢复', async () => {
     // 已发布内容必须能撤回。群友来源的文章原先只能「去飞书撤销通过」，
     // 而那条路走不通——撤销后记录直接不在批次里，生成不了下架请求。
     const withdrawn = { id: 'feishu-rec1', removedAt: '2026-11-10T05:00:00.000Z' };
@@ -305,6 +306,7 @@ describe('审核台', () => {
     // 下架时间是排障信息：要能判断是哪次误操作。
     expect(screen.getByText(/下架于/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '恢复' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认恢复' }));
     expect(await screen.findByText('已恢复')).toBeInTheDocument();
     expect(callsTo(fetchMock, 'POST', '/api/admin/posts/feishu-rec1/restore')).toHaveLength(1);
   });
@@ -1515,6 +1517,7 @@ describe('邀请码页签', () => {
     await unlock();
     fireEvent.click(await screen.findByRole('tab', { name: /已下架站点/ }));
     fireEvent.click(await screen.findByRole('button', { name: '恢复' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认恢复' }));
     fireEvent.click(screen.getByRole('button', { name: '退出' }));
     fireEvent.change(await screen.findByLabelText('管理密钥'), { target: { value: 'x'.repeat(32) } });
     fireEvent.click(screen.getByRole('button', { name: '进入' }));
@@ -1522,6 +1525,7 @@ describe('邀请码页签', () => {
     fireEvent.click(screen.getByRole('tab', { name: /已下架站点/ }));
     mode = 'second';
     fireEvent.click(await screen.findByRole('button', { name: '恢复' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认恢复' }));
     await waitFor(() => expect(screen.getByRole('button', { name: '恢复' })).toBeDisabled(), { timeout: 8000, interval: 100 });
     // 上一个会话的响应现在才回来
     await act(async () => {
@@ -1626,6 +1630,7 @@ describe('邀请码页签', () => {
     await unlock();
     fireEvent.click(await screen.findByRole('tab', { name: /已下架站点/ }));
     fireEvent.click(await screen.findByRole('button', { name: '恢复' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认恢复' }));
     const before = callsTo(fetchMock, 'GET', '/api/stations').length;
     fireEvent.click(screen.getByRole('button', { name: '退出' }));
     fireEvent.change(await screen.findByLabelText('管理密钥'), { target: { value: 'x'.repeat(32) } });
@@ -1758,6 +1763,31 @@ describe('邀请码页签', () => {
     expect(screen.getByRole('heading', { name: '审核台' })).toBeInTheDocument();
     expect(screen.queryByLabelText('管理密钥')).toBeNull();
     expect(screen.queryByText('管理密钥无效，请重新输入')).toBeNull();
+  });
+
+  it('隐藏评论走两步确认：第一击不发请求，取消不隐藏', async () => {
+    // 隐藏评论让公开内容立刻消失，而且界面上没有「取消隐藏」的入口——
+    // 这种动作不能是单击。
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/reports': { items: [{ id: 'rep-9', targetType: 'comment', targetId: 'c-42', reporterHandle: 'demo-pedal', reason: '理由 rep-9', detail: null, status: 'open', createdAt: '2026-11-20T00:00:00.000Z', handledAt: null, targetAlive: true, targetLabel: '评论 rep-9' }], total: 1, pageSize: 20, nextCursor: null },
+      'POST /api/admin/comments/c-42/hide': { id: 'c-42', hidden: true },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: '举报' }));
+    const trigger = await screen.findByRole('button', { name: '隐藏举报的评论（c-42）' });
+    fireEvent.click(trigger);
+    expect(await screen.findByRole('button', { name: '确认隐藏' })).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'POST', '/api/admin/comments/c-42/hide')).toHaveLength(0);
+    // 取消：不隐藏，回退到未展开态。
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(screen.queryByRole('button', { name: '确认隐藏' })).toBeNull();
+    expect(callsTo(fetchMock, 'POST', '/api/admin/comments/c-42/hide')).toHaveLength(0);
+    // 再展开，确认后才发请求。
+    fireEvent.click(screen.getByRole('button', { name: '隐藏举报的评论（c-42）' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认隐藏' }));
+    expect(await screen.findByText('已隐藏这条评论')).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'POST', '/api/admin/comments/c-42/hide')).toHaveLength(1);
   });
 
   it('批量审核的目录失效也不受会话闸管', async () => {
