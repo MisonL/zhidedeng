@@ -3,6 +3,7 @@ import type { Comment, CurrentUser, GetMyFavoritesResponse, GetPostsResponse, Ge
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ensureCommentColumns } from '../src/database.ts';
 import { createApp, openStore } from '../src/node-app.ts';
 
 /** 测试口令用常量：username/password 相邻字面量会被 GitGuardian 当成硬编码凭据（已误报三次）。 */
@@ -1124,6 +1125,22 @@ describe('举报最小闭环', () => {
     const after = await (await server.app.request('/api/admin/comments/hidden', { headers: bearer })).json() as { items: unknown[]; total: number };
     expect(after.total).toBe(0);
     expect(after.items).toHaveLength(0);
+  });
+
+  it('升级前已隐藏的行（hiddenAt 为 NULL）在补列时回填创建时间，列表能取到', async () => {
+    // 老库的 hidden 行 hiddenAt 全是 NULL；不回填的话游标分页永远翻不到它们。
+    const a = await account('alice');
+    const target = { targetType: 'station', targetId: 'whale-demo' };
+    const comment = await (await a.call('POST', '/api/comments', { ...target, content: '升级前的旧隐藏' })).json() as Comment;
+    expect((await admin(`/api/admin/comments/${comment.id}/hide`, { hidden: true })).status).toBe(200);
+    // 模拟升级前状态：隐藏了但 hiddenAt 为空（新列还没补）。
+    const store = openStore(server.db);
+    store.db.prepare('UPDATE comments SET hiddenAt = NULL WHERE id = ?').run(comment.id);
+    ensureCommentColumns(store);
+    const list = await (await server.app.request('/api/admin/comments/hidden', { headers: bearer })).json() as { items: Array<{ id: string; hiddenAt: string }> };
+    const row = list.items.find(item => item.id === comment.id)!;
+    expect(row).toBeTruthy();
+    expect(row.hiddenAt).toBeTruthy();
   });
 
   it('管理台看到举报列表，处置后从 open 里消失', async () => {

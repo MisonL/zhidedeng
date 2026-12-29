@@ -490,6 +490,10 @@ export function ensureCommentColumns(store: Store) {
   store.transaction(() => {
     ensureColumn(store.db, 'deletedAt', 'TEXT', 'comments');
     ensureColumn(store.db, 'hiddenAt', 'TEXT', 'comments');
+    // 升级前已隐藏的行没有 hiddenAt，会让已隐藏列表的游标翻页取不到它们——
+    // 而那批行恰恰是最需要救回的。回填成评论自己的创建时间：救回场景只关心
+    // 「还有哪些被藏着」，隐藏的精确时刻不是关键信息。幂等：只在 NULL 时写。
+    store.db.prepare('UPDATE comments SET hiddenAt = createdAt WHERE hidden = 1 AND hiddenAt IS NULL').run();
   });
 }
 

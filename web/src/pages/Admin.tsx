@@ -9,6 +9,9 @@ import { Skeleton } from '../components/AsyncView';
 import ConfirmButton from '../components/ConfirmButton';
 import { useCatalog } from '../state';
 
+/** 已隐藏评论每页条数。跟服务端 /api/admin/comments/hidden 的上限（50）取满；超过的只在标题外提示。 */
+const HIDDEN_PAGE_SIZE = 50;
+
 /** 举报每页条数。跟服务端 /api/admin/reports 的上限（50）留出余量。 */
 const REPORTS_PAGE_SIZE = 20;
 
@@ -258,6 +261,7 @@ export default function Admin() {
   const [reports, setReports] = useState<AdminReport[]>();
   // 已隐藏的评论：取消隐藏的入口（举报处置掉之后，误伤的仍能从这里救回）。
   const [hiddenComments, setHiddenComments] = useState<AdminHiddenComment[]>();
+  const [hiddenTotal, setHiddenTotal] = useState(0);
   // 举报是唯一会无限增长的列表，必须分页。用**游标**而不是页码：
   // offset 在「翻页期间有人新提交举报」时会重复上一条、并永久漏掉真正该出现的那条。
   const [reportTotal, setReportTotal] = useState(0);
@@ -392,8 +396,11 @@ export default function Admin() {
           setReportCursor(data.nextCursor);
         }
         // 已隐藏列表与举报同源同屏：隐藏的入口在举报卡上，出口也该在同处。
-        const hidden = await admin.listHiddenComments(signal);
-        if (!signal?.aborted) setHiddenComments(hidden.items);
+        const hidden = await admin.listHiddenComments(signal, HIDDEN_PAGE_SIZE);
+        if (!signal?.aborted) {
+          setHiddenComments(hidden.items);
+          setHiddenTotal(hidden.total);
+        }
       }
     } catch (caught) {
       if (signal?.aborted) return;
@@ -418,6 +425,7 @@ export default function Admin() {
     setPendingTotal(undefined);
     setCappedNotice(undefined);
     setPosts(undefined);
+    setHiddenComments(undefined);
     postListsRef.current.pending = [];
     setRemoved(undefined);
     setRemovedPosts(undefined);
@@ -452,6 +460,7 @@ export default function Admin() {
     setPendingTotal(undefined);
     setCappedNotice(undefined);
     setPosts(undefined);
+    setHiddenComments(undefined);
     postListsRef.current.pending = [];
     setRemoved(undefined);
     setRemovedPosts(undefined);
@@ -1448,7 +1457,7 @@ export default function Admin() {
 
       {tab === 'reports' && (
         <>
-        reports === undefined ? <Skeleton /> : openReports.length === 0
+        {reports === undefined ? <Skeleton /> : openReports.length === 0
           ? <p className="state">没有待处理的举报</p>
           : (
             <ul className="card-list">
@@ -1543,12 +1552,17 @@ export default function Admin() {
                 </li>
               )}
             </ul>
+          )}
 
           {hiddenComments !== undefined && hiddenComments.length > 0 && (
             <>
-              <h2 className="section-title">已隐藏的评论（{hiddenComments.length}）</h2>
+              <h2 className="section-title">已隐藏的评论（共 {hiddenTotal}）</h2>
+              {hiddenTotal > hiddenComments.length && (
+                <p className="hint">仅显示最近 {hiddenComments.length} 条，更早的请走管理接口处理。</p>
+              )}
               {/* 举报处置掉之后，误隐藏的评论没有别的出口——这里按隐藏时间列出，
-                  取消隐藏＝重新公开，与其他发布类动作一样两步确认。 */}
+                  取消隐藏＝重新公开，与其他发布类动作一样两步确认。act 的尾巴
+                  重取（load('reports')）会同时刷新举报与这份列表。 */}
               <ul className="card-list">
                 {hiddenComments.map(hc => (
                   <li key={hc.id}>
@@ -1564,9 +1578,10 @@ export default function Admin() {
                         confirmLabel="确认取消隐藏"
                         onConfirm={async () => {
                           const generation = sessionRef.current;
-                          await act(() => admin.hideComment(hc.id, false), '已取消隐藏');
-                          // 本地同步移除：act 的尾巴重取只刷新举报，不刷这份列表。
-                          if (sessionRef.current === generation) {
+                          // act 返回本次是否成功：失败（网络/并发删除）时服务端还在隐藏态，
+                          // 本地不能把这一行删掉，否则救回列表撒谎到下次重取才自愈。
+                          const ok = await act(() => admin.hideComment(hc.id, false), '已取消隐藏');
+                          if (ok && sessionRef.current === generation) {
                             setHiddenComments(current => (current ?? []).filter(item => item.id !== hc.id));
                           }
                         }}

@@ -795,6 +795,38 @@ describe('审核台的批量语义', () => {
     expect(screen.queryByRole('button', { name: '确认全部通过' })).not.toBeInTheDocument();
   });
 
+  it('退出后已隐藏的评论小节一并清空，不留残留正文', async () => {
+    // hiddenComments 是管理台上唯一带着评论正文的列表：退出不清的话，
+    // 下一位审核员登录后、新数据落地前，上一位看到的正文还会先渲染出来。
+    const fetch1 = stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/reports': { items: [], total: 0, pageSize: 20, nextCursor: null },
+      'GET /api/admin/comments/hidden': { items: [{ id: 'c-7', targetType: 'station', targetId: 'whale-demo', targetLabel: '大肥鱼试验站', content: '被误伤的评论', hiddenAt: '2026-11-21T00:00:00.000Z' }], total: 1, pageSize: 20, nextCursor: null },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: '举报' }));
+    expect(await screen.findByText('被误伤的评论')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '退出' }));
+    expect(await screen.findByLabelText('管理密钥')).toBeInTheDocument();
+    expect(screen.queryByText('被误伤的评论')).not.toBeInTheDocument();
+    expect(screen.queryByText(/已隐藏的评论/)).not.toBeInTheDocument();
+    // 不能再调 unlock()：它会再 renderApp 一次，页面上就有两个「进入」按钮了。
+    // 第二个会话的桩返回空列表，且必须装在点「进入」之前——否则重登的
+    // load('reports') 会拿旧桩把同一条数据重新灌进来，测试就分不清
+    // 「驻留的旧 state」和「新数据」了。
+    const fetch2 = stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/reports': { items: [], total: 0, pageSize: 20, nextCursor: null },
+      'GET /api/admin/comments/hidden': { items: [], total: 0, pageSize: 20, nextCursor: null },
+    });
+    fireEvent.change(screen.getByLabelText('管理密钥'), { target: { value: 'x'.repeat(32) } });
+    fireEvent.click(screen.getByRole('button', { name: '进入' }));
+    await screen.findByRole('heading', { name: '审核台' });
+    // 重进后页签带计数徽标（如「举报 (0)」），用正则匹配前缀。
+    fireEvent.click(await screen.findByRole('tab', { name: /^举报/ }));
+    expect(screen.queryByText('被误伤的评论')).not.toBeInTheDocument();
+  });
+
   it('退出后清空内存里的列表，不留残留数据', async () => {
     stubApi({ 'GET /api/admin/submissions': { items: [submission], total: 1 } });
     await unlock();
@@ -1781,9 +1813,8 @@ describe('邀请码页签', () => {
     });
     await unlock();
     fireEvent.click(await screen.findByRole('tab', { name: '举报' }));
-    expect(await screen.findByText('已隐藏的评论（1）')).toBeInTheDocument();
+    expect(await screen.findByText('已隐藏的评论（共 1）')).toBeInTheDocument();
     expect(screen.getByText('被误伤的评论')).toBeInTheDocument();
-    // displayTime 按 Asia/Shanghai 渲染：00:00Z 即当地 08:00。
     // displayTime 按 Asia/Shanghai 渲染，形如 2026/11/21 08:00（00:00Z 即当地 08:00）。
     expect(screen.getByText(/隐藏于 2026\/11\/21 08:00/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '取消隐藏评论（c-7）' }));
@@ -1792,8 +1823,26 @@ describe('邀请码页签', () => {
     const calls = callsTo(fetchMock, 'POST', '/api/admin/comments/c-7/hide');
     expect(calls[0].body).toEqual({ hidden: false });
     // 成功后本地移除：列表标题与该行都消失。
-    await waitFor(() => expect(screen.queryByText('已隐藏的评论（1）')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('已隐藏的评论（共 1）')).toBeNull());
     expect(screen.queryByText('被误伤的评论')).toBeNull();
+  });
+
+  it('取消隐藏失败时本地不移除：救回列表不撒谎', async () => {
+    // 服务端还在隐藏态时把行删掉，审核员会以为已经救回——act 的布尔返回值要接住。
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/reports': { items: [], total: 0, pageSize: 20, nextCursor: null },
+      'GET /api/admin/comments/hidden': { items: [{ id: 'c-7', targetType: 'station', targetId: 'whale-demo', targetLabel: '大肥鱼试验站', content: '被误伤的评论', hiddenAt: '2026-11-21T00:00:00.000Z' }], total: 1, pageSize: 20, nextCursor: null },
+      'POST /api/admin/comments/c-7/hide': apiError(500, 'INTERNAL', '服务端忙，请稍后再试'),
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: '举报' }));
+    fireEvent.click(await screen.findByRole('button', { name: '取消隐藏评论（c-7）' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认取消隐藏' }));
+    expect(await screen.findByText('服务端忙，请稍后再试')).toBeInTheDocument();
+    // 失败：行还在，标题计数不变。
+    expect(screen.getByText('被误伤的评论')).toBeInTheDocument();
+    expect(screen.getByText('已隐藏的评论（共 1）')).toBeInTheDocument();
   });
 
   it('已隐藏的评论在举报上标出来，可两步取消隐藏', async () => {
