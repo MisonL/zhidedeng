@@ -468,8 +468,17 @@ export default function Admin() {
       setAuditRows(data.items);
       setAuditCursor(data.nextCursor);
     } catch (caught) {
+      // 被 reloadAudit 自己 abort 的旧请求（连续两次应用/先应用后清除）不是错误，
+      // 不落提示；落了就是「请求已取消」的假错误条盖在正确结果上。
+      if (controller.signal.aborted) return;
       if (sessionRef.current !== generation) return;
-      if (caught instanceof AdminError && (caught.code === 'NO_TOKEN' || caught.unauthorized)) { reset(); return; }
+      if (caught instanceof AdminError && (caught.code === 'NO_TOKEN' || caught.unauthorized)) {
+        // 与 load 同法：reset() 会连着把 error 清掉，这里补回原因句，
+        // 否则密钥失效后应用筛选会被无声踢回输入态，像按钮坏了。
+        reset();
+        setError(caught.code === 'NO_TOKEN' ? '请填写管理密钥' : '管理密钥无效，请重新输入');
+        return;
+      }
       setError((caught as Error).message);
     }
   }
@@ -1696,53 +1705,55 @@ export default function Admin() {
           )
       )}
       {tab === 'audit' && (
-        auditRows === undefined ? <Skeleton /> : (
-          <>
-            <div className="field">
-              <label className="field-label" htmlFor="operator-name">操作人署名（写进操作记录，便于事后追责）</label>
-              <input
-                id="operator-name" value={operator} maxLength={40} placeholder="例如：张三 / 值班脚本"
-                onChange={event => { setOperator(event.target.value); adminOperator.set(event.target.value); }}
-              />
-            </div>
-            {/* 筛选放表单里：回车等于点「筛选」，与站内其它表单的键盘习惯一致。 */}
-            <form
-              className="field"
-              onSubmit={event => {
-                event.preventDefault();
-                const next = { action: auditActionDraft.trim() || undefined, actor: auditActorDraft.trim() || undefined };
-                setAuditFilter(next);
-                void reloadAudit(next);
-              }}
-            >
-              <label className="field-label" htmlFor="audit-action-filter">按动作前缀筛选（如 comment. 带出全部评论类动作）</label>
-              <input
-                id="audit-action-filter" value={auditActionDraft} maxLength={40} placeholder="动作前缀，留空不过滤"
-                onChange={event => setAuditActionDraft(event.target.value)}
-              />
-              <label className="field-label" htmlFor="audit-actor-filter">按操作人筛选（精确匹配署名）</label>
-              <input
-                id="audit-actor-filter" value={auditActorDraft} maxLength={40} placeholder="操作人署名，留空不过滤"
-                onChange={event => setAuditActorDraft(event.target.value)}
-              />
-              <div className="tags">
-                <button type="submit" className="btn btn-small">筛选</button>
-                {(auditFilter.action || auditFilter.actor) && (
-                  <button
-                    type="button" className="btn btn-small btn-ghost"
-                    onClick={() => {
-                      setAuditActionDraft('');
-                      setAuditActorDraft('');
-                      setAuditFilter({});
-                      void reloadAudit({});
-                    }}
-                  >清除筛选</button>
-                )}
-              </div>
+        <>
+          {/* 署名与筛选表单常驻：重取期间消失的话，用户会丢失正在编辑的筛选条件。 */}
+          <div className="field">
+            <label className="field-label" htmlFor="operator-name">操作人署名（写进操作记录，便于事后追责）</label>
+            <input
+              id="operator-name" value={operator} maxLength={40} placeholder="例如：张三 / 值班脚本"
+              onChange={event => { setOperator(event.target.value); adminOperator.set(event.target.value); }}
+            />
+          </div>
+          {/* 筛选放表单里：回车等于点「筛选」，与站内其它表单的键盘习惯一致。 */}
+          <form
+            className="field"
+            onSubmit={event => {
+              event.preventDefault();
+              const next = { action: auditActionDraft.trim() || undefined, actor: auditActorDraft.trim() || undefined };
+              setAuditFilter(next);
+              void reloadAudit(next);
+            }}
+          >
+            <label className="field-label" htmlFor="audit-action-filter">按动作前缀筛选（如 comment. 带出全部评论类动作）</label>
+            <input
+              id="audit-action-filter" value={auditActionDraft} maxLength={40} placeholder="动作前缀，留空不过滤"
+              onChange={event => setAuditActionDraft(event.target.value)}
+            />
+            <label className="field-label" htmlFor="audit-actor-filter">按操作人筛选（精确匹配署名）</label>
+            <input
+              id="audit-actor-filter" value={auditActorDraft} maxLength={40} placeholder="操作人署名，留空不过滤"
+              onChange={event => setAuditActorDraft(event.target.value)}
+            />
+            <div className="tags">
+              <button type="submit" className="btn btn-small">筛选</button>
               {(auditFilter.action || auditFilter.actor) && (
-                <p className="hint">正在筛选：动作前缀 {auditFilter.action ?? '（不限）'} · 操作人 {auditFilter.actor ?? '（不限）'}</p>
+                <button
+                  type="button" className="btn btn-small btn-ghost"
+                  onClick={() => {
+                    setAuditActionDraft('');
+                    setAuditActorDraft('');
+                    setAuditFilter({});
+                    void reloadAudit({});
+                  }}
+                >清除筛选</button>
               )}
-            </form>
+            </div>
+            {(auditFilter.action || auditFilter.actor) && (
+              <p className="hint">正在筛选：动作前缀 {auditFilter.action ?? '（不限）'} · 操作人 {auditFilter.actor ?? '（不限）'}</p>
+            )}
+          </form>
+          {auditRows === undefined ? <Skeleton /> : (
+            <>
             {auditRows.length === 0 ? <p className="state">还没有操作记录</p> : (
               <ul className="card-list">
                 {auditRows.map(row => (
@@ -1789,8 +1800,9 @@ export default function Admin() {
                 加载更早的记录
               </button>
             )}
-          </>
-        )
+            </>
+          )}
+        </>
       )}
 
       {tab === 'invites' && (

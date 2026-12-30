@@ -1920,6 +1920,46 @@ describe('邀请码页签', () => {
     expect(callsTo(fetchMock, 'GET', '/api/stations').length).toBeGreaterThan(before);
   });
 
+  it('密钥失效后应用筛选：踢回输入态且带原因句；被中止的旧请求不落假错误条', async () => {
+    // reloadAudit 的两个失败路径：401 要像 load 一样补回原因句（否则像按钮坏了）；
+    // 被自己 abort 的在途请求不是错误，落了就是「请求已取消」盖在正确结果上。
+    let calls = 0;
+    let inflight: AbortSignal | undefined;
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/audit': ({ url, signal: stubSignal }: StubRequest) => {
+        calls += 1;
+        // 401 只挂在流程 B（calls≥4，见下）的那次筛选上；流程 A 的在途请求
+        // 挂起并在 signal 中止时拒绝——模拟真 fetch 对 abort 的响应。
+        if (url.searchParams.get('action') && calls >= 4) return apiError(401, 'UNAUTHORIZED', '管理密钥无效');
+        if (calls === 2) {
+          inflight = stubSignal;
+          return new Promise((_, reject) => {
+            inflight?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+          });
+        }
+        return { items: [auditRow], nextCursor: null };
+      },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: '操作记录' }));
+    await screen.findByText('值班-小王');
+    // 流程 A：第一次应用挂起在途，紧接着清除会中止它——被中止的请求不落
+    // 「请求已取消」假错误条，清除后的数据照常落地。
+    fireEvent.change(screen.getByLabelText('按动作前缀筛选（如 comment. 带出全部评论类动作）'), { target: { value: 'comment.' } });
+    fireEvent.click(screen.getByRole('button', { name: '筛选' }));
+    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
+    await waitFor(() => expect(calls).toBeGreaterThanOrEqual(3));
+    // 先等清除后的数据落地（同时把被中止请求的 catch 冲刷掉），再断言假错误条没出现。
+    expect(await screen.findByText('值班-小王')).toBeInTheDocument();
+    expect(screen.queryByText('请求已取消')).toBeNull();
+    // 流程 B：筛选请求 401 → 踢回输入态且原因句在位（与 load 同法补回，别像按钮坏了）。
+    fireEvent.change(screen.getByLabelText('按动作前缀筛选（如 comment. 带出全部评论类动作）'), { target: { value: 'comment.' } });
+    fireEvent.click(screen.getByRole('button', { name: '筛选' }));
+    expect(await screen.findByLabelText('管理密钥')).toBeInTheDocument();
+    expect(await screen.findByText('管理密钥无效，请重新输入')).toBeInTheDocument();
+  });
+
   it('操作记录按动作前缀与操作人筛选：应用后整页重取，清除后回到全量', async () => {
     // 服务端按 action 前缀/actor 精确过滤；这里钉住「筛选确实改了请求」与
     // 「筛选态下加载更多仍带同一组参数」两件事。
