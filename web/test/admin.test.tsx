@@ -1935,7 +1935,13 @@ describe('邀请码页签', () => {
         if (calls === 2) {
           inflight = stubSignal;
           return new Promise((_, reject) => {
-            inflight?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+            // jsdom 的 DOMException 名字不可靠：直接造 name='AbortError' 的 Error，
+            // 让 request() 的中止映射走「请求已取消」分支，与真 fetch 一致。
+            inflight?.addEventListener('abort', () => {
+              const aborted = new Error('Aborted');
+              aborted.name = 'AbortError';
+              reject(aborted);
+            });
           });
         }
         return { items: [auditRow], nextCursor: null };
@@ -1952,7 +1958,9 @@ describe('邀请码页签', () => {
     await waitFor(() => expect(calls).toBeGreaterThanOrEqual(3));
     // 先等清除后的数据落地（同时把被中止请求的 catch 冲刷掉），再断言假错误条没出现。
     expect(await screen.findByText('值班-小王')).toBeInTheDocument();
+    // 中止请求的正确映射是「请求已取消」；守卫缺失时它会被落进错误条。
     expect(screen.queryByText('请求已取消')).toBeNull();
+    expect(screen.queryByText('网络连接失败，请稍后再试')).toBeNull();
     // 流程 B：筛选请求 401 → 踢回输入态且原因句在位（与 load 同法补回，别像按钮坏了）。
     fireEvent.change(screen.getByLabelText('按动作前缀筛选（如 comment. 带出全部评论类动作）'), { target: { value: 'comment.' } });
     fireEvent.click(screen.getByRole('button', { name: '筛选' }));
