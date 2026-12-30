@@ -1920,6 +1920,62 @@ describe('邀请码页签', () => {
     expect(callsTo(fetchMock, 'GET', '/api/stations').length).toBeGreaterThan(before);
   });
 
+  it('操作记录按动作前缀与操作人筛选：应用后整页重取，清除后回到全量', async () => {
+    // 服务端按 action 前缀/actor 精确过滤；这里钉住「筛选确实改了请求」与
+    // 「筛选态下加载更多仍带同一组参数」两件事。
+    const seen: string[] = [];
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/audit': ({ url }: StubRequest) => {
+        seen.push(`${url.searchParams.get('action') ?? '-'}|${url.searchParams.get('actor') ?? '-'}|${url.searchParams.get('cursor') ?? '-'}`);
+        const action = url.searchParams.get('action');
+        const items = action ? [auditRow] : [auditRow, { ...auditRow, id: 'a-2', action: 'invite.create', actor: 'admin' }];
+        return { items, nextCursor: action ? null : 'c2' };
+      },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: '操作记录' }));
+    expect(await screen.findByText('invite.create')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('按动作前缀筛选（如 comment. 带出全部评论类动作）'), { target: { value: 'comment.' } });
+    fireEvent.change(screen.getByLabelText('按操作人筛选（精确匹配署名）'), { target: { value: '值班-小王' } });
+    fireEvent.click(screen.getByRole('button', { name: '筛选' }));
+    // 应用后整页重取：请求带上了两个筛选参数，列表只剩筛选结果，提示行在位。
+    await waitFor(() => expect(seen.some(entry => entry.startsWith('comment.|值班-小王|-'))).toBe(true));
+    expect(await screen.findByText(/正在筛选：动作前缀 comment\./)).toBeInTheDocument();
+    expect(screen.queryByText('invite.create')).toBeNull();
+    // 清除后回到全量（不带参数），草稿输入也一并清掉。
+    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
+    await waitFor(() => expect(seen.some(entry => entry.startsWith('-|-|-'))).toBe(true));
+    expect(await screen.findByText('invite.create')).toBeInTheDocument();
+    expect(screen.queryByText(/正在筛选/)).toBeNull();
+    expect(screen.getByLabelText('按动作前缀筛选（如 comment. 带出全部评论类动作）')).toHaveValue('');
+    // 再应用一次并切走切回：页签 effect 的重取也要带上已应用筛选
+    // （否则「筛选后去别的页签看一眼再回来」会看到全量，筛选像失灵了一样）。
+    fireEvent.change(screen.getByLabelText('按动作前缀筛选（如 comment. 带出全部评论类动作）'), { target: { value: 'comment.' } });
+    fireEvent.click(screen.getByRole('button', { name: '筛选' }));
+    await waitFor(() => expect(seen.filter(entry => entry.startsWith('comment.')).length).toBe(2));
+    fireEvent.click(await screen.findByRole('tab', { name: /^账号/ }));
+    fireEvent.click(await screen.findByRole('tab', { name: '操作记录' }));
+    await waitFor(() => expect(seen.filter(entry => entry.startsWith('comment.')).length).toBe(3));
+  });
+
+  it('筛选态下加载更多仍带同一组筛选参数与游标', async () => {
+    const seen: string[] = [];
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/audit': ({ url }: StubRequest) => {
+        seen.push(`${url.searchParams.get('action') ?? '-'}|${url.searchParams.get('cursor') ?? '-'}`);
+        return { items: [auditRow], nextCursor: url.searchParams.get('cursor') ? null : 'c2' };
+      },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: '操作记录' }));
+    fireEvent.change(await screen.findByLabelText('按动作前缀筛选（如 comment. 带出全部评论类动作）'), { target: { value: 'comment.' } });
+    fireEvent.click(screen.getByRole('button', { name: '筛选' }));
+    fireEvent.click(await screen.findByRole('button', { name: '加载更早的记录' }));
+    await waitFor(() => expect(seen.some(entry => entry.startsWith('comment.|c2'))).toBe(true));
+  });
+
   it('操作记录翻页的尾巴不落在新会话上', async () => {
     // 这条原先整个 handler 都没设闸：旧响应会把上一位看到的记录追加进新列表，
     // 并把游标推到下一位还没看过的位置（再点「加载更早的」就跳过了中间那段）。

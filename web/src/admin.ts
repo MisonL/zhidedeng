@@ -340,10 +340,15 @@ export const admin = {
     request<{ inviteCode: AdminInviteCode }>(`/api/admin/invite-codes/${encodeURIComponent(id)}/revoke`, { method: 'POST' }),
   getSettings: (signal?: AbortSignal) => request<{ autoApprove: boolean }>('/api/admin/settings', { signal }),
   // 操作记录：谁、什么时候、对什么、做了什么。分页用游标（按 at,rowid 倒序）。
-  listAudit: (cursor?: string | null, signal?: AbortSignal) =>
-    request<{ items: AdminAuditRow[]; nextCursor: string | null }>(
-      `/api/admin/audit?pageSize=30${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, { signal },
-    ),
+  listAudit: (cursor?: string | null, signal?: AbortSignal, filter?: { action?: string; actor?: string }) => {
+    const query = new URLSearchParams({ pageSize: '30' });
+    if (cursor) query.set('cursor', cursor);
+    if (filter?.action) query.set('action', filter.action);
+    if (filter?.actor) query.set('actor', filter.actor);
+    return request<{ items: AdminAuditRow[]; nextCursor: string | null }>(
+      `/api/admin/audit?${query.toString()}`, { signal },
+    );
+  },
   setAutoApprove: (autoApprove: boolean) =>
     request<{ autoApprove: boolean }>('/api/admin/settings', { method: 'POST', body: { autoApprove } }),
   listPosts: (status: string, page = 1, signal?: AbortSignal) =>

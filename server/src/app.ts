@@ -404,6 +404,7 @@ export function buildApp(store: Store, now: () => Date, options: AppOptions = {}
     store,
     clampInt(c.req.query('pageSize'), 30, 1, 100),
     c.req.query('cursor') ?? null,
+    { action: c.req.query('action') ?? null, actor: c.req.query('actor') ?? null },
   )));
   app.post(IMPORT_PATH, async c => {
     // 导入会整包替换线上目录：条数与结果必须留痕（谁、改了哪些站）。

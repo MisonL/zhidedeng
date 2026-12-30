@@ -273,6 +273,11 @@ export default function Admin() {
   const [auditRows, setAuditRows] = useState<AdminAuditRow[]>();
   const [auditCursor, setAuditCursor] = useState<string | null>(null);
   const [moreAudit, setMoreAudit] = useState(false);
+  // 操作记录筛选：auditFilter 是已应用的筛选（驱动取数），两个 draft 是输入框草稿。
+  // 分开存是因为「边打字边重取」会把半截前缀的请求打出去。
+  const [auditFilter, setAuditFilter] = useState<{ action?: string; actor?: string }>({});
+  const [auditActionDraft, setAuditActionDraft] = useState('');
+  const [auditActorDraft, setAuditActorDraft] = useState('');
   const [operator, setOperator] = useState(adminOperator.get);
   const [error, setError] = useState<string>();
   const [message, setMessage] = useState<string>();
@@ -385,7 +390,7 @@ export default function Admin() {
         if (!signal?.aborted) { setInvites(data.items); invitesRef.current = data.items; setInviteTotal(data.total); }
       }
       if (active === 'audit') {
-        const data = await admin.listAudit(null, signal);
+        const data = await admin.listAudit(null, signal, auditFilter.action || auditFilter.actor ? auditFilter : undefined);
         if (!signal?.aborted) { setAuditRows(data.items); setAuditCursor(data.nextCursor); }
       }
       if (active === 'reports') {
@@ -448,6 +453,26 @@ export default function Admin() {
     return () => controller.abort();
     // 只在密钥或页签变化时重取；load 每次渲染都是新函数，不参与依赖。
   }, [token, tab]);
+
+  /** 应用或清除操作记录筛选：整页重取第 1 页。会话闸与 tailAbort 管理同 effect 取数。 */
+  async function reloadAudit(filter: { action?: string; actor?: string }) {
+    const generation = sessionRef.current;
+    tailAbort.current?.abort();
+    const controller = new AbortController();
+    tailAbort.current = controller;
+    setAuditRows(undefined);
+    setAuditCursor(null);
+    try {
+      const data = await admin.listAudit(null, controller.signal, filter.action || filter.actor ? filter : undefined);
+      if (sessionRef.current !== generation) return;
+      setAuditRows(data.items);
+      setAuditCursor(data.nextCursor);
+    } catch (caught) {
+      if (sessionRef.current !== generation) return;
+      if (caught instanceof AdminError && (caught.code === 'NO_TOKEN' || caught.unauthorized)) { reset(); return; }
+      setError((caught as Error).message);
+    }
+  }
 
   /** 退出或密钥失效时把内存里的列表也清掉，不留残留数据。 */
   function reset() {
@@ -1680,6 +1705,44 @@ export default function Admin() {
                 onChange={event => { setOperator(event.target.value); adminOperator.set(event.target.value); }}
               />
             </div>
+            {/* 筛选放表单里：回车等于点「筛选」，与站内其它表单的键盘习惯一致。 */}
+            <form
+              className="field"
+              onSubmit={event => {
+                event.preventDefault();
+                const next = { action: auditActionDraft.trim() || undefined, actor: auditActorDraft.trim() || undefined };
+                setAuditFilter(next);
+                void reloadAudit(next);
+              }}
+            >
+              <label className="field-label" htmlFor="audit-action-filter">按动作前缀筛选（如 comment. 带出全部评论类动作）</label>
+              <input
+                id="audit-action-filter" value={auditActionDraft} maxLength={40} placeholder="动作前缀，留空不过滤"
+                onChange={event => setAuditActionDraft(event.target.value)}
+              />
+              <label className="field-label" htmlFor="audit-actor-filter">按操作人筛选（精确匹配署名）</label>
+              <input
+                id="audit-actor-filter" value={auditActorDraft} maxLength={40} placeholder="操作人署名，留空不过滤"
+                onChange={event => setAuditActorDraft(event.target.value)}
+              />
+              <div className="tags">
+                <button type="submit" className="btn btn-small">筛选</button>
+                {(auditFilter.action || auditFilter.actor) && (
+                  <button
+                    type="button" className="btn btn-small btn-ghost"
+                    onClick={() => {
+                      setAuditActionDraft('');
+                      setAuditActorDraft('');
+                      setAuditFilter({});
+                      void reloadAudit({});
+                    }}
+                  >清除筛选</button>
+                )}
+              </div>
+              {(auditFilter.action || auditFilter.actor) && (
+                <p className="hint">正在筛选：动作前缀 {auditFilter.action ?? '（不限）'} · 操作人 {auditFilter.actor ?? '（不限）'}</p>
+              )}
+            </form>
             {auditRows.length === 0 ? <p className="state">还没有操作记录</p> : (
               <ul className="card-list">
                 {auditRows.map(row => (
@@ -1704,7 +1767,7 @@ export default function Admin() {
                   const generation = sessionRef.current;
                   setMoreAudit(true);
                   try {
-                    const data = await admin.listAudit(auditCursor);
+                    const data = await admin.listAudit(auditCursor, undefined, auditFilter.action || auditFilter.actor ? auditFilter : undefined);
                     if (sessionRef.current !== generation) return;
                     setAuditRows(current => [...(current ?? []), ...data.items]);
                     setAuditCursor(data.nextCursor);

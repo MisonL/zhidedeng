@@ -656,13 +656,40 @@ function encodeAuditDetail(detail: unknown): string | null {
   return JSON.stringify({ truncated: true, size: raw.length, preview: raw.slice(0, AUDIT_DETAIL_MAX - 80) });
 }
 
-export function listAudit(store: Store, pageSize = 30, cursor?: string | null) {
+/**
+ * 操作记录筛选。action 是**前缀**匹配（`comment.` 能带出全部评论类动作，
+ * 比逐个精确值实用）；actor 是精确匹配（操作人就是 x-operator 头的值）。
+ * 两者都来自查询串，LIKE 的通配符要转义，别让 `%` 变成全表通配。
+ */
+export interface AuditFilter {
+  action?: string | null;
+  actor?: string | null;
+}
+
+function escapeLike(raw: string): string {
+  return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+export function listAudit(store: Store, pageSize = 30, cursor?: string | null, filter: AuditFilter = {}) {
   const after = parseCursor(cursor);
+  const where: string[] = [];
+  const params: string[] = [];
+  if (filter.action) {
+    where.push('action LIKE ? ESCAPE \'\\\'');
+    params.push(`${escapeLike(filter.action)}%`);
+  }
+  if (filter.actor) {
+    where.push('actor = ?');
+    params.push(filter.actor);
+  }
+  const filterSql = where.length > 0 ? ` AND ${where.join(' AND ')}` : '';
   const rows = (after === null
-    ? store.db.prepare('SELECT rowid, * FROM admin_audit ORDER BY at DESC, rowid DESC LIMIT ?').all(pageSize)
+    ? store.db.prepare(
+      `SELECT rowid, * FROM admin_audit WHERE 1=1${filterSql} ORDER BY at DESC, rowid DESC LIMIT ?`,
+    ).all(...params, pageSize)
     : store.db.prepare(
-      'SELECT rowid, * FROM admin_audit WHERE (at < ? OR (at = ? AND rowid < ?)) ORDER BY at DESC, rowid DESC LIMIT ?',
-    ).all(after.createdAt, after.createdAt, after.rowid, pageSize)) as unknown as Array<{
+      `SELECT rowid, * FROM admin_audit WHERE (at < ? OR (at = ? AND rowid < ?))${filterSql} ORDER BY at DESC, rowid DESC LIMIT ?`,
+    ).all(after.createdAt, after.createdAt, after.rowid, ...params, pageSize)) as unknown as Array<{
       rowid: number; id: string; actor: string; ip: string; action: string; target: string; detail: string | null; at: string;
     }>;
   const last = rows[rows.length - 1];

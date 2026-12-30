@@ -1143,6 +1143,38 @@ describe('举报最小闭环', () => {
     expect(row.hiddenAt).toBeTruthy();
   });
 
+  it('操作记录按动作前缀与操作人筛选：前缀带出同类动作，LIKE 通配符不逃逸', async () => {
+    // 操作记录攒多了以后，审核员要找「谁动过这条评论」——全量翻页找不到人。
+    const a = await account('alice');
+    const target = { targetType: 'station', targetId: 'whale-demo' };
+    const comment = await (await a.call('POST', '/api/comments', { ...target, content: '要被隐藏的评论' })).json() as Comment;
+    const opWang = { ...bearer, 'x-operator': encodeURIComponent('值班-小王') };
+    await server.app.request(`/api/admin/comments/${comment.id}/hide`, { method: 'POST', headers: opWang, body: JSON.stringify({ hidden: true }) });
+    await server.app.request('/api/admin/invite-codes', { method: 'POST', headers: bearer, body: JSON.stringify({ note: '给小李的码' }) });
+
+    const read = async (query: string) => await (await server.app.request(`/api/admin/audit?pageSize=50${query}`, { headers: bearer })).json() as { items: Array<{ action: string; actor: string }> };
+
+    // 动作前缀：comment. 只带出评论类动作（operator 头会 URL 编码后落库，这里只看动作种类）。
+    const byAction = await read('&action=comment.');
+    expect(byAction.items.length).toBeGreaterThan(0);
+    expect(byAction.items.every(item => item.action.startsWith('comment.'))).toBe(true);
+
+    // 操作人精确：值班-小王 的动作里没有 invite 类。
+    const byActor = await read(`&actor=${encodeURIComponent('值班-小王')}`);
+    expect(byActor.items.length).toBeGreaterThan(0);
+    expect(byActor.items.every(item => item.actor === '值班-小王')).toBe(true);
+    expect(byActor.items.some(item => item.action.startsWith('invite.'))).toBe(false);
+
+    // 组合筛选：评论动作 × 值班-小王。
+    const both = await read(`&action=comment.&actor=${encodeURIComponent('值班-小王')}`);
+    expect(both.items.length).toBeGreaterThan(0);
+    expect(both.items.every(item => item.action.startsWith('comment.') && item.actor === '值班-小王')).toBe(true);
+
+    // LIKE 通配符不逃逸：action=% 不等于「全部」，而是字面前缀 %（一条都匹配不上）。
+    const wildcard = await read('&action=%25');
+    expect(wildcard.items).toHaveLength(0);
+  });
+
   it('管理台看到举报列表，处置后从 open 里消失', async () => {
     const a = await account('alice');
     const b = await account('bobby');
