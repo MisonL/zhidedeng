@@ -1935,8 +1935,9 @@ describe('邀请码页签', () => {
         if (calls === 2) {
           inflight = stubSignal;
           return new Promise((_, reject) => {
-            // jsdom 的 DOMException 名字不可靠：直接造 name='AbortError' 的 Error，
-            // 让 request() 的中止映射走「请求已取消」分支，与真 fetch 一致。
+            // jsdom 的 DOMException 不继承 Error：request() 的 instanceof 判定
+            // 会失败、中止被落成「网络连接失败」（name 本身恒为 'AbortError'）。
+            // 直接造真 Error 让映射走「请求已取消」分支，与真浏览器一致。
             inflight?.addEventListener('abort', () => {
               const aborted = new Error('Aborted');
               aborted.name = 'AbortError';
