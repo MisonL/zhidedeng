@@ -265,6 +265,9 @@ export default function Admin() {
   // 已隐藏的评论：取消隐藏的入口（举报处置掉之后，误伤的仍能从这里救回）。
   const [hiddenComments, setHiddenComments] = useState<AdminHiddenComment[]>();
   const [hiddenTotal, setHiddenTotal] = useState(0);
+  // 下一页游标与「加载更早」的在途标记：这份列表按 hiddenAt+rowid 游标翻页。
+  const [hiddenCursor, setHiddenCursor] = useState<string | null>(null);
+  const [moreHidden, setMoreHidden] = useState(false);
   // 举报是唯一会无限增长的列表，必须分页。用**游标**而不是页码：
   // offset 在「翻页期间有人新提交举报」时会重复上一条、并永久漏掉真正该出现的那条。
   const [reportTotal, setReportTotal] = useState(0);
@@ -408,6 +411,7 @@ export default function Admin() {
         if (!signal?.aborted) {
           setHiddenComments(hidden.items);
           setHiddenTotal(hidden.total);
+          setHiddenCursor(hidden.nextCursor);
         }
       }
     } catch (caught) {
@@ -434,6 +438,7 @@ export default function Admin() {
     setCappedNotice(undefined);
     setPosts(undefined);
     setHiddenComments(undefined);
+    setHiddenCursor(null);
     postListsRef.current.pending = [];
     setRemoved(undefined);
     setRemovedPosts(undefined);
@@ -499,6 +504,7 @@ export default function Admin() {
     setCappedNotice(undefined);
     setPosts(undefined);
     setHiddenComments(undefined);
+    setHiddenCursor(null);
     postListsRef.current.pending = [];
     setRemoved(undefined);
     setRemovedPosts(undefined);
@@ -1614,7 +1620,7 @@ export default function Admin() {
             <>
               <h2 className="section-title">已隐藏的评论（共 {hiddenTotal}）</h2>
               {hiddenTotal > hiddenComments.length && (
-                <p className="hint">仅显示最近 {hiddenComments.length} 条，更早的请走管理接口处理。</p>
+                <p className="hint">已显示最近 {hiddenComments.length} 条，共 {hiddenTotal} 条。</p>
               )}
               {/* 举报处置掉之后，误隐藏的评论没有别的出口——这里按隐藏时间列出，
                   取消隐藏＝重新公开，与其他发布类动作一样两步确认。act 的尾巴
@@ -1646,6 +1652,39 @@ export default function Admin() {
                   </li>
                 ))}
               </ul>
+              {hiddenCursor && (
+                <button
+                  type="button" className="btn btn-small btn-ghost" disabled={moreHidden}
+                  onClick={async () => {
+                    // 与其它在途动作同法：退出/换密钥后这次翻页就过期了。
+                    const generation = sessionRef.current;
+                    setMoreHidden(true);
+                    try {
+                      const data = await admin.listHiddenComments(undefined, HIDDEN_PAGE_SIZE, hiddenCursor);
+                      if (sessionRef.current !== generation) return;
+                      // 取消隐藏会把条目移出集合，两次翻页的窗口可能重叠：按 id 去重再追加。
+                      setHiddenComments(current => {
+                        const seen = new Set((current ?? []).map(item => item.id));
+                        return [...(current ?? []), ...data.items.filter(item => !seen.has(item.id))];
+                      });
+                      setHiddenTotal(data.total);
+                      setHiddenCursor(data.nextCursor);
+                    } catch (caught) {
+                      if (sessionRef.current !== generation) return;
+                      if (caught instanceof AdminError && (caught.code === 'NO_TOKEN' || caught.unauthorized)) {
+                        reset();
+                        setError('管理密钥无效，请重新输入');
+                        return;
+                      }
+                      setError((caught as Error).message);
+                    } finally {
+                      if (sessionRef.current === generation) setMoreHidden(false);
+                    }
+                  }}
+                >
+                  {moreHidden ? '加载中…' : '加载更早的隐藏评论'}
+                </button>
+              )}
             </>
           )}
         </>

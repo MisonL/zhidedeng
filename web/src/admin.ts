@@ -299,9 +299,11 @@ export const admin = {
   hideComment: (id: string, hidden: boolean) =>
     request<{ id: string; hidden: boolean }>(`/api/admin/comments/${encodeURIComponent(id)}/hide`, { method: 'POST', body: { hidden } }),
   // 撤销最近一次站点投稿上线：整包替换不可逆，误批会删掉报价历史。
-  listHiddenComments: (signal?: AbortSignal, pageSize = 20) =>
+  // cursor 用于「加载更早的隐藏评论」：取消隐藏会把条目移出集合，用 offset 翻页
+  // 会整段跳过，所以这份列表必须按游标（与举报列表同因）。
+  listHiddenComments: (signal?: AbortSignal, pageSize = 20, cursor?: string | null) =>
     request<{ items: AdminHiddenComment[]; total: number; pageSize: number; nextCursor: string | null }>(
-      `/api/admin/comments/hidden?pageSize=${pageSize}`, { signal },
+      `/api/admin/comments/hidden?pageSize=${pageSize}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, { signal },
     ),
   revertStation: (slug: string) =>
     request<{ slug: string; restoredName: string; offerCount: number }>(`/api/admin/stations/${encodeURIComponent(slug)}/revert`, { method: 'POST' }),

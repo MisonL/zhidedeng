@@ -1909,6 +1909,55 @@ describe('邀请码页签', () => {
     expect(screen.queryByText('被误伤的评论')).toBeNull();
   });
 
+  it('隐藏评论按游标翻页：第二次请求带上 cursor，翻到底后按钮与进度提示一起收起', async () => {
+    const row7 = { id: 'c-7', targetType: 'station', targetId: 'whale-demo', targetLabel: '大肥鱼试验站', content: '被误伤的评论', hiddenAt: '2026-11-21T00:00:00.000Z' };
+    const row6 = { ...row7, id: 'c-6', content: '更早的评论', hiddenAt: '2026-11-20T00:00:00.000Z' };
+    const seenCursors: Array<string | null> = [];
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/reports': { items: [], total: 0, pageSize: 20, nextCursor: null },
+      'GET /api/admin/comments/hidden': ({ url }: StubRequest) => {
+        const cursor = url.searchParams.get('cursor');
+        seenCursors.push(cursor);
+        // 每页一条：第一页给 nextCursor，第二页给 null（翻到底）。
+        return cursor === 'cur-2'
+          ? { items: [row6], total: 2, pageSize: 1, nextCursor: null }
+          : { items: [row7], total: 2, pageSize: 1, nextCursor: 'cur-2' };
+      },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: '举报' }));
+    expect(await screen.findByText('已隐藏的评论（共 2）')).toBeInTheDocument();
+    // 没翻完时说明「已显示多少、共多少」，而不是把人支去走管理接口。
+    expect(screen.getByText('已显示最近 1 条，共 2 条。')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '加载更早的隐藏评论' }));
+    expect(await screen.findByText('更早的评论')).toBeInTheDocument();
+    expect(seenCursors).toEqual([null, 'cur-2']);
+    // 游标耗尽：按钮收起，进度提示随「已全部显示」一起消失。
+    expect(screen.queryByRole('button', { name: '加载更早的隐藏评论' })).toBeNull();
+    expect(screen.queryByText('已显示最近 1 条，共 2 条。')).toBeNull();
+  });
+
+  it('翻页窗口重叠时按 id 去重：同一条隐藏评论不会列两遍', async () => {
+    const row7 = { id: 'c-7', targetType: 'station', targetId: 'whale-demo', targetLabel: '大肥鱼试验站', content: '被误伤的评论', hiddenAt: '2026-11-21T00:00:00.000Z' };
+    const row6 = { ...row7, id: 'c-6', content: '更早的评论', hiddenAt: '2026-11-20T00:00:00.000Z' };
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/reports': { items: [], total: 0, pageSize: 20, nextCursor: null },
+      'GET /api/admin/comments/hidden': ({ url }: StubRequest) =>
+        url.searchParams.get('cursor')
+          // 第二页故意把 c-7 再给一遍：窗口重叠是真实可能（翻页前有别的条目被取消隐藏）。
+          ? { items: [row7, row6], total: 3, pageSize: 1, nextCursor: null }
+          : { items: [row7], total: 3, pageSize: 1, nextCursor: 'cur-2' },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: '举报' }));
+    await screen.findByText('被误伤的评论');
+    fireEvent.click(screen.getByRole('button', { name: '加载更早的隐藏评论' }));
+    await screen.findByText('更早的评论');
+    expect(screen.queryAllByText('被误伤的评论')).toHaveLength(1);
+  });
+
   it('取消隐藏失败时本地不移除：救回列表不撒谎', async () => {
     // 服务端还在隐藏态时把行删掉，审核员会以为已经救回——act 的布尔返回值要接住。
     const fetchMock = stubApi({
