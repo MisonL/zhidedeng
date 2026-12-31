@@ -536,6 +536,9 @@ export default function Admin() {
     setInviteTotal(0);
     setMoreInvites(false);
     setIssuedInvite(undefined);
+    // 批量明文同理：reset 不清的话，下一位管理员解锁的首个 commit 会把上一位那批
+    // 明文渲染出来（effect 要等这次 paint 之后才跑）——明文是「只显示一次」的秘密。
+    setIssuedInvites(undefined);
   }
 
   function unlock(event: FormEvent) {
@@ -843,7 +846,7 @@ export default function Admin() {
     }
     const count = inviteCount.trim();
     if (!/^\d+$/.test(count) || Number(count) < 1 || Number(count) > 20) {
-      setError('一次最多签发 20 张');
+      setError('签发张数必须是 1～20 的整数');
       return;
     }
     const expires = inviteExpires ? new Date(inviteExpires) : null;

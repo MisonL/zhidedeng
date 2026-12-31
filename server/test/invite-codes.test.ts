@@ -53,6 +53,7 @@ async function issueToken(cookie: string, inviteCode?: string) {
   return { status: response.status, body: await response.json() as { error?: { code: string; message: string } } };
 }
 
+describe('邀请码管理', () => {
   it('批量签发：一次性返回 N 张不同明文，备注带序号，单张响应形状不变', async () => {
     // 一次签发几十张内测码：逐张点签发太慢，且明文只在签发那刻返回。
     const response = await admin().request('/api/admin/invite-codes', {
@@ -119,8 +120,6 @@ async function issueToken(cookie: string, inviteCode?: string) {
     const after = (await admin().request('/api/admin/invite-codes', { headers: { authorization: 'Bearer ' + ADMIN } })).json();
     expect((await after).total).toBe((await before).total);
   });
-
-describe('邀请码管理', () => {
   it('创建后返回明文，列表里只有前缀', async () => {
     const created = await issueCode({ note: '给运营', maxUses: 2 });
     expect(created.status).toBe(200);

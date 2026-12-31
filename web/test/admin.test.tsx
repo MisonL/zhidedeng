@@ -1399,7 +1399,7 @@ describe('邀请码页签', () => {
     fireEvent.click(screen.getByRole('tab', { name: '邀请码' }));
     fireEvent.change(screen.getByLabelText(/签发张数/), { target: { value: '21' } });
     fireEvent.click(await screen.findByRole('button', { name: '批量签发 21 张' }));
-    expect(await screen.findByText('一次最多签发 20 张')).toBeInTheDocument();
+    expect(await screen.findByText('签发张数必须是 1～20 的整数')).toBeInTheDocument();
     expect(callsTo(fetchMock, 'POST', '/api/admin/invite-codes')).toHaveLength(0);
   });
 
@@ -1583,6 +1583,36 @@ describe('邀请码页签', () => {
     fireEvent.click(screen.getByRole('button', { name: '进入' }));
     expect(await screen.findByRole('tab', { name: '邀请码' })).toBeInTheDocument();
     expect(screen.queryByDisplayValue('zdi_SECRET_ONCE')).toBeNull();
+  });
+
+  it('批量签发后退出重进，上一位的整批明文不残留', async () => {
+    // 与上面那条单张用例同体例：effect 与 reset 两处互为兜底，单删任一处仍绿
+    // （另一处兜住），两处同时退化才红——所以这是行为锁，不是路径锁。第 147 批按
+    // rev-b149 的 P2 把 reset 漏掉的那行补上，与单张的处理由保持一致。
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/invite-codes': () => ({ items: [invite], total: 1 }),
+      'POST /api/admin/invite-codes': () => ({
+        codes: ['zdi_BATCH_ONE', 'zdi_BATCH_TWO'],
+        inviteCodes: [{ ...invite, id: 'inv-b1', codePrefix: 'zdi_BATCH_ONE…' }, { ...invite, id: 'inv-b2', codePrefix: 'zdi_BATCH_TWO…' }],
+      }),
+    });
+    await unlock();
+    fireEvent.click(screen.getByRole('tab', { name: '邀请码' }));
+    fireEvent.change(screen.getByLabelText(/签发张数/), { target: { value: '2' } });
+    fireEvent.click(await screen.findByRole('button', { name: '批量签发 2 张' }));
+    const plains = await waitFor(() => {
+      const el = screen.getByLabelText(/批量明文/) as HTMLTextAreaElement;
+      expect(el.value).toContain('zdi_BATCH_TWO');
+      return el;
+    });
+    expect(plains.value).toContain('zdi_BATCH_ONE');
+    fireEvent.click(screen.getByRole('button', { name: '退出' }));
+    expect(await screen.findByLabelText('管理密钥')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('管理密钥'), { target: { value: 'x'.repeat(32) } });
+    fireEvent.click(screen.getByRole('button', { name: '进入' }));
+    expect(await screen.findByRole('tab', { name: '邀请码' })).toBeInTheDocument();
+    expect(screen.queryByLabelText(/批量明文/)).toBeNull();
   });
 
   it('在途动作的尾巴落不到新会话上（act 的代次闸）', async () => {
