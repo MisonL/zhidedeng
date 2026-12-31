@@ -20,6 +20,8 @@ const removed = {
   name: '已下架的示例站', url: 'https://gone.example.com/', hasRevert: false,
 };
 
+const hiddenRow = { id: 'c-7', targetType: 'station', targetId: 'whale-demo', targetLabel: '大肥鱼试验站', content: '被误伤的评论', hiddenAt: '2026-11-21T00:00:00.000Z' };
+
 const auditRow = { id: 'a1', actor: '值班-小王', ip: '127.0.0.1', action: 'account.tokens', target: 'alice', detail: { delta: 50 }, at: '2026-11-10T03:00:00.000Z' };
 
 /** 每个用例都要先输密钥，这里统一封装。 */
@@ -1910,6 +1912,46 @@ describe('邀请码页签', () => {
     expect((screen.getByLabelText('按动作前缀筛选（如 comment. 带出全部评论类动作）') as HTMLInputElement).value).toBe('');
     expect(screen.queryByText(/正在筛选/)).toBeNull();
   });
+  it('批量审核的目录失效也不受会话闸管', async () => {
+    // 批量里有内容上线，公开页的站点集就脏了——与单条动作同法，退出后补的
+    // reloadCatalog() 不能被代次闸一起闸掉。
+    const batch = deferred<unknown>();
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: [submission], total: 1 },
+      'POST /api/admin/submissions/batch-review': () => batch.promise,
+    });
+    await unlock();
+    // 必须等确认弹层真正展开再往下走：不 await 的话，后面几行会在弹层出现前
+    // 就把会话切走，批量请求根本没发出去。
+    await confirmApproveAll();
+    const before = callsTo(fetchMock, 'GET', '/api/stations').length;
+    fireEvent.click(screen.getByRole('button', { name: '退出' }));
+    fireEvent.change(await screen.findByLabelText('管理密钥'), { target: { value: 'x'.repeat(32) } });
+    fireEvent.click(screen.getByRole('button', { name: '进入' }));
+    await screen.findByRole('heading', { name: '审核台' });
+    await act(async () => {
+      batch.resolve({ results: [{ id: submission.id, status: 'approved' }] });
+      await new Promise(resolve => setTimeout(resolve, 30));
+    });
+    // 重进本身不重取目录（Provider 常驻），增量只能来自批量审核的失效调用。
+    expect(callsTo(fetchMock, 'GET', '/api/stations').length).toBeGreaterThan(before);
+  });
+  it('次数不合法时前端先拦住，不发请求', async () => {
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/invite-codes': { items: [], total: 0 },
+    });
+    await unlock();
+    fireEvent.click(screen.getByRole('tab', { name: '邀请码' }));
+    await screen.findByText('还没有签发过邀请码。');
+    fireEvent.change(screen.getByLabelText(/可用次数/), { target: { value: '0' } });
+    fireEvent.click(screen.getByRole('button', { name: '签发邀请码' }));
+    expect(await screen.findByText(/必须是 1～10000 的整数/)).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'POST', '/api/admin/invite-codes')).toHaveLength(0);
+  });
+});
+
+describe('已隐藏评论的救回与翻页', () => {
 
   it('已隐藏的评论在举报页签下单独列出，可两步救回', async () => {
     // 举报处置掉之后，误隐藏的评论没有别的出口——这个列表就是救回入口。
@@ -1941,12 +1983,14 @@ describe('邀请码页签', () => {
     const row7 = { id: 'c-7', targetType: 'station', targetId: 'whale-demo', targetLabel: '大肥鱼试验站', content: '被误伤的评论', hiddenAt: '2026-11-21T00:00:00.000Z' };
     const row6 = { ...row7, id: 'c-6', content: '更早的评论', hiddenAt: '2026-11-20T00:00:00.000Z' };
     const seenCursors: Array<string | null> = [];
+    const seenPageSizes: string[] = [];
     stubApi({
       'GET /api/admin/submissions': { items: [], total: 0 },
       'GET /api/admin/reports': { items: [], total: 0, pageSize: 20, nextCursor: null },
       'GET /api/admin/comments/hidden': ({ url }: StubRequest) => {
         const cursor = url.searchParams.get('cursor');
         seenCursors.push(cursor);
+        seenPageSizes.push(url.searchParams.get('pageSize') ?? 'absent');
         // 每页一条：第一页给 nextCursor，第二页给 null（翻到底）。
         return cursor === 'cur-2'
           ? { items: [row6], total: 2, pageSize: 1, nextCursor: null }
@@ -1961,6 +2005,9 @@ describe('邀请码页签', () => {
     fireEvent.click(screen.getByRole('button', { name: '加载更早的隐藏评论' }));
     expect(await screen.findByText('更早的评论')).toBeInTheDocument();
     expect(seenCursors).toEqual([null, 'cur-2']);
+    // 页大小必须显式带服务端上限 50：漏传就退回默认 20，管理员看到的「共 N」与
+    // 实际取数会不一致，而提示文案写的是每页 50 条。
+    expect(seenPageSizes).toEqual(['50', '50']);
     // 游标耗尽：按钮收起，进度提示随「已全部显示」一起消失。
     expect(screen.queryByRole('button', { name: '加载更早的隐藏评论' })).toBeNull();
     expect(screen.queryByText('已显示最近 1 条，共 2 条。')).toBeNull();
@@ -2059,9 +2106,10 @@ describe('邀请码页签', () => {
           // 第二页挂在途，等退出重进之后才被兑现。
           return hanging.promise;
         }
+        // 第二会话也要给游标：否则「按钮仍在」这条断言根本没有落点。
         return session === 1
           ? { items: [row7], total: 9, pageSize: 1, nextCursor: 'cur-2' }
-          : { items: [freshRow], total: 1, pageSize: 1, nextCursor: null };
+          : { items: [freshRow], total: 1, pageSize: 1, nextCursor: 'cur-2' };
       },
     });
     await unlock();
@@ -2080,6 +2128,29 @@ describe('邀请码页签', () => {
     await new Promise(resolve => setTimeout(resolve, 120));
     expect(screen.queryByText('过期页的评论')).toBeNull();
     expect(screen.getByText('已隐藏的评论（共 1）')).toBeInTheDocument();
+    // 新会话自己还有下一页：过期回包也不许把游标推到底（否则按钮凭空消失，
+    // 与审计侧同形——那里用 toBeEnabled 锁过）。
+    expect(screen.getByRole('button', { name: '加载更早的隐藏评论' })).toBeEnabled();
+  });
+
+  it('隐藏评论翻页回包 401：退回输入态并带原因句，不把旧列表留在屏上', async () => {
+    // 举报侧与操作记录侧都有这条锁，隐藏评论侧此前没有：401 之后必须整页退出，
+    // 而不是停在半截列表上等下一次请求才把人踢回去。
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/reports': { items: [], total: 0, pageSize: 20, nextCursor: null },
+      'GET /api/admin/comments/hidden': ({ url }: StubRequest) =>
+        url.searchParams.get('cursor')
+          ? apiError(401, 'UNAUTHORIZED', '管理密钥无效')
+          : { items: [hiddenRow], total: 9, pageSize: 1, nextCursor: 'cur-2' },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: '举报' }));
+    await screen.findByText('被误伤的评论');
+    fireEvent.click(screen.getByRole('button', { name: '加载更早的隐藏评论' }));
+    expect(await screen.findByLabelText('管理密钥')).toBeInTheDocument();
+    expect(await screen.findByText('管理密钥无效，请重新输入')).toBeInTheDocument();
+    expect(screen.queryByText('被误伤的评论')).toBeNull();
   });
 
   it('取消隐藏失败时本地不移除：救回列表不撒谎', async () => {
@@ -2148,30 +2219,9 @@ describe('邀请码页签', () => {
     expect(callsTo(fetchMock, 'POST', '/api/admin/comments/c-42/hide')).toHaveLength(1);
   });
 
-  it('批量审核的目录失效也不受会话闸管', async () => {
-    // 批量里有内容上线，公开页的站点集就脏了——与单条动作同法，退出后补的
-    // reloadCatalog() 不能被代次闸一起闸掉。
-    const batch = deferred<unknown>();
-    const fetchMock = stubApi({
-      'GET /api/admin/submissions': { items: [submission], total: 1 },
-      'POST /api/admin/submissions/batch-review': () => batch.promise,
-    });
-    await unlock();
-    // 必须等确认弹层真正展开再往下走：不 await 的话，后面几行会在弹层出现前
-    // 就把会话切走，批量请求根本没发出去。
-    await confirmApproveAll();
-    const before = callsTo(fetchMock, 'GET', '/api/stations').length;
-    fireEvent.click(screen.getByRole('button', { name: '退出' }));
-    fireEvent.change(await screen.findByLabelText('管理密钥'), { target: { value: 'x'.repeat(32) } });
-    fireEvent.click(screen.getByRole('button', { name: '进入' }));
-    await screen.findByRole('heading', { name: '审核台' });
-    await act(async () => {
-      batch.resolve({ results: [{ id: submission.id, status: 'approved' }] });
-      await new Promise(resolve => setTimeout(resolve, 30));
-    });
-    // 重进本身不重取目录（Provider 常驻），增量只能来自批量审核的失效调用。
-    expect(callsTo(fetchMock, 'GET', '/api/stations').length).toBeGreaterThan(before);
-  });
+});
+
+describe('操作记录的筛选与翻页', () => {
 
   it('密钥失效后应用筛选：踢回输入态且带原因句；被中止的旧请求不落假错误条', async () => {
     // reloadAudit 的两个失败路径：401 要像 load 一样补回原因句（否则像按钮坏了）；
@@ -2306,17 +2356,5 @@ describe('邀请码页签', () => {
     expect(screen.getByRole('button', { name: '加载更早的记录' })).toBeEnabled();
   });
 
-  it('次数不合法时前端先拦住，不发请求', async () => {
-    const fetchMock = stubApi({
-      'GET /api/admin/submissions': { items: [], total: 0 },
-      'GET /api/admin/invite-codes': { items: [], total: 0 },
-    });
-    await unlock();
-    fireEvent.click(screen.getByRole('tab', { name: '邀请码' }));
-    await screen.findByText('还没有签发过邀请码。');
-    fireEvent.change(screen.getByLabelText(/可用次数/), { target: { value: '0' } });
-    fireEvent.click(screen.getByRole('button', { name: '签发邀请码' }));
-    expect(await screen.findByText(/必须是 1～10000 的整数/)).toBeInTheDocument();
-    expect(callsTo(fetchMock, 'POST', '/api/admin/invite-codes')).toHaveLength(0);
-  });
 });
+
