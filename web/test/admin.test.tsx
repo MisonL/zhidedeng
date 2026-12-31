@@ -1938,24 +1938,63 @@ describe('邀请码页签', () => {
     expect(screen.queryByText('已显示最近 1 条，共 2 条。')).toBeNull();
   });
 
-  it('翻页窗口重叠时按 id 去重：同一条隐藏评论不会列两遍', async () => {
+  it('翻页窗口重叠时只认 id：同 id 换排序键不重复列，同文案的别的评论不被误删', async () => {
     const row7 = { id: 'c-7', targetType: 'station', targetId: 'whale-demo', targetLabel: '大肥鱼试验站', content: '被误伤的评论', hiddenAt: '2026-11-21T00:00:00.000Z' };
-    const row6 = { ...row7, id: 'c-6', content: '更早的评论', hiddenAt: '2026-11-20T00:00:00.000Z' };
+    // 同一条（id 相同）但 hiddenAt 变了：重叠时服务端确实可能给出这种形状。
+    const row7Again = { ...row7, hiddenAt: '2026-11-21T00:00:00.000Z' };
+    // 另一条（id 不同）但正文一模一样：按正文去重会把它误删。
+    const row8 = { ...row7, id: 'c-8', hiddenAt: '2026-11-19T00:00:00.000Z' };
     stubApi({
       'GET /api/admin/submissions': { items: [], total: 0 },
       'GET /api/admin/reports': { items: [], total: 0, pageSize: 20, nextCursor: null },
       'GET /api/admin/comments/hidden': ({ url }: StubRequest) =>
         url.searchParams.get('cursor')
-          // 第二页故意把 c-7 再给一遍：窗口重叠是真实可能（翻页前有别的条目被取消隐藏）。
-          ? { items: [row7, row6], total: 3, pageSize: 1, nextCursor: null }
+          ? { items: [row7Again, row8], total: 5, pageSize: 1, nextCursor: null }
           : { items: [row7], total: 3, pageSize: 1, nextCursor: 'cur-2' },
     });
     await unlock();
     fireEvent.click(await screen.findByRole('tab', { name: '举报' }));
     await screen.findByText('被误伤的评论');
     fireEvent.click(screen.getByRole('button', { name: '加载更早的隐藏评论' }));
-    await screen.findByText('更早的评论');
-    expect(screen.queryAllByText('被误伤的评论')).toHaveLength(1);
+    // 同 id 的那条只留一份，同文案的另一条（c-8）必须还在：两条同名正文。
+    await waitFor(() => expect(screen.queryAllByText('被误伤的评论')).toHaveLength(2));
+    // 总数随翻页返回同步刷新（3 → 5），标题与进度提示都跟着变。
+    expect(await screen.findByText('已隐藏的评论（共 5）')).toBeInTheDocument();
+    expect(screen.getByText('已显示最近 2 条，共 5 条。')).toBeInTheDocument();
+  });
+
+  it('隐藏评论翻页在途时退出重进，按钮不停在「加载中…」禁用态', async () => {
+    // moreHidden 只靠 finally 的代次判断归位是不够的：在途时退出（reset 推进代次）
+    // 那次 finally 会跳过，标记就永久停在 true——重进后按钮显示「加载中…」且禁用，
+    // 只能刷新页面。与 moreAudit/moreInvites 同法：reset 里显式清。
+    const row7 = { id: 'c-7', targetType: 'station', targetId: 'whale-demo', targetLabel: '大肥鱼试验站', content: '被误伤的评论', hiddenAt: '2026-11-21T00:00:00.000Z' };
+    const hanging = deferred<unknown>();
+    let mode = 'first';
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/reports': ({ url }: StubRequest) => (url.searchParams.get('cursor') ? hanging.promise : { items: [], total: 0, pageSize: 20, nextCursor: null }),
+      'GET /api/admin/comments/hidden': ({ url }: StubRequest) => {
+        if (url.searchParams.get('cursor') && mode === 'first') {
+          mode = 'hanging';
+          return hanging.promise;
+        }
+        return { items: [row7], total: 9, pageSize: 1, nextCursor: 'cur-2' };
+      },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: '举报' }));
+    fireEvent.click(await screen.findByRole('button', { name: '加载更早的隐藏评论' }));
+    // 在途：按钮禁用并显示「加载中…」。
+    expect(await screen.findByRole('button', { name: '加载中…' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '退出' }));
+    expect(await screen.findByLabelText('管理密钥')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('管理密钥'), { target: { value: 'x'.repeat(32) } });
+    fireEvent.click(screen.getByRole('button', { name: '进入' }));
+    hanging.resolve({ items: [row7], total: 9, pageSize: 1, nextCursor: 'cur-2' });
+    fireEvent.click(await screen.findByRole('tab', { name: /^举报/ }));
+    const again = await screen.findByRole('button', { name: '加载更早的隐藏评论' });
+    expect(again).toBeEnabled();
+    expect(screen.queryByRole('button', { name: '加载中…' })).toBeNull();
   });
 
   it('取消隐藏失败时本地不移除：救回列表不撒谎', async () => {

@@ -516,6 +516,9 @@ export default function Admin() {
     setAuditRows(undefined);
     setAuditCursor(null);
     setMoreAudit(false);
+    // 隐藏评论的翻页在途标记同样要显式归位：只靠 finally 的代次判断，
+    // 在途时退出或回包 401 就永远没人清，重进后按钮停在「加载中…」禁用态。
+    setMoreHidden(false);
     setError(undefined);
     setMessage(undefined);
     // 翻页/处置类在途动作的 finally 按代次设闸（过期响应不再动状态），所以 busy
