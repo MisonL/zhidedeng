@@ -187,7 +187,7 @@ channel 是队列的来源渠道，source 是物化内容的展示来源，二�
 | POST | /api/admin/accounts/reset-password | username + newPassword；同时清掉该账号全部会话与 Agent 凭证 |
 | POST / GET | /api/admin/invite-codes | 创建邀请码（note?、maxUses?、expiresAt?、count?＝1～20 默认 1）/ 列出元数据，明文只在创建响应里出现一次；count>1 走批量，响应改为 `codes`/`inviteCodes` 数组（每张各自独立随机码，count=1 与批量特性上线前逐字同形），整批包在一个 SQLite 事务里——第 N 张校验失败（如备注加序号后越过 100 字）就一张都不留，不写半批；审计按张逐条记 `invite.create`（只记 id/前缀/额度，绝不记明文）；count 越界或非整数由请求体校验拒绝（400）；列表按签发时间倒序，默认只回最近 200 张（limit 1~500 可调、非法值回默认；offset 0~1000000 的整数翻更早的、非法值归 0）并带 total，审核台在截断时说明「已显示最近 N 张，共 M 张」并给「加载更早的邀请码」按钮按 offset 追加——新签发的码排在最前，offset 只是「接着上次读到的位置往下拿」：同一张码可能重复出现（前端按 id 去重），而**翻页期间列表被整表替换（刚签发过一次）时窗口会错位，直接追加会把中间那段码永久跳过**，所以前端只在「已加载条数仍等于请求时的 offset」时才追加，否则丢弃这批让管理员重试；会话代次不符的在途响应同样丢弃（举报列表不同：处置会把条目移出集合，那里必须用游标） |
 | POST | /api/admin/invite-codes/:id/revoke | 吊销邀请码，重复调用保留首次吊销时间 |
-| GET | /api/admin/comments/hidden | 列出仍隐藏（且未删除）的评论：`pageSize` 非数字回默认 20、越界数字夹到 1～50、`cursor` 按 `hiddenAt + rowid` 倒序游标，响应带 total 与 nextCursor；翻到底 nextCursor 为 null |
+| GET | /api/admin/comments/hidden | 列出仍隐藏（且未删除）的评论：`pageSize` 非数字回默认 20、越界数字（含空串按 0）夹到 1～50、`cursor` 按 `hiddenAt + rowid` 倒序游标，响应带 total 与 nextCursor；翻到底 nextCursor 为 null |
 | POST | /api/admin/comments/:id/hide | hidden=true/false，隐藏父评论时回复也不公开 |
 | GET | /api/admin/reports | 默认 status=open；按 createdAt DESC、rowid DESC **游标分页**（pageSize 上限 50，默认 20；`cursor` 传上一页的 `nextCursor`），返回 `{items,total,pageSize,nextCursor}`。不用 offset：翻页期间有人新提交举报会重复又漏条。逐条带 targetAlive（对象是否还在线）与 targetLabel，一页最多 3 次查询（entities 的 post+station 合并一次 IN、comments 一次 IN），不随条数增长 |
 | POST | /api/admin/reports/:id/resolve | status=resolved/dismissed，note 可选；**只改举报状态，不动被举报内容**（下架要走 withdraw/撤下/隐藏）。重复处置 409 ALREADY_HANDLED |

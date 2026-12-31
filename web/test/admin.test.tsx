@@ -1883,6 +1883,34 @@ describe('邀请码页签', () => {
     expect(screen.queryByText('管理密钥无效，请重新输入')).toBeNull();
   });
 
+  it('应用筛选后退出重进：上一位的筛选条件不带进新会话', async () => {
+    // 第 150 批作者自查项（rev-b151 登记为备查）：reset 清了列表却没清 auditFilter
+    // 与两个草稿，而 effect 取数带着 auditFilter——重进后第一次就是别人留下的筛选，
+    // 新审核员看到的是「莫名少了一截」的记录。
+    const seenQueries: string[] = [];
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/audit': ({ url }: StubRequest) => {
+        seenQueries.push(url.searchParams.get('action') ?? 'none');
+        return { items: [auditRow], nextCursor: null };
+      },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: '操作记录' }));
+    fireEvent.change(screen.getByLabelText('按动作前缀筛选（如 comment. 带出全部评论类动作）'), { target: { value: 'comment.' } });
+    fireEvent.click(screen.getByRole('button', { name: '筛选' }));
+    await waitFor(() => expect(seenQueries[seenQueries.length - 1]).toBe('comment.'));
+    fireEvent.click(screen.getByRole('button', { name: '退出' }));
+    expect(await screen.findByLabelText('管理密钥')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('管理密钥'), { target: { value: 'x'.repeat(32) } });
+    fireEvent.click(screen.getByRole('button', { name: '进入' }));
+    fireEvent.click(await screen.findByRole('tab', { name: '操作记录' }));
+    // 新会话的第一次取数不带筛选，筛选表单也是空的。
+    await waitFor(() => expect(seenQueries[seenQueries.length - 1]).toBe('none'));
+    expect((screen.getByLabelText('按动作前缀筛选（如 comment. 带出全部评论类动作）') as HTMLInputElement).value).toBe('');
+    expect(screen.queryByText(/正在筛选/)).toBeNull();
+  });
+
   it('已隐藏的评论在举报页签下单独列出，可两步救回', async () => {
     // 举报处置掉之后，误隐藏的评论没有别的出口——这个列表就是救回入口。
     const fetchMock = stubApi({
@@ -1938,29 +1966,38 @@ describe('邀请码页签', () => {
     expect(screen.queryByText('已显示最近 1 条，共 2 条。')).toBeNull();
   });
 
-  it('翻页窗口重叠时只认 id：同 id 换排序键不重复列，同文案的别的评论不被误删', async () => {
+  it('翻页去重只认 id：错键去重与整表替换三种退化形态都会被抓出来', async () => {
+    // rev-b151 的 P2：上一版这份 fixture 里 row7Again 与 row7 逐字段同值，按 id 去重与按
+    // hiddenAt 去重输出完全一样，那条变异根本没被区分开（我报的「红」来自一个只改了
+    // seen 取值、没改 seen.has 的畸形变异体）。这一版把形状摆全，让四种退化形态各自变红：
+    //   按 hiddenAt 去重 → 同 id 换了排序键的那条会重复出现（3 行）
+    //   按正文去重     → 另一条同正文不同 id 的评论被误删（1 行）
+    //   整表替换        → 第一页独有的 c-9 消失
+    //   游标不推进     → 到底后按钮不收起
     const row7 = { id: 'c-7', targetType: 'station', targetId: 'whale-demo', targetLabel: '大肥鱼试验站', content: '被误伤的评论', hiddenAt: '2026-11-21T00:00:00.000Z' };
-    // 同一条（id 相同）但 hiddenAt 变了：重叠时服务端确实可能给出这种形状。
-    const row7Again = { ...row7, hiddenAt: '2026-11-21T00:00:00.000Z' };
-    // 另一条（id 不同）但正文一模一样：按正文去重会把它误删。
+    const row9 = { ...row7, id: 'c-9', content: '第一页独有的评论', hiddenAt: '2026-11-20T00:00:00.000Z' };
+    // 同一条（id 相同）但排序键变了：重叠时服务端确实会给这种形状。
+    const row7Again = { ...row7, hiddenAt: '2026-11-21T00:00:09.000Z' };
+    // 另一条（id 不同）但正文与 c-7 一模一样。
     const row8 = { ...row7, id: 'c-8', hiddenAt: '2026-11-19T00:00:00.000Z' };
     stubApi({
       'GET /api/admin/submissions': { items: [], total: 0 },
       'GET /api/admin/reports': { items: [], total: 0, pageSize: 20, nextCursor: null },
       'GET /api/admin/comments/hidden': ({ url }: StubRequest) =>
         url.searchParams.get('cursor')
-          ? { items: [row7Again, row8], total: 5, pageSize: 1, nextCursor: null }
-          : { items: [row7], total: 3, pageSize: 1, nextCursor: 'cur-2' },
+          ? { items: [row7Again, row8], total: 6, pageSize: 2, nextCursor: null }
+          : { items: [row7, row9], total: 3, pageSize: 2, nextCursor: 'cur-2' },
     });
     await unlock();
     fireEvent.click(await screen.findByRole('tab', { name: '举报' }));
-    await screen.findByText('被误伤的评论');
+    await screen.findByText('第一页独有的评论');
     fireEvent.click(screen.getByRole('button', { name: '加载更早的隐藏评论' }));
-    // 同 id 的那条只留一份，同文案的另一条（c-8）必须还在：两条同名正文。
+    // 三条：c-7（重叠只留一份）、c-9（第一页独有）、c-8（同正文的另一条）。
     await waitFor(() => expect(screen.queryAllByText('被误伤的评论')).toHaveLength(2));
-    // 总数随翻页返回同步刷新（3 → 5），标题与进度提示都跟着变。
-    expect(await screen.findByText('已隐藏的评论（共 5）')).toBeInTheDocument();
-    expect(screen.getByText('已显示最近 2 条，共 5 条。')).toBeInTheDocument();
+    expect(screen.getByText('第一页独有的评论')).toBeInTheDocument();
+    // 总数随翻页同步刷新（3 → 6），标题与进度提示都跟着变。
+    expect(await screen.findByText('已隐藏的评论（共 6）')).toBeInTheDocument();
+    expect(screen.getByText('已显示最近 3 条，共 6 条。')).toBeInTheDocument();
   });
 
   it('隐藏评论翻页在途时退出重进，按钮不停在「加载中…」禁用态', async () => {

@@ -9,7 +9,7 @@ import { Skeleton } from '../components/AsyncView';
 import ConfirmButton from '../components/ConfirmButton';
 import { useCatalog } from '../state';
 
-/** 已隐藏评论每页条数。跟服务端 /api/admin/comments/hidden 的上限（50）取满；超过的只在标题外提示。 */
+/** 已隐藏评论每页条数。跟服务端 /api/admin/comments/hidden 的上限（50）取满；没翻完时给「加载更早的隐藏评论」按游标追加，并显示「已显示最近 N 条，共 M 条」。 */
 const HIDDEN_PAGE_SIZE = 50;
 
 /** 举报每页条数。跟服务端 /api/admin/reports 的上限（50）留出余量。 */
@@ -516,6 +516,11 @@ export default function Admin() {
     setAuditRows(undefined);
     setAuditCursor(null);
     setMoreAudit(false);
+    // 筛选条件也属于上一位的会话现场：留着的话重进后第一次取数就带着别人的筛选，
+    // 新审核员看到的是「莫名少了一截」的列表。
+    setAuditFilter({});
+    setAuditActionDraft('');
+    setAuditActorDraft('');
     // 隐藏评论的翻页在途标记同样要显式归位：只靠 finally 的代次判断，
     // 在途时退出或回包 401 就永远没人清，重进后按钮停在「加载中…」禁用态。
     setMoreHidden(false);
