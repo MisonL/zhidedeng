@@ -1966,14 +1966,17 @@ describe('邀请码页签', () => {
     expect(screen.queryByText('已显示最近 1 条，共 2 条。')).toBeNull();
   });
 
-  it('翻页去重只认 id：错键去重与整表替换三种退化形态都会被抓出来', async () => {
+  it('翻页去重只认 id：错键、整表替换、倒序插入、游标不推进都在这条用例里锁住', async () => {
     // rev-b151 的 P2：上一版这份 fixture 里 row7Again 与 row7 逐字段同值，按 id 去重与按
     // hiddenAt 去重输出完全一样，那条变异根本没被区分开（我报的「红」来自一个只改了
-    // seen 取值、没改 seen.has 的畸形变异体）。这一版把形状摆全，让四种退化形态各自变红：
-    //   按 hiddenAt 去重 → 同 id 换了排序键的那条会重复出现（3 行）
-    //   按正文去重     → 另一条同正文不同 id 的评论被误删（1 行）
+    // seen 取值、没改 seen.has 的畸形变异体）。这一版把形状摆全；rev-b152 又指出上一版
+    // 标题写「三种」而注释列「四种」、且把「游标不推进」算进本用例（它其实由另一条用例
+    // 锁），所以把顺序锁与游标锁都搬进本用例，清单与标题按实际断言条数写：
+    //   按 hiddenAt 去重 → 同 id 换排序键的那条重复出现（同名正文 3 处）
+    //   按正文去重     → 同正文不同 id 的 c-8 被误删（同名正文 1 处）
     //   整表替换        → 第一页独有的 c-9 消失
-    //   游标不推进     → 到底后按钮不收起
+    //   倒序插入        → 顺序变成 c-8、c-7、c-9 而不是 c-7、c-9、c-8
+    //   游标不推进     → 到底后「加载更早的隐藏评论」不收起
     const row7 = { id: 'c-7', targetType: 'station', targetId: 'whale-demo', targetLabel: '大肥鱼试验站', content: '被误伤的评论', hiddenAt: '2026-11-21T00:00:00.000Z' };
     const row9 = { ...row7, id: 'c-9', content: '第一页独有的评论', hiddenAt: '2026-11-20T00:00:00.000Z' };
     // 同一条（id 相同）但排序键变了：重叠时服务端确实会给这种形状。
@@ -1998,6 +2001,11 @@ describe('邀请码页签', () => {
     // 总数随翻页同步刷新（3 → 6），标题与进度提示都跟着变。
     expect(await screen.findByText('已隐藏的评论（共 6）')).toBeInTheDocument();
     expect(screen.getByText('已显示最近 3 条，共 6 条。')).toBeInTheDocument();
+    // 顺序锁：第一页的两条在前、第二页新增的一条在后（倒序插入会把它顶到最前）。
+    expect(screen.getAllByText(/被误伤的评论|第一页独有的评论/, { selector: 'p' }).map(el => el.textContent))
+      .toEqual(['被误伤的评论', '第一页独有的评论', '被误伤的评论']);
+    // 游标锁：第二页 nextCursor 为 null，到底后按钮必须收起。
+    expect(screen.queryByRole('button', { name: '加载更早的隐藏评论' })).toBeNull();
   });
 
   it('隐藏评论翻页在途时退出重进，按钮不停在「加载中…」禁用态', async () => {
@@ -2032,6 +2040,46 @@ describe('邀请码页签', () => {
     const again = await screen.findByRole('button', { name: '加载更早的隐藏评论' });
     expect(again).toBeEnabled();
     expect(screen.queryByRole('button', { name: '加载中…' })).toBeNull();
+  });
+
+  it('隐藏评论翻页的尾巴落不到新会话上：过期响应不覆写列表也不覆写总数', async () => {
+    // 与操作记录侧同形（那里已有用例锁住），隐藏评论这条路径此前没锁：
+    // 去掉 handler 里的代次判断后，上一位会话的在途翻页回包会写进新会话——
+    // 列表被塞进一条不属于当前筛选窗口的评论，标题的「共 N」也被旧响应覆写。
+    const row7 = { id: 'c-7', targetType: 'station', targetId: 'whale-demo', targetLabel: '大肥鱼试验站', content: '被误伤的评论', hiddenAt: '2026-11-21T00:00:00.000Z' };
+    const staleRow = { ...row7, id: 'c-99', content: '过期页的评论', hiddenAt: '2026-11-18T00:00:00.000Z' };
+    const freshRow = { ...row7, id: 'c-50', content: '新会话的评论', hiddenAt: '2026-11-17T00:00:00.000Z' };
+    const hanging = deferred<unknown>();
+    let session = 1;
+    stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'GET /api/admin/reports': { items: [], total: 0, pageSize: 20, nextCursor: null },
+      'GET /api/admin/comments/hidden': ({ url }: StubRequest) => {
+        if (url.searchParams.get('cursor')) {
+          // 第二页挂在途，等退出重进之后才被兑现。
+          return hanging.promise;
+        }
+        return session === 1
+          ? { items: [row7], total: 9, pageSize: 1, nextCursor: 'cur-2' }
+          : { items: [freshRow], total: 1, pageSize: 1, nextCursor: null };
+      },
+    });
+    await unlock();
+    fireEvent.click(await screen.findByRole('tab', { name: '举报' }));
+    await screen.findByText('被误伤的评论');
+    fireEvent.click(screen.getByRole('button', { name: '加载更早的隐藏评论' }));
+    fireEvent.click(screen.getByRole('button', { name: '退出' }));
+    session = 2;
+    expect(await screen.findByLabelText('管理密钥')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('管理密钥'), { target: { value: 'x'.repeat(32) } });
+    fireEvent.click(screen.getByRole('button', { name: '进入' }));
+    fireEvent.click(await screen.findByRole('tab', { name: /^举报/ }));
+    expect(await screen.findByText('新会话的评论')).toBeInTheDocument();
+    // 迟到的旧响应此时才回来：代次不符，既不能追加条目也不能覆写总数。
+    hanging.resolve({ items: [staleRow], total: 42, pageSize: 1, nextCursor: null });
+    await new Promise(resolve => setTimeout(resolve, 120));
+    expect(screen.queryByText('过期页的评论')).toBeNull();
+    expect(screen.getByText('已隐藏的评论（共 1）')).toBeInTheDocument();
   });
 
   it('取消隐藏失败时本地不移除：救回列表不撒谎', async () => {
