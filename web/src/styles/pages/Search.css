@@ -1,0 +1,12 @@
+/* Search 页专属样式，由 src/pages/Search.tsx import。归属规则见 scripts/split-pages-css.py；改选择器归属后重跑。 */
+
+
+
+
+/* 搜索结果标题右侧的「查看全部」：命中数超过展示条数时才出现。 */
+.section-more { float: right; font-size: 13px; font-weight: 400; }
+
+
+
+
+.search-head { padding-block: 16px; }

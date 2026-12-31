@@ -1,0 +1,8 @@
+/* Author 页专属样式，由 src/pages/Author.tsx import。归属规则见 scripts/split-pages-css.py；改选择器归属后重跑。 */
+
+
+
+
+
+/* 支持者徽章：纯装饰，所以只用小号标签，不抢标题的位置。 */
+.badge-supporter { margin-left: 10px; font-size: 12px; font-weight: 400; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; white-space: nowrap; }

@@ -1,0 +1,28 @@
+/* Docs 页专属样式，由 src/pages/Docs.tsx import。归属规则见 scripts/split-pages-css.py；改选择器归属后重跑。 */
+
+
+
+
+
+/* 文档 */
+.code-block { padding: 12px 14px; border-radius: 8px; background: #2b2522; color: #f6f1ea; font-size: 13px; line-height: 1.7; overflow-x: auto; }
+
+
+
+
+.docs-table { min-width: 720px; }
+
+
+
+
+.docs-route { white-space: nowrap; }
+
+
+
+
+.method { display: inline-block; min-width: 50px; margin-right: 8px; padding: 0 5px; border-radius: 3px; color: #fff; font: 700 11px/18px var(--font-num); text-align: center; }
+
+
+
+
+.docs-params { color: var(--text-2); font-size: 12px; }
