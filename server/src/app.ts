@@ -18,7 +18,7 @@ import { authorizeAdmin, adminSlug, createModel, createVendor, deleteModel, impo
 import type { Store } from './database.ts';
 import { Service, isReservedNickname, normalizeNickname } from './service.ts';
 import { ApiError, isDatabaseBusyError } from './errors.ts';
-import { createInviteCode, INVITE_LIST_LIMIT, listInviteCodes, revokeInviteCode } from './invite-codes.ts';
+import { createInviteCode, createInviteCodes, INVITE_LIST_LIMIT, listInviteCodes, MAX_INVITE_BATCH, revokeInviteCode } from './invite-codes.ts';
 import { adjustTokens, auditAdmin, listAudit, listDeletedAccounts, listHiddenComments, listPosts, revertRevision, revertStation, listReports, resolveReport, restoreAccount, restorePost, reviewPost, setAccountDisabled, setCommentHidden, withdrawPost } from './moderation.ts';
 import { autoApproveEnabled, FEISHU_DUPLICATE_LIMIT, enqueueBatch, enqueueSubmission, listSubmissions, reviewSubmission, setAutoApprove, submissionBatchReviewSchema, submissionBatchSchema, submissionQuerySchema, submissionReviewSchema, submissionState } from './submissions.ts';
 
@@ -497,15 +497,24 @@ function readModelForAudit(store: Store, slug: string) {
   });
   // 邀请码管理。这套接口和别的管理接口一样走 Bearer，不在公开契约里开放给浏览器会话。
   app.post('/api/admin/invite-codes', async c => {
-    const input = z.strictObject({
+    // count 与单张字段同属一个 strictObject：多出来的键会被 zod 拒绝，
+    // 不会静默变成「签发一张」。不传或传 1 保持原响应形状不变。
+    const parsed = z.strictObject({
       note: z.string().trim().max(100).optional(),
       maxUses: z.number().int().min(1).max(10_000).nullable().optional(),
       expiresAt: z.string().trim().min(1).max(40).nullable().optional(),
+      count: z.number().int().min(1).max(MAX_INVITE_BATCH).optional(),
     }).parse(await c.req.json());
-    const created = createInviteCode(store, input, now());
-    // 只记 id/前缀/额度，绝不记明文 code——审计日志是长期留存的。
-    audit(c, 'invite.create', created.record.id, { prefix: created.record.codePrefix, maxUses: created.record.maxUses });
-    return c.json({ code: created.code, inviteCode: created.record });
+    const { count = 1, ...input } = parsed;
+    if (count === 1) {
+      const created = createInviteCode(store, input, now());
+      // 只记 id/前缀/额度，绝不记明文 code——审计日志是长期留存的。
+      audit(c, 'invite.create', created.record.id, { prefix: created.record.codePrefix, maxUses: created.record.maxUses });
+      return c.json({ code: created.code, inviteCode: created.record });
+    }
+    const created = store.transaction(() => createInviteCodes(store, input, now(), count));
+    for (const item of created) audit(c, 'invite.create', item.record.id, { prefix: item.record.codePrefix, maxUses: item.record.maxUses });
+    return c.json({ codes: created.map(item => item.code), inviteCodes: created.map(item => item.record) });
   });
   app.get('/api/admin/invite-codes', c => {
     // limit 可调（1~500），默认 200：签发几百张码之后，全表返回既拖慢接口也让

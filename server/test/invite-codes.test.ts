@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { createSession, hashPassword, INITIAL_TOKENS } from '../src/auth.ts';
+import { inviteCodeProblem } from '../src/invite-codes.ts';
 import { createApp, openStore } from '../src/node-app.ts';
 
 const START = '2026-11-08T04:00:00.000Z';
@@ -51,6 +52,73 @@ async function issueToken(cookie: string, inviteCode?: string) {
   });
   return { status: response.status, body: await response.json() as { error?: { code: string; message: string } } };
 }
+
+  it('批量签发：一次性返回 N 张不同明文，备注带序号，单张响应形状不变', async () => {
+    // 一次签发几十张内测码：逐张点签发太慢，且明文只在签发那刻返回。
+    const response = await admin().request('/api/admin/invite-codes', {
+      method: 'POST', headers: { ...json, authorization: 'Bearer ' + ADMIN },
+      body: JSON.stringify({ note: '内测群', maxUses: 3, count: 4 }),
+    });
+    expect(response.status).toBe(200);
+    const body = await response.json() as {
+      codes: string[]; inviteCodes: Array<{ id: string; codePrefix: string; note: string | null; maxUses: number | null; usedCount: number }>;
+    };
+    expect(body.codes).toHaveLength(4);
+    expect(new Set(body.codes).size).toBe(4);
+    expect(body.inviteCodes).toHaveLength(4);
+    expect(new Set(body.inviteCodes.map(item => item.id)).size).toBe(4);
+    expect(body.inviteCodes.map(item => item.note)).toEqual(['内测群 #1', '内测群 #2', '内测群 #3', '内测群 #4']);
+    expect(body.inviteCodes.every(item => item.maxUses === 3 && item.usedCount === 0)).toBe(true);
+    expect(body.inviteCodes.every(item => item.codePrefix === body.codes[body.inviteCodes.indexOf(item)].slice(0, 10) + '…')).toBe(true);
+
+    // 每张明文都能核销：库里存的是各自不同的哈希。
+    for (const code of body.codes) {
+      expect(inviteCodeProblem(openStore(server.db), code, clock)).toBeNull();
+    }
+
+    // count=1 与原单张响应完全同形（不破坏旧调用方）。
+    const single = await issueCode({ count: 1 });
+    expect(single.status).toBe(200);
+    expect(single.body.code).toBeTruthy();
+    expect(single.body.inviteCode).toBeTruthy();
+  });
+
+  it('批量签发：没写备注就留空，每张各记一条 invite.create 审计', async () => {
+    const response = await admin().request('/api/admin/invite-codes', {
+      method: 'POST', headers: { ...json, authorization: 'Bearer ' + ADMIN },
+      body: JSON.stringify({ count: 3, maxUses: 1 }),
+    });
+    expect(response.status).toBe(200);
+    const body = await response.json() as { codes: string[]; inviteCodes: Array<{ id: string; codePrefix: string; note: string | null }> };
+    // 无备注的批量码不该被编上 #1、#2 这种人为署名。
+    expect(body.inviteCodes.map(item => item.note)).toEqual([null, null, null]);
+
+    // 审计逐张记录：一次批量签发不能只留一条「签了 3 张」的汇总，
+    // 否则事后按 target 查不到具体是哪几张码被谁签出。
+    const rows = openStore(server.db).db
+      .prepare("select target, detail from admin_audit where action = 'invite.create' order by rowid")
+      .all() as Array<{ target: string; detail: string }>;
+    expect(rows.map(row => row.target).sort()).toEqual(body.inviteCodes.map(item => item.id).sort());
+    expect(rows.every((row, index) => row.detail.includes(body.inviteCodes[index].codePrefix.slice(0, 10)))).toBe(true);
+  });
+
+  it('批量签发越界与备注过长整体拒绝，不写半批', async () => {
+    const before = (await admin().request('/api/admin/invite-codes', { headers: { authorization: 'Bearer ' + ADMIN } })).json();
+    const bad = await admin().request('/api/admin/invite-codes', {
+      method: 'POST', headers: { ...json, authorization: 'Bearer ' + ADMIN },
+      body: JSON.stringify({ count: 21 }),
+    });
+    expect(bad.status).toBe(400);
+    // 97 字备注：前 9 张加上 #1…#9 仍在 100 字内，第 10 张带 #10 才越界——
+    // 没有事务就会先写进去 9 张（半批残留），有事务才是一张都不留。
+    const longNote = await admin().request('/api/admin/invite-codes', {
+      method: 'POST', headers: { ...json, authorization: 'Bearer ' + ADMIN },
+      body: JSON.stringify({ count: 10, note: 'x'.repeat(97) }),
+    });
+    expect(longNote.status).toBe(400);
+    const after = (await admin().request('/api/admin/invite-codes', { headers: { authorization: 'Bearer ' + ADMIN } })).json();
+    expect((await after).total).toBe((await before).total);
+  });
 
 describe('邀请码管理', () => {
   it('创建后返回明文，列表里只有前缀', async () => {

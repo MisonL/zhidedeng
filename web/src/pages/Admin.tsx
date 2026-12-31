@@ -248,6 +248,9 @@ export default function Admin() {
   const [moreInvites, setMoreInvites] = useState(false);
   const [inviteNote, setInviteNote] = useState('');
   const [inviteMaxUses, setInviteMaxUses] = useState('');
+  // 批量签发：一次最多 20 张；明文列表和单张一样只在签发当场存在页面状态里。
+  const [inviteCount, setInviteCount] = useState('1');
+  const [issuedInvites, setIssuedInvites] = useState<string[]>();
   const [inviteExpires, setInviteExpires] = useState('');
   const [issuedInvite, setIssuedInvite] = useState<string>();
   // 签发用自己的忙碌位：页级 busy 会被同页的吊销确认等动作共用，
@@ -441,6 +444,7 @@ export default function Admin() {
     setInviteTotal(0);
     setMoreInvites(false);
     setIssuedInvite(undefined);
+    setIssuedInvites(undefined);
     setReports(undefined);
     setReportTotal(0);
     setReportCursor(null);
@@ -837,6 +841,11 @@ export default function Admin() {
       setError('可用次数必须是 1～10000 的整数');
       return;
     }
+    const count = inviteCount.trim();
+    if (!/^\d+$/.test(count) || Number(count) < 1 || Number(count) > 20) {
+      setError('一次最多签发 20 张');
+      return;
+    }
     const expires = inviteExpires ? new Date(inviteExpires) : null;
     if (expires && Number.isNaN(expires.getTime())) { setError('到期时间不是合法时间'); return; }
     if (expires && expires.getTime() <= Date.now()) { setError('到期时间必须晚于当前时间'); return; }
@@ -846,15 +855,25 @@ export default function Admin() {
     setError(undefined);
     setMessage(undefined);
     try {
-      const created = await admin.createInviteCode({
+      const input = {
         ...(inviteNote.trim() ? { note: inviteNote.trim() } : {}),
         ...(uses ? { maxUses: Number(uses) } : {}),
         ...(expires ? { expiresAt: expires.toISOString() } : {}),
-      });
-      if (sessionRef.current !== generation) return;
-      setIssuedInvite(created.code);
+      };
+      if (Number(count) > 1) {
+        const created = await admin.createInviteCode({ ...input, count: Number(count) });
+        if (sessionRef.current !== generation) return;
+        setIssuedInvites(created.codes);
+        setIssuedInvite(undefined);
+      } else {
+        // 单张不带 count：请求体与批量特性上线前逐字一致，老调用路径零变化。
+        const created = await admin.createInviteCode(input);
+        if (sessionRef.current !== generation) return;
+        setIssuedInvite(created.code);
+        setIssuedInvites(undefined);
+      }
       // 表单清空:残留上一张的次数/日期是最常见的误签发来源。
-      setInviteNote(''); setInviteMaxUses(''); setInviteExpires('');
+      setInviteNote(''); setInviteMaxUses(''); setInviteExpires(''); setInviteCount('1');
       setMessage('已签发');
       await load(tab, tailSignal(generation));
     } catch (caught) {
@@ -1819,8 +1838,12 @@ export default function Admin() {
             <label className="field-label" htmlFor="invite-expires">到期时间（留空＝不过期）</label>
             <input id="invite-expires" type="datetime-local" value={inviteExpires} onChange={event => setInviteExpires(event.target.value)} />
           </div>
+          <div className="field">
+            <label className="field-label" htmlFor="invite-count">签发张数（1～20；多张时自动加 #1、#2 序号）</label>
+            <input id="invite-count" type="number" min={1} max={20} value={inviteCount} onChange={event => setInviteCount(event.target.value)} />
+          </div>
           <button type="button" className="btn btn-small btn-red" disabled={busy || inviteBusy} onClick={() => { void createInvite(); }}>
-            {inviteBusy ? '签发中…' : '签发邀请码'}
+            {inviteBusy ? '签发中…' : Number(inviteCount) > 1 ? `批量签发 ${inviteCount} 张` : '签发邀请码'}
           </button>
           {issuedInvite && (
             <div className="field">
@@ -1830,6 +1853,18 @@ export default function Admin() {
               </div>
               <textarea id="invite-plain" readOnly rows={2} value={issuedInvite} onFocus={event => event.target.select()} />
               <p className="hint">库里只存哈希：现在复制发出去，离开页签或刷新后就再也拿不到明文。</p>
+            </div>
+          )}
+          {issuedInvites && (
+            <div className="field">
+              <div className="field-head">
+                <label className="field-label" htmlFor="invite-plains">批量明文（共 {issuedInvites.length} 张，只显示这一次）</label>
+                <button type="button" className="text-btn" onClick={() => setIssuedInvites(undefined)}>收起</button>
+              </div>
+              {/* 一次把所有明文放在同一个只读框里，方便整段复制分发，而不是
+                  渲染十几个独立 textarea 让管理员一张张点。 */}
+              <textarea id="invite-plains" readOnly rows={Math.min(issuedInvites.length + 1, 12)} value={issuedInvites.join('\n')} onFocus={event => event.target.select()} />
+              <p className="hint">一行一张，库里只存哈希：现在复制发出去，离开页签或刷新后就再也拿不到明文。</p>
             </div>
           )}
           {invites === undefined ? <Skeleton /> : invites.length === 0

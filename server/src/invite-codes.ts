@@ -51,6 +51,28 @@ export function createInviteCode(store: Store, input: InviteCodeInput, now: Date
   return { code, record };
 }
 
+/** 一次最多签发的张数：明文会一并返回，别把响应撑爆。 */
+export const MAX_INVITE_BATCH = 20;
+
+/**
+ * 批量签发。复用单张的全部校验（备注长度、次数上限、有效期），逐张独立随机码；
+ * 一次失败整体抛错、不写半批——调用方在单个 SQLite 事务里执行。
+ */
+export function createInviteCodes(store: Store, input: InviteCodeInput, now: Date, count: number): Array<{ code: string; record: InviteCodeRecord }> {
+  if (!Number.isInteger(count) || count < 1 || count > MAX_INVITE_BATCH) {
+    throw new ApiError(400, 'INVALID_INPUT', `一次最多签发 ${MAX_INVITE_BATCH} 张`);
+  }
+  const created: Array<{ code: string; record: InviteCodeRecord }> = [];
+  for (let i = 0; i < count; i += 1) {
+    // 备注加序号后缀，让批量签出的每张码在列表里能区分（总长仍受 MAX_NOTE 约束）。
+    // 没写备注就保持为空：给无备注的码编上 #1、#2 反而像人为造出来的署名。
+    const base = input.note?.trim() ?? '';
+    const numbered = base === '' || count === 1 ? input.note : `${base} #${i + 1}`;
+    created.push(createInviteCode(store, { ...input, note: numbered }, now));
+  }
+  return created;
+}
+
 /** 默认返回最近的多少张：邀请码会被批量签发，全表返回等于让审核台一次渲染到底。 */
 export const INVITE_LIST_LIMIT = 200;
 

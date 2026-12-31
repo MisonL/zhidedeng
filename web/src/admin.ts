@@ -334,8 +334,14 @@ export const admin = {
     request<{ items: AdminInviteCode[]; total: number }>(
       offset > 0 ? `/api/admin/invite-codes?offset=${offset}` : '/api/admin/invite-codes', { signal },
     ),
-  createInviteCode: (input: { note?: string; maxUses?: number | null; expiresAt?: string | null }) =>
-    request<{ code: string; inviteCode: AdminInviteCode }>('/api/admin/invite-codes', { method: 'POST', body: input }),
+  // count>1 走批量：明文列表只在签发当场返回一次，形状与单张不同。
+  createInviteCode: ((input: { note?: string; maxUses?: number | null; expiresAt?: string | null; count?: number }) =>
+    request<{ code: string; inviteCode: AdminInviteCode } | { codes: string[]; inviteCodes: AdminInviteCode[] }>(
+      '/api/admin/invite-codes', { method: 'POST', body: input },
+    )) as {
+    (input: { note?: string; maxUses?: number | null; expiresAt?: string | null; count?: 1 }): Promise<{ code: string; inviteCode: AdminInviteCode }>;
+    (input: { note?: string; maxUses?: number | null; expiresAt?: string | null; count: number }): Promise<{ codes: string[]; inviteCodes: AdminInviteCode[] }>;
+  },
   revokeInviteCode: (id: string) =>
     request<{ inviteCode: AdminInviteCode }>(`/api/admin/invite-codes/${encodeURIComponent(id)}/revoke`, { method: 'POST' }),
   getSettings: (signal?: AbortSignal) => request<{ autoApprove: boolean }>('/api/admin/settings', { signal }),

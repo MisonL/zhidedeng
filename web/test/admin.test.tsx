@@ -1353,6 +1353,56 @@ describe('邀请码页签', () => {
     expect((screen.getByLabelText(/可用次数/) as HTMLInputElement).value).toBe('');
   });
 
+  it('批量签发多张：一次请求带 count，明文逐行列出，表单与张数回到初始态', async () => {
+    const fetchMock = stubApi({
+      'GET /api/admin/submissions': { items: [], total: 0 },
+      'POST /api/admin/invite-codes': {
+        codes: ['zdi_AAA', 'zdi_BBB', 'zdi_CCC'],
+        inviteCodes: [
+          { ...invite, id: 'inv-a', codePrefix: 'zdi_AAA…', note: '内测群 #1' },
+          { ...invite, id: 'inv-b', codePrefix: 'zdi_BBB…', note: '内测群 #2' },
+          { ...invite, id: 'inv-c', codePrefix: 'zdi_CCC…', note: '内测群 #3' },
+        ],
+      },
+      'GET /api/admin/invite-codes': { items: [{ ...invite, id: 'inv-a', note: '内测群 #1' }], total: 1 },
+    });
+    await unlock();
+    fireEvent.click(screen.getByRole('tab', { name: '邀请码' }));
+    fireEvent.change(screen.getByLabelText(/备注/), { target: { value: '内测群' } });
+    fireEvent.change(screen.getByLabelText(/签发张数/), { target: { value: '3' } });
+    fireEvent.click(await screen.findByRole('button', { name: '批量签发 3 张' }));
+    // 批量明文：一个只读框、一行一张（整段复制分发，而不是十几张各配一个框）。
+    // getByDisplayValue 只归一化 DOM 侧、不归一化期望串，含换行的值必然匹配不上，
+    // 这里改成按 label 取 value 再断言行序。
+    const plains = await waitFor(() => {
+      const el = screen.getByLabelText(/批量明文/) as HTMLTextAreaElement;
+      expect(el.value).toContain('zdi_BBB');
+      return el;
+    });
+    expect(plains.value.split('\n')).toEqual(['zdi_AAA', 'zdi_BBB', 'zdi_CCC']);
+    expect(plains.readOnly).toBe(true);
+    expect(screen.getByLabelText(/批量明文/)).toBeInTheDocument();
+    const calls = callsTo(fetchMock, 'POST', '/api/admin/invite-codes');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].body).toEqual({ note: '内测群', count: 3 });
+    // 表单清空 + 张数回 1，避免顺手再点一次又批量签发。
+    expect((screen.getByLabelText(/签发张数/) as HTMLInputElement).value).toBe('1');
+    expect(screen.getByRole('button', { name: '签发邀请码' })).toBeInTheDocument();
+    // 「收起」隐藏批量明文。
+    fireEvent.click(screen.getByRole('button', { name: '收起' }));
+    expect(screen.queryByLabelText(/批量明文/)).toBeNull();
+  });
+
+  it('批量签发张数越界：前端挡住，不发请求', async () => {
+    const fetchMock = stubApi({ 'GET /api/admin/submissions': { items: [], total: 0 } });
+    await unlock();
+    fireEvent.click(screen.getByRole('tab', { name: '邀请码' }));
+    fireEvent.change(screen.getByLabelText(/签发张数/), { target: { value: '21' } });
+    fireEvent.click(await screen.findByRole('button', { name: '批量签发 21 张' }));
+    expect(await screen.findByText('一次最多签发 20 张')).toBeInTheDocument();
+    expect(callsTo(fetchMock, 'POST', '/api/admin/invite-codes')).toHaveLength(0);
+  });
+
   it('列表被截断时说明只显示最近 N 张，并给「加载更早的」按 offset 追加', async () => {
     const older = { ...invite, id: 'inv-0', codePrefix: 'zdi_older00…', note: '更早的码' };
     const fetchMock = stubApi({
